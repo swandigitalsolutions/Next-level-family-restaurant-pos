@@ -13,15 +13,8 @@
  * failed attempt, because it is not a guess.
  */
 import { VALID_ROLES, normalizeRole, type Role } from "../lib/config";
-import {
-  findUserByUsername,
-  getUserByUid,
-  findCredentialByUsername,
-  callerIpHash,
-  isLocked,
-  registerFailure,
-  clearFailures,
-} from "../lib/repo";
+import { findUserByUsername, getUserByUid, findCredentialByUsername } from "../lib/repo";
+import { callerIp, reserveLoginAttempt, releaseLoginAttempt, LOCKED_MESSAGE } from "../lib/loginGuard";
 import { checkPasswordHash, generatePasswordHash } from "../lib/werkzeugHash";
 import { signSession, verifySession, bearerFrom } from "./jwt";
 import type { CallerIdentity } from "./event";
@@ -50,21 +43,21 @@ export async function login(
   headers: Record<string, string | undefined>,
   sourceIp: string | undefined,
 ): Promise<LoginOutcome> {
-  const throttleKey = callerIpHash(headers, sourceIp);
-
-  if (await isLocked(throttleKey)) {
-    return {
-      ok: false,
-      status: 429,
-      code: "resource-exhausted",
-      message: "Too many failed attempts. Please try again in a few minutes.",
-    };
-  }
-
   const username = String(body?.username ?? "").trim().toLowerCase();
   const password = String(body?.password ?? "");
   if (!username || !password) {
     return { ok: false, status: 400, code: "invalid-argument", message: "Username and password are required" };
+  }
+
+  /* Account-based lockout with a per-address ceiling (lib/loginGuard). The
+     attempt is counted before the password is checked, so parallel guesses
+     cannot slip past the limit, and a locked attempt never reaches the
+     password check — a correct password during a lock is not an oracle. The
+     same refusal for every counter and for unknown usernames. */
+  const reservation = await reserveLoginAttempt(callerIp(headers, sourceIp), username);
+  if (!reservation.ok) {
+    console.warn(`login refused: ${reservation.lockedBy} lock`);
+    return { ok: false, status: 429, code: "resource-exhausted", message: LOCKED_MESSAGE };
   }
 
   /* The password is checked BEFORE anything about the account is revealed, and
@@ -75,9 +68,12 @@ export async function login(
   const credential = profile ? await findCredentialByUsername(username) : null;
   const passwordOk = checkPasswordHash(credential?.passwordHash ?? DUMMY_HASH, password) && !!credential;
   if (!profile || !passwordOk) {
-    await registerFailure(throttleKey);
+    // The reservation stands: this failure is counted.
     return { ok: false, status: 401, code: "unauthenticated", message: "Invalid username or password" };
   }
+
+  // The right password. Whatever happens next, it was not a guess.
+  await releaseLoginAttempt(reservation.keys);
 
   if ((profile.status || "active") !== "active") {
     // Correct-password-on-a-disabled-account is not a guess, so it does not
@@ -100,7 +96,6 @@ export async function login(
     };
   }
 
-  await clearFailures(throttleKey);
   const { token, expiresIn } = signSession(profile.uid);
 
   return {

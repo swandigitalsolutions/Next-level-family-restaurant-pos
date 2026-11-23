@@ -39,6 +39,26 @@ interface PlacedOrder {
   grand_total: number;
 }
 
+/* The guest session the server issues with the first order (backend
+   lib/guestSession): reading an order needs it, so only this phone can follow
+   its own orders. Kept per table, so a second order joins the first. Storage
+   can be missing (private mode) — then it lives for this page only. */
+const SESSION_KEY = (token: string) => `nlfr.qr.session.${token}`;
+function loadGuestSession(token: string): string | null {
+  try {
+    return localStorage.getItem(SESSION_KEY(token));
+  } catch {
+    return null;
+  }
+}
+function saveGuestSession(token: string, value: string): void {
+  try {
+    localStorage.setItem(SESSION_KEY(token), value);
+  } catch {
+    /* private mode: the in-memory copy is enough to follow this order */
+  }
+}
+
 const STEPS = ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED"];
 const STEP_LABEL: Record<string, string> = {
   NEW: "Received",
@@ -61,6 +81,7 @@ export function GuestMenuScreen() {
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [activeCategory, setActiveCategory] = useState<string>("");
+  const [guestSession, setGuestSession] = useState<string | null>(() => loadGuestSession(token));
 
   useEffect(() => {
     let cancelled = false;
@@ -132,7 +153,7 @@ export function GuestMenuScreen() {
     try {
       const res = await fetch("/api/qr/orders", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(guestSession ? { "x-guest-session": guestSession } : {}) },
         body: JSON.stringify({
           token,
           customer_name: name.trim(),
@@ -143,7 +164,12 @@ export function GuestMenuScreen() {
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error?.message ?? body?.message ?? "Could not place the order.");
-      setPlaced(body?.data ?? body);
+      const data = body?.data ?? body;
+      if (typeof data?.guest_session === "string") {
+        setGuestSession(data.guest_session);
+        saveGuestSession(token, data.guest_session);
+      }
+      setPlaced(data);
       setCart({});
       setCartOpen(false);
     } catch (err) {
@@ -155,10 +181,12 @@ export function GuestMenuScreen() {
 
   // Poll the order's status while the guest watches it.
   useEffect(() => {
-    if (!placed) return;
+    if (!placed || !guestSession) return;
     const id = setInterval(async () => {
       try {
-        const res = await fetch(`/api/qr/orders/${encodeURIComponent(placed.public_ref)}`);
+        const res = await fetch(`/api/qr/orders/${encodeURIComponent(placed.public_ref)}`, {
+          headers: { "x-guest-session": guestSession },
+        });
         const body = await res.json().catch(() => null);
         const next = body?.data ?? body;
         if (res.ok && next?.status) setPlaced((p) => (p ? { ...p, status: next.status } : p));
@@ -167,7 +195,7 @@ export function GuestMenuScreen() {
       }
     }, 5000);
     return () => clearInterval(id);
-  }, [placed]);
+  }, [placed, guestSession]);
 
   if (loadError) {
     return (

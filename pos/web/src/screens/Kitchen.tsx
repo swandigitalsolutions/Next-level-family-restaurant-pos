@@ -31,6 +31,7 @@ const NEXT: Record<TicketStatus, TicketStatus | null> = {
   PREPARING: "READY",
   READY: "DONE",
   DONE: null,
+  CANCELLED: null,
 };
 
 const ACTION_LABEL: Record<TicketStatus, string> = {
@@ -38,6 +39,7 @@ const ACTION_LABEL: Record<TicketStatus, string> = {
   PREPARING: "Mark ready",
   READY: "Hand over",
   DONE: "Done",
+  CANCELLED: "Cancelled",
 };
 
 /** Ageing thresholds, in minutes. Tuned to a dhaba kitchen's own sense of late. */

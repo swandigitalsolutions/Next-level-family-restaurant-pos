@@ -126,4 +126,42 @@ describe("QR orders board", () => {
     expect(screen.queryByText("QR-1")).toBeNull();
     expect(screen.getByText("QR-2")).toBeInTheDocument();
   });
+  /* 21 Nov 2026 audit F-3: the kitchen moves its ticket and leaves the order's
+     own status at ACCEPTED, so these tabs stayed empty all service. */
+  test("an order the kitchen is cooking is filed under Cooking, not Accepted", async () => {
+    callable.fn = makeCallable({
+      "queries.qrAdminOrders": {
+        orders: [order({ status: "ACCEPTED", effective_status: "PREPARING", kitchen_ticket_id: "kt", kitchen_status: "PREPARING" })],
+      },
+    });
+    renderScreen(<QrOrdersScreen />);
+    await screen.findByText("QR-000001");
+    await userEvent.click(screen.getByRole("tab", { name: /^cooking/i }));
+    expect(screen.getByText("QR-000001")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /^accepted/i }));
+    expect(screen.queryByText("QR-000001")).toBeNull();
+  });
+
+  /* F-2: the server refuses this cancel; the button should not be offered. */
+  test("no Cancel once the kitchen has handed the order over", async () => {
+    callable.fn = makeCallable({
+      "queries.qrAdminOrders": {
+        orders: [order({ status: "ACCEPTED", effective_status: "SERVED", kitchen_ticket_id: "kt", kitchen_status: "DONE" })],
+      },
+    });
+    renderScreen(<QrOrdersScreen />);
+    await screen.findByText("QR-000001");
+    expect(screen.queryByRole("button", { name: /^cancel$/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /add to table bill/i })).toBeEnabled();
+  });
+
+  test("an accepted order still in the queue can still be cancelled", async () => {
+    callable.fn = makeCallable({
+      "queries.qrAdminOrders": {
+        orders: [order({ status: "ACCEPTED", effective_status: "ACCEPTED", kitchen_ticket_id: "kt", kitchen_status: "QUEUED" })],
+      },
+    });
+    renderScreen(<QrOrdersScreen />);
+    expect(await screen.findByRole("button", { name: /^cancel$/i })).toBeEnabled();
+  });
 });

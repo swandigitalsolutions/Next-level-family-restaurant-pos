@@ -18,6 +18,7 @@ import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
 import { auditInTx } from "../../lib/audit";
+import { assertCancellable, cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
 import { dateKey } from "../../lib/money";
 import { withTransaction } from "../../lib/db";
 import { broadcast } from "../../lib/broadcastClient";
@@ -55,17 +56,27 @@ export const handler = dispatch({
     if (["PENDING_PAYMENT", "CONFIRMED", "COMPLETED", "PAYMENT_FAILED"].includes(to)) {
       throw new HttpError(409, "failed-precondition", to === "COMPLETED" ? "Use Settle Bill to complete a website order" : `${to} is set by the payment flow`);
     }
+    let closedTicket: string | null = null;
     const out = await withTransaction(async (client) => {
       const snap = await client.query("SELECT * FROM website_orders WHERE id=$1 FOR UPDATE", [id]);
       if (!snap.rowCount) throw new HttpError(404, "not-found", "Order not found");
       const from = String(snap.rows[0].status ?? "");
       if (from === to) return orderRow(snap.rows[0]);
       if (!legalWebsiteOrderTransition(from, to)) throw new HttpError(409, "failed-precondition", `Cannot move an order from ${from} to ${to}`);
+      // Same rule as a QR cancel: never after the food is handed over, and the
+      // kitchen stops making it (lib/kitchenCancel).
+      if (to === "CANCELLED") {
+        assertCancellable(snap.rows[0].kitchen_status);
+        closedTicket = await cancelKitchenTicketInTx(client, "website", id);
+      }
       await client.query("UPDATE website_orders SET status=$2, updated_at=now() WHERE id=$1", [id, to]);
       const after = await client.query("SELECT * FROM website_orders WHERE id=$1", [id]);
       return orderRow(after.rows[0]);
     });
     await broadcast("website_orders", { type: "order.status", id, status: to }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    if (closedTicket) {
+      await broadcast("kitchen", { type: "ticket.updated", ticket: { id: closedTicket, status: "CANCELLED" } }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    }
     return out;
   },
 

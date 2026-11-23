@@ -136,6 +136,9 @@ export interface QrOrder {
   customer_name: string;
   note: string | null;
   status: QrStatus;
+  /** The order's status with the kitchen's progress folded in (what the guest
+   * sees). Optional so an older server still renders. */
+  effective_status?: QrStatus;
   kitchen_ticket_id: string | null;
   kitchen_status: string | null;
   subtotal: number;
@@ -177,7 +180,9 @@ export interface WebsiteOrder {
   confirmed_at: string | null;
 }
 
-export type TicketStatus = "QUEUED" | "PREPARING" | "READY" | "DONE";
+/** CANCELLED: reception cancelled the order after accepting it (migration 006).
+ * Never in the kitchen's open list; it only appears in history. */
+export type TicketStatus = "QUEUED" | "PREPARING" | "READY" | "DONE" | "CANCELLED";
 
 export interface KitchenTicket {
   id: string;

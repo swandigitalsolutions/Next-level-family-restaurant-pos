@@ -3,7 +3,8 @@
  * bill history, the audit log, the cafe till, tables and the dashboard.
  */
 import { describe, test, expect, beforeEach, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { renderScreen, makeCallable, sessionUser } from "../test/render";
 
@@ -159,6 +160,63 @@ describe("guest QR menu", () => {
     expect(screen.getByText("QR-000001")).toBeInTheDocument();
     expect(screen.getByText("Received")).toBeInTheDocument();
     expect(calls.some((c) => c.includes("/api/qr/orders"))).toBe(true);
+  });
+
+  /* 21 Nov 2026 audit S-2: an order is readable only with the guest session the
+     server issued to the phone that placed it. */
+  describe("guest session", () => {
+    const placedBody = { data: { public_ref: "r1", order_no: "QR-000001", status: "NEW", grand_total: 120, guest_session: "sess-from-server" } };
+    beforeEach(() => localStorage.clear());
+    // Mounted on the app's real route, so the table code comes from the URL.
+    const renderAt = (path: string) =>
+      render(
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/menu/:token" element={<GuestMenuScreen />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+    async function placeOne() {
+      await userEvent.click(await screen.findByRole("button", { name: /^add$/i }));
+      await userEvent.click(screen.getByRole("button", { name: /view order/i }));
+      await userEvent.click(screen.getByRole("button", { name: /place order/i }));
+      await screen.findByText("Order placed");
+    }
+    const header = (init?: RequestInit) => new Headers(init?.headers).get("x-guest-session");
+
+    test("the session the server issues is kept for this table", async () => {
+      mockFetch((url) => (url.includes("/api/qr/menu/") ? { ok: true, body: { data: menu } } : { ok: true, body: placedBody }));
+      renderAt("/menu/tok");
+      await placeOne();
+      expect(localStorage.getItem("nlfr.qr.session.tok")).toBe("sess-from-server");
+    });
+
+    test("a phone that already has a session sends it with its next order", async () => {
+      localStorage.setItem("nlfr.qr.session.tok", "sess-earlier");
+      const posted: Array<string | null> = [];
+      mockFetch((url, init) => {
+        if (url.includes("/api/qr/menu/")) return { ok: true, body: { data: menu } };
+        if (init?.method === "POST") posted.push(header(init));
+        return { ok: true, body: placedBody };
+      });
+      renderAt("/menu/tok");
+      await placeOne();
+      expect(posted).toEqual(["sess-earlier"]);
+    });
+
+    test("following the order sends the session; the ref alone is not enough", async () => {
+      const polled: Array<string | null> = [];
+      mockFetch((url, init) => {
+        if (url.includes("/api/qr/menu/")) return { ok: true, body: { data: menu } };
+        if (url.includes("/api/qr/orders/r1")) polled.push(header(init));
+        return { ok: true, body: placedBody };
+      });
+      renderAt("/menu/tok");
+      await placeOne();
+      await waitFor(() => expect(polled.length).toBeGreaterThan(0), { timeout: 7000 });
+      expect(polled[0]).toBe("sess-from-server");
+    }, 10_000);
   });
 
   test("says clearly that nothing is charged now", async () => {

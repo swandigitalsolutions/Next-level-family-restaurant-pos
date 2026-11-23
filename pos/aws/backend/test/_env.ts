@@ -29,6 +29,8 @@ process.env.WEBSITE_API_KEYS = "test-website-key";
 // Off in production for now (server/index.ts); the suite keeps it covered.
 process.env.WEBSITE_ORDERS_ENABLED = "true";
 process.env.FUNCTIONS_EMULATOR = "true";
+// The QR guest session (lib/guestSession) is signed with a key derived from it.
+process.env.JWT_SECRET = process.env.JWT_SECRET || "test-only-secret-at-least-32-characters-long";
 
 /* Opening a NEW TCP connection to a Dockerised Postgres on Windows goes through
    Docker Desktop's userspace port proxy, which under load is slow enough to

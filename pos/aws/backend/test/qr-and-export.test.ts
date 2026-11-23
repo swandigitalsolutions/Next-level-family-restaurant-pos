@@ -18,12 +18,14 @@ function loadExportHandler() {
   return require("../src/handlers/http/exportReport").handler as (e: any) => Promise<any>;
 }
 
-function qrEvent(method: string, path: string, body?: unknown): any {
+/** `session`: the guest session the server issued with the order (reading
+ * an order requires it since the 21 Nov 2026 audit, lib/guestSession). */
+function qrEvent(method: string, path: string, body?: unknown, session?: string): any {
   return {
     rawPath: path,
     body: body === undefined ? undefined : JSON.stringify(body),
     isBase64Encoded: false,
-    headers: {},
+    headers: session ? { "x-guest-session": session } : {},
     queryStringParameters: {},
     requestContext: { http: { method, sourceIp: "127.0.0.1" } },
   };
@@ -132,14 +134,14 @@ test("QR order: the customer can poll its status, and only their own table's ord
     token, items: [{ id: food, kind: "food", qty: 1 }],
   }))).data;
 
-  const polled = await qrApi(qrEvent("GET", `/api/qr/orders/${created.public_ref}`));
+  const polled = await qrApi(qrEvent("GET", `/api/qr/orders/${created.public_ref}`, undefined, created.guest_session));
   assert.equal((polled as any).statusCode, 200);
   assert.equal(parse(polled).data.order_no, created.order_no);
 
-  const missing = await qrApi(qrEvent("GET", "/api/qr/orders/deadbeef"));
+  const missing = await qrApi(qrEvent("GET", "/api/qr/orders/deadbeef", undefined, created.guest_session));
   assert.equal((missing as any).statusCode, 404);
 
-  const board = await qrApi(qrEvent("GET", `/api/qr/tables/${token}/orders`));
+  const board = await qrApi(qrEvent("GET", `/api/qr/tables/${token}/orders`, undefined, created.guest_session));
   assert.equal((board as any).statusCode, 200);
   assert.equal(parse(board).data.orders.length, 1);
 });

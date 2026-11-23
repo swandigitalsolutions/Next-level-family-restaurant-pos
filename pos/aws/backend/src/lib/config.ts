@@ -172,9 +172,7 @@ export function legalWebsiteOrderTransition(from: string, to: string): boolean {
 /** Advance = half the total (goods + tax), rounded to whole paise. */
 export const ADVANCE_RATE = 0.5;
 
-/** Login throttle (backend/app.py LOGIN_MAX_ATTEMPTS / LOGIN_LOCKOUT_SECONDS). */
-export const LOGIN_MAX_ATTEMPTS = 6;
-export const LOGIN_LOCKOUT_SECONDS = 5 * 60;
+/* Login throttle limits: see lib/loginGuard.ts LOGIN_GUARD_RULES. */
 
 /** Default sample GSTIN printed on receipts (frontend/js/common.js RESTAURANT_GSTIN). */
 export const RESTAURANT_GSTIN = process.env.RESTAURANT_GSTIN || "22AAAAA0000A1Z5";

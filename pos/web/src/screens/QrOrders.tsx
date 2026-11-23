@@ -36,6 +36,12 @@ const TONE: Record<QrStatus, PillTone> = {
   CANCELLED: "danger",
 };
 
+/** Where the order really is, including the kitchen's progress. The stored
+ * status stays ACCEPTED while the kitchen cooks, so the tabs were empty. */
+function shownStatus(order: QrOrder): QrStatus {
+  return order.effective_status ?? order.status;
+}
+
 export function QrOrdersScreen() {
   const [filter, setFilter] = useState<QrStatus | "ALL">("ALL");
   const { data, error, initial, reload } = useQuery<{ orders: QrOrder[] }>("queries", "qrAdminOrders", { scope: "all" });
@@ -51,11 +57,11 @@ export function QrOrdersScreen() {
   const orders = useMemo(() => data?.orders ?? [], [data]);
   const counts = useMemo(() => {
     const out: Record<string, number> = { ALL: orders.length };
-    for (const o of orders) out[o.status] = (out[o.status] ?? 0) + 1;
+    for (const o of orders) out[shownStatus(o)] = (out[shownStatus(o)] ?? 0) + 1;
     return out;
   }, [orders]);
 
-  const visible = filter === "ALL" ? orders : orders.filter((o) => o.status === filter);
+  const visible = filter === "ALL" ? orders : orders.filter((o) => shownStatus(o) === filter);
 
   function flash(message: string) {
     setToast(message);
@@ -137,7 +143,7 @@ export function QrOrdersScreen() {
                     <span className="board-where">Table {order.table_label}</span>
                   </div>
                   <div className="board-card-meta">
-                    <Pill tone={TONE[order.status]}>{order.status}</Pill>
+                    <Pill tone={TONE[shownStatus(order)]}>{shownStatus(order)}</Pill>
                     <span className="board-age num">{elapsed(order.created_at, now)}</span>
                   </div>
                 </div>
@@ -183,7 +189,7 @@ export function QrOrdersScreen() {
                         Mark served
                       </Button>
                     )}
-                    {["NEW", "ACCEPTED"].includes(order.status) && (
+                    {["NEW", "ACCEPTED"].includes(order.status) && order.kitchen_status !== "DONE" && (
                       <Button
                         variant="danger"
                         onClick={() => {

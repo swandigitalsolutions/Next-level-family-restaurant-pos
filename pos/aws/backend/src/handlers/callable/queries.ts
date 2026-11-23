@@ -18,6 +18,7 @@ import { getPool, withTransaction } from "../../lib/db";
 import { computeRolling } from "../../lib/statsService";
 import { posImageUrl } from "../../lib/assetUrl";
 import { priceFromCatalog } from "../../lib/catalogPrices";
+import { guestStatus } from "../http/qrApi";
 
 const channelOf = (kind: string, salesChannel: string) => salesChannel || (kind === "cafe" ? "OUTSIDE_CAFE" : "RESTAURANT");
 const catRow = (r: any) => ({ id: r.id, name: r.name, status: r.status, sort_order: r.sort_order, kind: r.kind, sales_channel: channelOf(r.kind, r.sales_channel) });
@@ -69,6 +70,10 @@ const kitchenTicketRow = (r: any) => ({
 const qrOrderRow = (r: any) => ({
   id: r.public_ref, order_no: r.order_no, public_ref: r.public_ref, table_id: r.table_id, table_label: r.table_no,
   customer_name: r.customer_name, note: r.note ?? null, status: r.status, kitchen_ticket_id: r.kitchen_ticket_id ?? null, kitchen_status: r.kitchen_status ?? null,
+  /* Where the order really is. The kitchen moves its ticket and leaves
+     qr_orders.status at ACCEPTED, so the reception board's Cooking / Ready /
+     Served tabs stayed empty all night. Same rule as the guest's phone. */
+  effective_status: guestStatus(r.status, r.kitchen_status),
   subtotal: Number(r.subtotal), tax: Number(r.tax), grand_total: Number(r.grand_total), pushed_to_bill: r.pushed_to_bill ? 1 : 0,
   table_session_id: r.table_session_id ?? null, created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
   items: (r.items || []).map((it: any) => ({ item_kind: it.kind, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) })),

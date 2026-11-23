@@ -7,10 +7,8 @@
  * client-facing grant (002_privileges.sql) — same "denied for every client
  * incl. admin, Admin-SDK/app-role only" posture as Firestore rules gave.
  */
-import { getPool, withTransaction } from "./db";
+import { getPool } from "./db";
 import { Role, normalizeRole } from "./config";
-import { LOGIN_MAX_ATTEMPTS, LOGIN_LOCKOUT_SECONDS } from "./config";
-import * as crypto from "crypto";
 
 export interface UserProfile {
   uid: string;
@@ -146,49 +144,5 @@ export async function updateCredential(uid: string, patch: { passwordHash?: stri
   await pool.query("UPDATE user_credentials SET password_hash = $2, updated_at = now() WHERE uid = $1", [uid, patch.passwordHash]);
 }
 
-// --- login throttle (durable, cross-Lambda-instance; 6 failures/IP -> 5min lockout) ---
+// Login throttling lives in ./loginGuard (account + address counters).
 
-export interface ThrottleEntry { count: number; lockedAt: number }
-
-export async function throttleGet(key: string): Promise<ThrottleEntry | null> {
-  const pool = await getPool();
-  const res = await pool.query("SELECT count, locked_at FROM auth_throttle WHERE ip_hash = $1", [key]);
-  const row = res.rows[0];
-  return row ? { count: Number(row.count) || 0, lockedAt: Number(row.locked_at) || 0 } : null;
-}
-
-export async function throttleBump(key: string): Promise<void> {
-  await withTransaction(async (client) => {
-    await client.query(
-      `INSERT INTO auth_throttle (ip_hash, count, locked_at) VALUES ($1, 1, $2)
-       ON CONFLICT (ip_hash) DO UPDATE SET count = auth_throttle.count + 1, locked_at = $2`,
-      [key, Date.now()],
-    );
-  });
-}
-
-export async function throttleClear(key: string): Promise<void> {
-  const pool = await getPool();
-  await pool.query("DELETE FROM auth_throttle WHERE ip_hash = $1", [key]);
-}
-
-/** backend/app.py _login_throttle_key — first X-Forwarded-For hop, else source IP. */
-export function callerIpHash(headers: Record<string, string | undefined>, sourceIp: string | undefined): string {
-  const fwd = String(headers["x-forwarded-for"] || "").split(",")[0].trim();
-  const ip = fwd || sourceIp || "unknown";
-  return crypto.createHash("sha256").update(ip).digest("hex");
-}
-
-export async function isLocked(key: string): Promise<boolean> {
-  const entry = await throttleGet(key);
-  if (!entry) return false;
-  if (entry.count < LOGIN_MAX_ATTEMPTS) return false;
-  if (Date.now() - entry.lockedAt > LOGIN_LOCKOUT_SECONDS * 1000) {
-    await throttleClear(key);
-    return false;
-  }
-  return true;
-}
-
-export const registerFailure = throttleBump;
-export const clearFailures = throttleClear;

@@ -12,43 +12,35 @@
  * This is the one callable route exposed WITHOUT a Cognito authorizer (see
  * api-stack.ts) since the caller has no token yet.
  */
-import { findUserByUsername, callerIpHash, isLocked, registerFailure, clearFailures } from "../../lib/repo";
+import { findUserByUsername } from "../../lib/repo";
+import { callerIp, reserveLoginAttempt, releaseLoginAttempt, LOCKED_MESSAGE } from "../../lib/loginGuard";
 import { signInWithPassword } from "../../lib/cognitoAuth";
 import { ok, err, withErrors } from "../../lib/http";
 
+/* Not used by the self-hosted server (src/server/auth.ts is), kept for the
+   AWS track. Same protection as the server: account-based lockout with a
+   per-address ceiling (lib/loginGuard). It used to answer "deactivated"
+   BEFORE checking the password, which told a stranger the account existed;
+   a deactivated user is disabled in Cognito too, so it now gets the same
+   "Invalid username or password" as anyone with a wrong password. */
 export const handler = withErrors(async (event: any) => {
   const body = event.body ? JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, "base64").toString("utf8") : event.body) : {};
   const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
   const sourceIp = event.requestContext?.http?.sourceIp;
-  const key = callerIpHash(headers as any, sourceIp);
-
-  if (await isLocked(key)) {
-    return err("Too many failed attempts. Please try again in a few minutes.", 429, "resource-exhausted");
-  }
 
   const username = String(body?.username ?? "").trim().toLowerCase();
   const password = String(body?.password ?? "");
   if (!username || !password) return err("Username and password are required", 400, "invalid-argument");
 
-  const profile = await findUserByUsername(username);
-  if (!profile) {
-    await registerFailure(key);
-    return err("Invalid username or password", 401, "unauthenticated");
-  }
-  if ((profile.status || "active") !== "active") {
-    // Do not register this as a failed attempt — it is a correct password on
-    // a deactivated account, not a guess; Cognito itself is also disabled for
-    // this user (staffAdmin.deactivateStaff), so the auth call below would
-    // fail anyway, but we short-circuit for the exact Flask-parity message.
-    return err("This account has been deactivated. Contact your administrator.", 403, "permission-denied");
-  }
+  const reservation = await reserveLoginAttempt(callerIp(headers as any, sourceIp), username);
+  if (!reservation.ok) return err(LOCKED_MESSAGE, 429, "resource-exhausted");
 
-  const tokens = await signInWithPassword(username, password);
-  if (!tokens) {
-    await registerFailure(key);
+  const profile = await findUserByUsername(username);
+  const tokens = profile ? await signInWithPassword(username, password) : null;
+  if (!profile || !tokens || (profile.status || "active") !== "active") {
     return err("Invalid username or password", 401, "unauthenticated");
   }
-  await clearFailures(key);
+  await releaseLoginAttempt(reservation.keys);
 
   return ok({
     token: tokens.idToken,

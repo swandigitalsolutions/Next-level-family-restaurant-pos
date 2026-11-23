@@ -52,11 +52,15 @@ export function toFloat(
   return round2(val);
 }
 
-/** backend/app.py to_positive_int (Python int() truncates floats, rejects "3.5"). */
+/** backend/app.py to_positive_int, minus one inherited behaviour: Python's
+ * int() truncated a float, so a till line of qty 2.5 was billed (and taken off
+ * stock) as 2, and 1.9 as 1, with nothing to say so. The guest QR route already
+ * refused fractions; a staff bill now does the same instead of guessing. */
 export function toPositiveInt(value: unknown, fieldName: string): number {
   let val: number;
   if (typeof value === "number") {
-    val = Math.trunc(value);
+    if (!Number.isInteger(value)) throw new ValidationError(`${fieldName} must be a whole number`);
+    val = value;
   } else if (typeof value === "string" && /^[+-]?\d+$/.test(value.trim())) {
     val = parseInt(value.trim(), 10);
   } else {

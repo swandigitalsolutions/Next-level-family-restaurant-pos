@@ -1,7 +1,8 @@
 /**
  * Staff-side QR order management — Lambda port of
- * firebase/functions/src/callable/qrOrdersAdmin.ts. Neither operation is
- * audited (matches the Firebase version).
+ * firebase/functions/src/callable/qrOrdersAdmin.ts. A cancel is audited and
+ * reaches the kitchen (lib/kitchenCancel); other status steps are not audited
+ * (matches the Firebase version).
  */
 import { randomUUID } from "crypto";
 import { dispatch } from "../../lib/callable";
@@ -10,6 +11,8 @@ import { QR_STATUSES, legalQrTransition } from "../../lib/config";
 import { round2 } from "../../lib/money";
 import { withTransaction } from "../../lib/db";
 import { broadcast } from "../../lib/broadcastClient";
+import { auditInTx } from "../../lib/audit";
+import { assertCancellable, cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
 
 const OPERATIONAL = ["billing", "manager", "admin"] as const;
 
@@ -18,23 +21,39 @@ const taxOf = (rows: any[]) => round2(rows.reduce((s, r) => s + (Number(r.lineTo
 
 export const handler = dispatch({
   async setQrOrderStatus(body, event) {
-    assertRole(event as any, [...OPERATIONAL]);
+    const caller = assertRole(event as any, [...OPERATIONAL]);
     const ref = String(body?.ref ?? "");
     const status = String(body?.status ?? "").toUpperCase();
     if (!ref) throw new HttpError(422, "invalid-argument", "ref is required");
     if (!(QR_STATUSES as readonly string[]).includes(status)) throw new HttpError(422, "invalid-argument", "Unknown status");
 
+    let closedTicket: string | null = null;
     const out = await withTransaction(async (client) => {
       const snap = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1 FOR UPDATE", [ref]);
       if (!snap.rowCount) throw new HttpError(404, "not-found", "Order not found");
-      const from = String(snap.rows[0].status ?? "NEW");
-      if (from === status) return { ref, ...snap.rows[0] };
+      const order = snap.rows[0];
+      const from = String(order.status ?? "NEW");
+      if (from === status) return { ref, ...order };
       if (!legalQrTransition(from, status)) throw new HttpError(409, "failed-precondition", `Cannot move an order from ${from} to ${status}`);
+      if (status === "CANCELLED") {
+        assertCancellable(order.kitchen_status);
+        closedTicket = await cancelKitchenTicketInTx(client, "qr", ref);
+      }
       await client.query("UPDATE qr_orders SET status=$2, updated_at=now() WHERE public_ref=$1", [ref, status]);
+      if (status === "CANCELLED") {
+        await auditInTx(client, {
+          actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role,
+          action: "qr_order.cancel", entityType: "qr_order", entityId: ref,
+          details: { order_no: order.order_no, table_no: order.table_no, from, kitchen_status: order.kitchen_status ?? null, grand_total: Number(order.grand_total) },
+        });
+      }
       const after = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref]);
       return { ref, ...after.rows[0] };
     });
     await broadcast("live_orders", { type: "qr_order.status", ref, status }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    if (closedTicket) {
+      await broadcast("kitchen", { type: "ticket.updated", ticket: { id: closedTicket, status: "CANCELLED" } }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    }
     return out;
   },
 

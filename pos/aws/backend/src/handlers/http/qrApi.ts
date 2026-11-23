@@ -15,6 +15,7 @@ import { peekCounter, commitCounter } from "../../lib/counters";
 import { dateKey, round2, ValidationError } from "../../lib/money";
 import { broadcast } from "../../lib/broadcastClient";
 import { posImageUrl } from "../../lib/assetUrl";
+import { issueGuestSession, verifyGuestSession, guestSessionHash, guestSessionFrom } from "../../lib/guestSession";
 
 function ok(data: unknown, status = 200): APIGatewayProxyResultV2 {
   return { statusCode: status, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ success: true, data }) };
@@ -42,10 +43,12 @@ export function guestStatus(status: string, kitchenStatus?: string | null): stri
   return order.indexOf(fromKitchen) > order.indexOf(status) ? fromKitchen : status;
 }
 
+/** What a guest may see of their OWN order. No staff-side ids (the table
+ * session it was billed to), and never the guest session itself. */
 function qrOrderPayload(row: any) {
   return {
     id: row.public_ref, order_no: row.order_no, public_ref: row.public_ref,
-    table_id: row.table_id ?? null, table_session_id: row.table_session_id ?? null,
+    table_id: row.table_id ?? null,
     customer_name: row.customer_name, note: row.note ?? null, status: guestStatus(row.status, row.kitchen_status),
     subtotal: Number(row.subtotal), tax: Number(row.tax), grand_total: Number(row.grand_total),
     pushed_to_bill: row.pushed_to_bill ? 1 : 0,
@@ -138,34 +141,52 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       const note = String(body.note || "").trim().slice(0, 280) || null;
       const publicRef = randomUUID().replace(/-/g, "");
       const now = new Date();
+      /* The phone's guest session: kept if it already has a valid one for
+         this table (a second round of drinks joins the first order), issued
+         otherwise. Anything else in the header is ignored, never trusted. */
+      const offered = guestSessionFrom(event.headers as any);
+      const guestSession = verifyGuestSession(offered, table.id) ? offered : issueGuestSession(table.id);
 
       await withTransaction(async (client) => {
         const cur = await peekCounter(client, "qrOrder");
         const orderNo = await commitCounter(client, "qrOrder", cur + 1);
         await client.query(
-          `INSERT INTO qr_orders (public_ref, order_no, table_id, table_no, customer_name, note, status, subtotal, tax, grand_total, pushed_to_bill, created_at, updated_at, date_key, items)
-           VALUES ($1,$2,$3,$4,$5,$6,'NEW',$7,$8,$9,false,$10,$10,$11,$12)`,
-          [publicRef, orderNo, table.id, table.table_no, customerName, note, subtotal, taxTotal, grandTotal, now, dateKey(now, RESTAURANT_TZ), JSON.stringify(clean)],
+          `INSERT INTO qr_orders (public_ref, order_no, table_id, table_no, customer_name, note, status, subtotal, tax, grand_total, pushed_to_bill, created_at, updated_at, date_key, items, guest_session_hash)
+           VALUES ($1,$2,$3,$4,$5,$6,'NEW',$7,$8,$9,false,$10,$10,$11,$12,$13)`,
+          [publicRef, orderNo, table.id, table.table_no, customerName, note, subtotal, taxTotal, grandTotal, now, dateKey(now, RESTAURANT_TZ), JSON.stringify(clean), guestSessionHash(guestSession)],
         );
       });
       const saved = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1", [publicRef])).rows[0];
       await broadcast("live_orders", { type: "qr_order.created", ref: publicRef }).catch((e) => console.error("broadcast failed (non-fatal)", e));
-      return ok({ ...qrOrderPayload(saved), table_label: table.table_no }, 201);
+      return ok({ ...qrOrderPayload(saved), table_label: table.table_no, guest_session: guestSession }, 201);
     }
+
+    /* Reading orders needs the guest session that placed them (lib/
+       guestSession). An order that is not the caller's answers exactly like
+       one that does not exist, so a reference cannot be probed. */
+    const session = guestSessionFrom(event.headers as any);
 
     // GET /orders/:ref
     if (method === "GET" && parts[0] === "orders" && parts[1]) {
-      const row = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1", [parts[1]])).rows[0];
-      if (!row) return err("Order not found", 404);
+      const row = session
+        ? (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1 AND guest_session_hash=$2", [parts[1], guestSessionHash(session)])).rows[0]
+        : null;
+      if (!row || !verifyGuestSession(session, row.table_id)) return err("Order not found", 404);
       return ok({ ...qrOrderPayload(row), table_label: row.table_no, status_flow: QR_STATUSES });
     }
 
-    // GET /tables/:token/orders
+    // GET /tables/:token/orders — this phone's orders at this table today, no one else's.
     if (method === "GET" && parts[0] === "tables" && parts[1] && parts[2] === "orders") {
       const table = await tableByToken(parts[1]);
       if (!table) return err("This table code is not valid.", 404);
+      if (!verifyGuestSession(session, table.id)) return err("Your orders are shown on the phone that placed them.", 401);
       const today = dateKey(new Date(), RESTAURANT_TZ);
-      const rows = (await pool.query("SELECT * FROM qr_orders WHERE table_id=$1 AND date_key=$2 ORDER BY created_at DESC", [table.id, today])).rows;
+      const rows = (
+        await pool.query(
+          "SELECT * FROM qr_orders WHERE table_id=$1 AND date_key=$2 AND guest_session_hash=$3 ORDER BY created_at DESC",
+          [table.id, today, guestSessionHash(session)],
+        )
+      ).rows;
       return ok({ table_label: table.table_no, orders: rows.map(qrOrderPayload) });
     }
 

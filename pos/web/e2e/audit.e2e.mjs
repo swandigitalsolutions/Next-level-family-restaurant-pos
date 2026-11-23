@@ -7,7 +7,19 @@
  *
  * Expects the README-POS.md dev accounts (admin/admin123 … owner/owner123), a
  * deactivated account gone/gone12345, tables T1–T10/G1/G2, the seeded food and
- * cafe menus and a small bar catalog (one item with stock 2).
+ * cafe menus and a small bar catalog. The bar items the specs name and price
+ * against (create them in Menu → Bar, or with catalogAdmin.upsertCatalogItem):
+ *
+ *   name                 price  tax_rate  stock_qty
+ *   Kingfisher Premium     250      18       500     ("₹590.00" = 2 × 250 + 18%)
+ *   Blenders Pride Peg     500      18        50     (the "stock 'abc'" spec)
+ *   Budweiser              250      18         2     (the "bar stock limit" spec)
+ *
+ * No other bar item with stock above 5 may sort before them, and no kitchen
+ * ticket may be left open for table T5 (the QR spec takes the first one).
+ *
+ * Playwright's own Chromium is not required: on a machine with Edge, launch
+ * through a wrapper that sets `channel: "msedge"` before importing this file.
  *
  * Every page records console errors, page errors and failed/4xx-5xx network
  * requests; they are written to OUT/results.json next to the screenshots.
@@ -884,11 +896,13 @@ spec("bill history: search, type and date filters", async ({ page }) => {
   await p.getByRole("tab", { name: "Bar" }).click();
   await p.waitForTimeout(700);
   const barTypes = await p.locator(".orders-list .ui-pill").allInnerTexts();
-  check(barTypes.length > 0 && barTypes.every((x) => x === "ALCOHOL" || x === "Cancelled"), `bar filter: ${barTypes.join(",")}`);
+  // .ui-pill is text-transform: uppercase, and innerText applies it: a
+  // cancelled bill reads back as "CANCELLED", not as the "Cancelled" in the JSX.
+  check(barTypes.length > 0 && barTypes.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase())), `bar filter: ${barTypes.join(",")}`);
   await p.getByRole("tab", { name: "Cafe" }).click();
   await p.waitForTimeout(700);
   const cafeTypes = await p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts();
-  check(cafeTypes.length > 0 && cafeTypes.every((x) => x === "CAFE" || x === "Cancelled"), `cafe filter: ${cafeTypes.join(",")}`);
+  check(cafeTypes.length > 0 && cafeTypes.every((x) => ["CAFE", "CANCELLED"].includes(x.toUpperCase())), `cafe filter: ${cafeTypes.join(",")}`);
   await p.getByRole("tab", { name: "All" }).click();
   const firstNo = await p.locator(".orders-no").first().innerText();
   await p.getByLabel("Search bill no, name or phone").fill(firstNo);

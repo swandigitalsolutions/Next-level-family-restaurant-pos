@@ -15,12 +15,14 @@ import { handler as kitchenHandler } from "../src/handlers/callable/kitchen";
  * read qr_orders.status.
  */
 
-function qrEvent(method: string, path: string, body?: unknown): any {
+/** `session`: the guest session the server issued with the order (reading
+ * an order requires it since the 21 Nov 2026 audit, lib/guestSession). */
+function qrEvent(method: string, path: string, body?: unknown, session?: string): any {
   return {
     rawPath: path,
     body: body === undefined ? undefined : JSON.stringify(body),
     isBase64Encoded: false,
-    headers: {},
+    headers: session ? { "x-guest-session": session } : {},
     queryStringParameters: {},
     requestContext: { http: { method, sourceIp: "127.0.0.1" } },
   };
@@ -55,8 +57,8 @@ test("a guest watching their order sees the kitchen's progress, through to serve
 
   const placed = await qrApi(qrEvent("POST", "/api/qr/orders", { token, customer_name: "Asha", items: [{ id: biryani, kind: "food", qty: 1 }] }) as any) as any;
   assert.equal(placed.statusCode, 201, placed.body);
-  const ref = JSON.parse(placed.body).data.public_ref;
-  const watch = async () => JSON.parse(((await qrApi(qrEvent("GET", `/api/qr/orders/${ref}`) as any)) as any).body).data.status;
+  const { public_ref: ref, guest_session: session } = JSON.parse(placed.body).data;
+  const watch = async () => JSON.parse(((await qrApi(qrEvent("GET", `/api/qr/orders/${ref}`, undefined, session) as any)) as any).body).data.status;
 
   assert.equal(await watch(), "NEW");
   const ticket = await kitchen("acceptOrderToKitchen", { source: "qr", id: ref }, "billing");
