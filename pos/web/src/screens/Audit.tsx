@@ -24,7 +24,10 @@ export function AuditScreen() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const limit = 50;
 
-  const { data, error, initial, reload } = useQuery<{ entries: AuditEntry[]; total: number }>("queries", "auditLog", {
+  /* No total: counting the whole log on every page grew with every bill ever
+     written. The server says whether an older page exists. (`total` is kept
+     for an older server, which still sends it.) */
+  const { data, error, initial, reload } = useQuery<{ entries: AuditEntry[]; total?: number | null; has_more?: boolean }>("queries", "auditLog", {
     entity_type: entityType,
     action: actionFilter.trim(),
     limit,
@@ -32,7 +35,7 @@ export function AuditScreen() {
   });
 
   const entries = data?.entries ?? [];
-  const total = data?.total ?? 0;
+  const hasOlder = data?.has_more ?? (typeof data?.total === "number" ? (page + 1) * limit < data.total : false);
 
   // Group by day so a long ledger stays scannable.
   const days = entries.reduce<Array<{ day: string; rows: AuditEntry[] }>>((acc, entry) => {
@@ -119,9 +122,9 @@ export function AuditScreen() {
               Newer
             </Button>
             <span className="num">
-              {page * limit + 1}–{Math.min((page + 1) * limit, total)} of {total}
+              {page * limit + 1}–{page * limit + entries.length}
             </span>
-            <Button onClick={() => setPage((p) => p + 1)} disabled={(page + 1) * limit >= total}>
+            <Button onClick={() => setPage((p) => p + 1)} disabled={!hasOlder}>
               Older
             </Button>
           </div>

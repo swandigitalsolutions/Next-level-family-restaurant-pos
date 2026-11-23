@@ -1,0 +1,211 @@
+{
+  "label": "stress10x",
+  "sessions": 100,
+  "seconds": 128,
+  "thinkScale": 0.1,
+  "mix": {
+    "counterCashier": 20,
+    "waiter": 30,
+    "qrGuest": 30,
+    "cafeCashier": 6,
+    "reception": 4,
+    "kitchenCook": 4,
+    "managerUser": 6
+  },
+  "requests": 8631,
+  "rps": 67.4,
+  "errors": 6,
+  "errorRate": 0.07,
+  "ordersCompleted": 1895,
+  "ordersPerMin": 887.4,
+  "wsMessages": 32079,
+  "wsSockets": 70,
+  "ops": [
+    {
+      "op": "bill.create.ALCOHOL",
+      "n": 283,
+      "rps": 2.21,
+      "p50": 19,
+      "p95": 3224,
+      "p99": 6145,
+      "max": 6942
+    },
+    {
+      "op": "bill.create.CAFE",
+      "n": 284,
+      "rps": 2.22,
+      "p50": 23,
+      "p95": 2855,
+      "p99": 3998,
+      "max": 4045
+    },
+    {
+      "op": "bill.create.FOOD",
+      "n": 868,
+      "rps": 6.77,
+      "p50": 22,
+      "p95": 3299,
+      "p99": 4040,
+      "max": 6645
+    },
+    {
+      "op": "dashboard.get",
+      "n": 156,
+      "rps": 1.22,
+      "p50": 12,
+      "p95": 3097,
+      "p99": 3415,
+      "max": 3496
+    },
+    {
+      "op": "history.page",
+      "n": 156,
+      "rps": 1.22,
+      "p50": 195,
+      "p95": 447,
+      "p99": 3345,
+      "max": 3394
+    },
+    {
+      "op": "history.search",
+      "n": 156,
+      "rps": 1.22,
+      "p50": 911,
+      "p95": 4735,
+      "p99": 7406,
+      "max": 7661
+    },
+    {
+      "op": "kitchen.advance",
+      "n": 1487,
+      "rps": 11.61,
+      "p50": 10,
+      "p95": 96,
+      "p99": 277,
+      "max": 3463
+    },
+    {
+      "op": "kitchen.list",
+      "n": 539,
+      "rps": 4.21,
+      "p50": 8,
+      "p95": 2990,
+      "p99": 3301,
+      "max": 3733
+    },
+    {
+      "op": "qr.accept",
+      "n": 769,
+      "rps": 6,
+      "p50": 18,
+      "p95": 113,
+      "p99": 282,
+      "max": 4061
+    },
+    {
+      "op": "qr.board",
+      "n": 529,
+      "rps": 4.13,
+      "p50": 37,
+      "p95": 3026,
+      "p99": 3405,
+      "max": 3867
+    },
+    {
+      "op": "qr.menu",
+      "n": 346,
+      "rps": 2.7,
+      "p50": 16,
+      "p95": 2755,
+      "p99": 3406,
+      "max": 3640
+    },
+    {
+      "op": "qr.order",
+      "n": 346,
+      "rps": 2.7,
+      "p50": 28,
+      "p95": 3302,
+      "p99": 3968,
+      "max": 6566
+    },
+    {
+      "op": "qr.poll",
+      "n": 1002,
+      "rps": 7.82,
+      "p50": 5,
+      "p95": 2960,
+      "p99": 3288,
+      "max": 3713
+    },
+    {
+      "op": "report.export2days",
+      "n": 12,
+      "rps": 0.09,
+      "p50": 3281,
+      "p95": 3848,
+      "p99": 3848,
+      "max": 3848
+    },
+    {
+      "op": "table.open",
+      "n": 337,
+      "rps": 2.63,
+      "p50": 14,
+      "p95": 3152,
+      "p99": 3378,
+      "max": 3828
+    },
+    {
+      "op": "table.save",
+      "n": 661,
+      "rps": 5.16,
+      "p50": 14,
+      "p95": 2594,
+      "p99": 3525,
+      "max": 4084
+    },
+    {
+      "op": "table.settle",
+      "n": 337,
+      "rps": 2.63,
+      "p50": 37,
+      "p95": 3119,
+      "p99": 3869,
+      "max": 5125
+    },
+    {
+      "op": "tables.list",
+      "n": 363,
+      "rps": 2.83,
+      "p50": 8,
+      "p95": 85,
+      "p99": 227,
+      "max": 3244
+    }
+  ],
+  "errorSamples": {
+    "kitchen.advance: 409 Cannot move a ticket from DONE to READY": 4,
+    "kitchen.advance: 409 Cannot move a ticket from READY to PREPARING": 2
+  },
+  "resources": {
+    "note": "CPU % of ONE core (100 = one full core); machine has 20 logical cores",
+    "server_cpu_avg": 61.8,
+    "server_cpu_peak": 96.6,
+    "server_ram_peak_mb": 511.8,
+    "pg_cpu_avg": 286.3,
+    "pg_cpu_peak": 540.8,
+    "pg_ram_peak_mb": 22443.1,
+    "pg_procs_peak": 34
+  },
+  "db": {
+    "xact_commit": 26168,
+    "xact_rollback": 390,
+    "blks_read": 6598187,
+    "blks_hit": 167474231,
+    "deadlocks": 0,
+    "tup_inserted": 5132,
+    "tps": 204.4,
+    "cache_hit_pct": 96.21
+  }
+}

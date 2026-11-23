@@ -1,0 +1,306 @@
+{
+  "label": "s100final",
+  "sessions": 100,
+  "seconds": 330,
+  "thinkScale": 1,
+  "mix": {
+    "counterCashier": 20,
+    "waiter": 30,
+    "qrGuest": 30,
+    "cafeCashier": 6,
+    "reception": 4,
+    "kitchenCook": 4,
+    "managerUser": 6
+  },
+  "requests": 2891,
+  "rps": 8.8,
+  "errors": 39,
+  "errorRate": 1.35,
+  "ordersCompleted": 623,
+  "ordersPerMin": 113.3,
+  "wsMessages": 10680,
+  "wsSockets": 70,
+  "ops": [
+    {
+      "op": "bill.create.ALCOHOL",
+      "n": 113,
+      "rps": 0.34,
+      "p50": 29,
+      "p95": 9186,
+      "p99": 13576,
+      "max": 17831
+    },
+    {
+      "op": "bill.create.CAFE",
+      "n": 102,
+      "rps": 0.31,
+      "p50": 33,
+      "p95": 6369,
+      "p99": 16668,
+      "max": 18744
+    },
+    {
+      "op": "bill.create.FOOD",
+      "n": 284,
+      "rps": 0.86,
+      "p50": 31,
+      "p95": 7393,
+      "p99": 16267,
+      "max": 17891
+    },
+    {
+      "op": "dashboard.get",
+      "n": 117,
+      "rps": 0.35,
+      "p50": 11,
+      "p95": 2547,
+      "p99": 8572,
+      "max": 9602
+    },
+    {
+      "op": "history.page",
+      "n": 117,
+      "rps": 0.35,
+      "p50": 12,
+      "p95": 175,
+      "p99": 866,
+      "max": 950
+    },
+    {
+      "op": "history.search",
+      "n": 117,
+      "rps": 0.35,
+      "p50": 96,
+      "p95": 956,
+      "p99": 1079,
+      "max": 1308
+    },
+    {
+      "op": "kitchen.advance",
+      "n": 359,
+      "rps": 1.09,
+      "p50": 16,
+      "p95": 266,
+      "p99": 7078,
+      "max": 14740
+    },
+    {
+      "op": "kitchen.list",
+      "n": 214,
+      "rps": 0.65,
+      "p50": 9,
+      "p95": 57,
+      "p99": 3342,
+      "max": 10279
+    },
+    {
+      "op": "qr.accept",
+      "n": 141,
+      "rps": 0.43,
+      "p50": 30,
+      "p95": 2221,
+      "p99": 6282,
+      "max": 20540
+    },
+    {
+      "op": "qr.board",
+      "n": 216,
+      "rps": 0.65,
+      "p50": 55,
+      "p95": 104,
+      "p99": 7345,
+      "max": 9897
+    },
+    {
+      "op": "qr.menu",
+      "n": 120,
+      "rps": 0.36,
+      "p50": 14,
+      "p95": 35,
+      "p99": 60,
+      "max": 96
+    },
+    {
+      "op": "qr.order",
+      "n": 118,
+      "rps": 0.36,
+      "p50": 27,
+      "p95": 7222,
+      "p99": 10543,
+      "max": 15894
+    },
+    {
+      "op": "qr.poll",
+      "n": 323,
+      "rps": 0.98,
+      "p50": 5,
+      "p95": 645,
+      "p99": 8877,
+      "max": 10264
+    },
+    {
+      "op": "report.export2days",
+      "n": 9,
+      "rps": 0.03,
+      "p50": 652,
+      "p95": 824,
+      "p99": 824,
+      "max": 824
+    },
+    {
+      "op": "table.open",
+      "n": 113,
+      "rps": 0.34,
+      "p50": 20,
+      "p95": 251,
+      "p99": 1012,
+      "max": 2101
+    },
+    {
+      "op": "table.save",
+      "n": 212,
+      "rps": 0.64,
+      "p50": 16,
+      "p95": 2588,
+      "p99": 5920,
+      "max": 20130
+    },
+    {
+      "op": "table.settle",
+      "n": 106,
+      "rps": 0.32,
+      "p50": 34,
+      "p95": 1499,
+      "p99": 9156,
+      "max": 11687
+    },
+    {
+      "op": "tables.list",
+      "n": 110,
+      "rps": 0.33,
+      "p50": 20,
+      "p95": 160,
+      "p99": 559,
+      "max": 1254
+    }
+  ],
+  "errorSamples": {
+    "kitchen.list: 500 Something went wrong. Please try again.": 2,
+    "qr.poll: 500 Something went wrong. Please try again.": 7,
+    "bill.create.FOOD: 500 Something went wrong. Please try again.": 9,
+    "bill.create.CAFE: 500 Something went wrong. Please try again.": 5,
+    "qr.board: 500 Something went wrong. Please try again.": 3,
+    "dashboard.get: 500 Something went wrong. Please try again.": 4,
+    "bill.create.ALCOHOL: 500 Something went wrong. Please try again.": 3,
+    "table.settle: 500 Something went wrong. Please try again.": 1,
+    "table.save: 500 Something went wrong. Please try again.": 3,
+    "kitchen.advance: 409 Cannot move a ticket from DONE to READY": 1,
+    "qr.order: 500 Something went wrong. Please try again.": 1
+  },
+  "resources": {
+    "note": "CPU % of ONE core (100 = one full core); machine has 20 logical cores",
+    "server_cpu_avg": 14.5,
+    "server_cpu_peak": 71,
+    "server_ram_peak_mb": 358.2,
+    "pg_cpu_avg": 11.9,
+    "pg_cpu_peak": 130.2,
+    "pg_ram_peak_mb": 3667.1,
+    "pg_procs_peak": 27
+  },
+  "db": {
+    "xact_commit": 12230,
+    "xact_rollback": 62,
+    "blks_read": 548,
+    "blks_hit": 20313026,
+    "deadlocks": 0,
+    "tup_inserted": 1739,
+    "tps": 37.1,
+    "cache_hit_pct": 100
+  },
+  "topQueries": [
+    {
+      "calls": "743",
+      "total_ms": "151988",
+      "mean_ms": "204.56",
+      "max_ms": "13957.4",
+      "q": "SELECT value FROM counters WHERE name = $1 FOR UPDATE"
+    },
+    {
+      "calls": "515",
+      "total_ms": "56329",
+      "mean_ms": "109.38",
+      "max_ms": "175.7",
+      "q": "SELECT date_key, item->>$2 AS name, coalesce(sum((item->>$3)::numeric), $4) AS qty, coalesce(sum(round((item->"
+    },
+    {
+      "calls": "595",
+      "total_ms": "52780",
+      "mean_ms": "88.71",
+      "max_ms": "11112.4",
+      "q": "SELECT id, stock_qty FROM catalog WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE"
+    },
+    {
+      "calls": "623",
+      "total_ms": "35054",
+      "mean_ms": "56.27",
+      "max_ms": "7564.3",
+      "q": "INSERT INTO bills (id, bill_no, bill_no_lower, type, source, table_id, table_session_id, customer_name, custom"
+    },
+    {
+      "calls": "329",
+      "total_ms": "25671",
+      "mean_ms": "78.03",
+      "max_ms": "14497.3",
+      "q": "UPDATE qr_orders SET kitchen_status=$2, updated_at=$3 WHERE public_ref=$1"
+    },
+    {
+      "calls": "515",
+      "total_ms": "16351",
+      "mean_ms": "31.75",
+      "max_ms": "2427.8",
+      "q": "SELECT date_key, type AS k, count(*)::int AS n, coalesce(sum(round(grand_total * $2)), $3)::bigint AS paise FR"
+    },
+    {
+      "calls": "515",
+      "total_ms": "13067",
+      "mean_ms": "25.37",
+      "max_ms": "47.2",
+      "q": "SELECT date_key, payment_method AS k, count(*)::int AS n, coalesce(sum(round(grand_total * $2)), $3)::bigint A"
+    },
+    {
+      "calls": "515",
+      "total_ms": "12531",
+      "mean_ms": "24.33",
+      "max_ms": "50.1",
+      "q": "SELECT date_key, hour AS k, count(*)::int AS n, coalesce(sum(round(grand_total * $2)), $3)::bigint AS paise FR"
+    },
+    {
+      "calls": "117",
+      "total_ms": "9789",
+      "mean_ms": "83.67",
+      "max_ms": "4269.5",
+      "q": "INSERT INTO qr_orders (public_ref, order_no, table_id, table_no, customer_name, note, status, subtotal, tax, g"
+    },
+    {
+      "calls": "209",
+      "total_ms": "7886",
+      "mean_ms": "37.73",
+      "max_ms": "7378.3",
+      "q": "UPDATE table_sessions SET items=$2, customer_name=$3, customer_phone=$4, subtotal=$5, tax=$6, grand_total=$7 W"
+    },
+    {
+      "calls": "42",
+      "total_ms": "7441",
+      "mean_ms": "177.17",
+      "max_ms": "583.4",
+      "q": "WITH m AS MATERIALIZED (SELECT b.id, b.created_at FROM bills b WHERE b.search_tokens @> $1::text[] AND b.creat"
+    },
+    {
+      "calls": "126",
+      "total_ms": "7221",
+      "mean_ms": "57.31",
+      "max_ms": "306.5",
+      "q": "WITH m AS MATERIALIZED (SELECT b.id, b.created_at FROM bills b WHERE b.search_tokens @> $1::text[] AND b.creat"
+    }
+  ]
+}

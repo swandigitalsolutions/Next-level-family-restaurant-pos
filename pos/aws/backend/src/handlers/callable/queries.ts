@@ -19,6 +19,7 @@ import { computeRolling } from "../../lib/statsService";
 import { posImageUrl } from "../../lib/assetUrl";
 import { priceFromCatalog } from "../../lib/catalogPrices";
 import { guestStatus } from "../http/qrApi";
+import { listOrders as listOrdersQuery } from "../../lib/billSearch";
 
 const channelOf = (kind: string, salesChannel: string) => salesChannel || (kind === "cafe" ? "OUTSIDE_CAFE" : "RESTAURANT");
 const catRow = (r: any) => ({ id: r.id, name: r.name, status: r.status, sort_order: r.sort_order, kind: r.kind, sales_channel: channelOf(r.kind, r.sales_channel) });
@@ -205,6 +206,27 @@ export const handler = dispatch({
     return res.rows.map(withVoid);
   },
 
+  /* A till's day in figures, computed by the database over the WHOLE day.
+     The cafe counter used to sum the bills it had downloaded (at most
+     2,000) — on a busier day its total would silently come up short.
+     Same access as listBills: the cafe till sees only the CAFE series. */
+  async dayTotals(body, event) {
+    const caller = assertRole(event as any, [...BILLING_ROLES, ...CAFE_ROLES] as any);
+    const kind = String(body?.kind ?? "CAFE").toUpperCase();
+    if (!["FOOD", "ALCOHOL", "CAFE"].includes(kind)) throw new HttpError(422, "invalid-argument", "kind must be FOOD, ALCOHOL or CAFE");
+    if (caller.role === "cafe_billing" && kind !== "CAFE") throw new HttpError(403, "permission-denied", "You do not have permission to perform this action.");
+    const date = typeof body?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date) ? body.date : dateKey(new Date(), RESTAURANT_TZ);
+    const pool = await getPool();
+    const r = (await pool.query(
+      `SELECT count(*) FILTER (WHERE v.bill_id IS NULL)::int AS bills, count(v.bill_id)::int AS voided,
+              coalesce(sum(round(b.grand_total * 100)) FILTER (WHERE v.bill_id IS NULL), 0)::bigint AS paise
+       FROM bills b LEFT JOIN bill_voids v ON v.bill_id = b.id
+       WHERE b.type = $1 AND b.date_key = $2`,
+      [kind, date],
+    )).rows[0];
+    return { kind, date, bills: r.bills, voided: r.voided, gross: round2(Number(r.paise) / 100) };
+  },
+
   async getBill(body, event) {
     /* The owner is shown Bill history (web nav.ts, /orders) and opens a bill
        from it, so read access follows listOrders. The cafe till reads only
@@ -223,49 +245,14 @@ export const handler = dispatch({
 
   async listOrders(body, event) {
     assertRole(event as any, [...BILLING_ROLES, "owner"] as any);
-    const pool = await getPool();
-    const type = String(body?.type ?? "all").toUpperCase();
-    const date = body?.date || "";
-    const search = String(body?.search ?? "").trim().toLowerCase();
-    const lim = intArg(body?.limit, 25, 1, 200);
-    const offset = intArg(body?.offset, 0, 0, MAX_OFFSET);
-    const where: string[] = []; const params: any[] = [];
-    if (search) {
-      /* Every word typed must match. The whole box used to be compared as ONE
-         token, so "Ravi Kumar" or "asha k" found nothing, and phone numbers —
-         which the search box promises — were never indexed at all. Tokens are
-         word prefixes up to 24 chars (lib/normalize.ts searchTokens). */
-      const words = search.split(/[\s,]+/).filter(Boolean).slice(0, 8).map((w) => w.slice(0, 24));
-      params.push(words);
-      let cond = `search_tokens @> $${params.length}::text[]`;
-      const digits = search.replace(/\D/g, "");
-      if (/^[+\d\s-]+$/.test(search) && digits.length >= 4) {
-        params.push(`%${digits}%`);
-        cond = `(${cond} OR regexp_replace(coalesce(customer_phone, ''), '\\D', '', 'g') LIKE $${params.length})`;
-      }
-      where.push(cond);
-    }
-    if (type === "FOOD" || type === "ALCOHOL" || type === "CAFE") { params.push(type); where.push(`type = $${params.length}`); }
-    if (date) { params.push(date); where.push(`date_key = $${params.length}`); }
-    const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
-    const total = (await pool.query(`SELECT count(*)::int AS n FROM bills ${whereSql}`, params)).rows[0].n;
-    /* Paged by Postgres. This used to fetch LIMIT offset+lim and slice in
-       Node, so page 400 of the history pulled 10,000 full bill rows (items
-       JSON and all) into memory to return 25 of them. */
-    params.push(lim, offset);
-    /* Cancelled bills stay in this list, flagged. Dropping them would leave
-       a hole in the bill numbers with nothing to explain it. */
-    const rows = (
-      await pool.query(
-        `SELECT b.*, v.reason AS void_reason, v.voided_at, v.voided_by_username
-         FROM bills b LEFT JOIN bill_voids v ON v.bill_id = b.id
-         ${whereSql.replace(/\b(type|date_key|search_tokens)\b/g, "b.$1")}
-         ORDER BY b.created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
-        params,
-      )
-    ).rows;
-    const orders = rows.map((b) => ({ id: b.id, bill_no: b.bill_no, type: b.type, customer_name: b.customer_name, created_at: new Date(b.created_at).toISOString(), grand_total: Number(b.grand_total), payment_method: b.payment_method, status: b.status, voided: Boolean(b.voided_at), void_reason: b.void_reason ?? null, voided_by: b.voided_by_username ?? null }));
-    return { orders, total, limit: lim, offset };
+    /* Bounded by the date index, the search windows or a cursor - never by
+       a scan or a count over all history (lib/billSearch). Cancelled bills
+       stay in the list, flagged: dropping them would leave a hole in the bill
+       numbers with nothing to explain it. */
+    return listOrdersQuery(await getPool(), {
+      type: body?.type, date: body?.date, search: body?.search, cursor: body?.cursor,
+      limit: intArg(body?.limit, 25, 1, 200), offset: intArg(body?.offset, 0, 0, MAX_OFFSET),
+    });
   },
 
   async auditLog(body, event) {
@@ -279,10 +266,13 @@ export const handler = dispatch({
     if (entityType) { params.push(entityType); where.push(`entity_type = $${params.length}`); }
     if (action) { params.push(action + "%"); where.push(`action LIKE $${params.length}`); }
     const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
-    const total = (await pool.query(`SELECT count(*)::int AS n FROM audit_log ${whereSql}`, params)).rows[0].n;
-    params.push(lim, offset);
-    const rows = (await pool.query(`SELECT * FROM audit_log ${whereSql} ORDER BY created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params)).rows;
-    return { entries: rows.map((d) => ({ id: d.id, actor_id: d.actor_uid, actor_username: d.actor_username, actor_role: d.actor_role, action: d.action, entity_type: d.entity_type, entity_id: d.entity_id, details: d.details, created_at: new Date(d.created_at).toISOString() })), total, limit: lim, offset };
+    /* No total: counting the whole log on every page grew with every bill
+       ever written (one audit row each). One extra row says whether there is
+       an older page. */
+    params.push(lim + 1, offset);
+    const found = (await pool.query(`SELECT * FROM audit_log ${whereSql} ORDER BY created_at DESC, id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params)).rows;
+    const rows = found.slice(0, lim);
+    return { entries: rows.map((d) => ({ id: d.id, actor_id: d.actor_uid, actor_username: d.actor_username, actor_role: d.actor_role, action: d.action, entity_type: d.entity_type, entity_id: d.entity_id, details: d.details, created_at: new Date(d.created_at).toISOString() })), has_more: found.length > lim, total: null, limit: lim, offset };
   },
 
   async dashboard(_body, event) {

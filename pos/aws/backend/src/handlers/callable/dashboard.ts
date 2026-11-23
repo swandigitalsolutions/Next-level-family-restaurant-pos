@@ -11,7 +11,7 @@ import { assertRole } from "../../lib/authz";
 import { DASHBOARD_ROLES, RESTAURANT_TZ } from "../../lib/config";
 import { dateKey } from "../../lib/money";
 import { getPool } from "../../lib/db";
-import { computeRolling } from "../../lib/statsService";
+import { computeRolling, clearDayCache } from "../../lib/statsService";
 
 export const handler = dispatch({
   async getRollingStats(_body, event) {
@@ -29,6 +29,8 @@ export const handler = dispatch({
 
   async rebuildStats(_body, event) {
     assertRole(event as any, ["admin"]);
+    // A full rebuild: also forget every cached closed day (e.g. after an import).
+    await clearDayCache();
     const rolling = await computeRolling();
     return { ok: true, updatedAt: rolling.updatedAt };
   },

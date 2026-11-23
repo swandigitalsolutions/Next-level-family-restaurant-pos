@@ -1,0 +1,77 @@
+{
+  "dashboard.rebuild (30-day aggregation, runs after bills)": {
+    "median": 2701,
+    "max": 2902,
+    "status": 200
+  },
+  "dashboard.read (cached snapshot)": {
+    "median": 12,
+    "max": 51,
+    "status": 200
+  },
+  "history page 1 (all types, with total count)": {
+    "median": 145,
+    "max": 1047,
+    "status": 200
+  },
+  "history page 400 (offset 10,000)": {
+    "median": 176,
+    "max": 224,
+    "status": 200
+  },
+  "history FOOD page 1": {
+    "median": 144,
+    "max": 1187,
+    "status": 200
+  },
+  "history one day": {
+    "median": 15,
+    "max": 19,
+    "status": 200
+  },
+  "history search name 'ravi kumar'": {
+    "median": 309,
+    "max": 414,
+    "status": 200
+  },
+  "history search bill no 'food-0012'": {
+    "median": 7023,
+    "max": 7345,
+    "status": 200
+  },
+  "history search phone '98765'": {
+    "median": 4717,
+    "max": 4757,
+    "status": 200
+  },
+  "till: today's FOOD bills (listBills date)": {
+    "median": 12,
+    "max": 16,
+    "status": 200
+  },
+  "export CSV 1 day": {
+    "median": 1463,
+    "max": 2179,
+    "status": 200
+  },
+  "export CSV 3 days (~15k rows)": {
+    "median": 4099,
+    "max": 5126,
+    "status": 200
+  },
+  "audit log page 1 (with total count)": {
+    "median": 144,
+    "max": 658,
+    "status": 200
+  },
+  "QR board (today)": {
+    "median": 7,
+    "max": 18,
+    "status": 200
+  },
+  "kitchen open tickets": {
+    "median": 6,
+    "max": 18,
+    "status": 200
+  }
+}

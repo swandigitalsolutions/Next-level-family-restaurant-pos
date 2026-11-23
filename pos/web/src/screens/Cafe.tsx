@@ -28,6 +28,9 @@ interface Line {
   qty: number;
 }
 
+/** How many of today's bills the counter lists; the totals cover the whole day. */
+const RECENT_BILLS = 200;
+
 export function CafeScreen() {
   const [lines, setLines] = useState<Line[]>([]);
   const [categoryId, setCategoryId] = useState<string | "all">("all");
@@ -50,7 +53,11 @@ export function CafeScreen() {
      the latest 200 CAFE bills and filter here, so on a busy day — 200 chais
      is an ordinary afternoon — the counter's total silently came up short. */
   const today = todayKey();
-  const bills = useQuery<Bill[]>("queries", "listBills", { kind: "CAFE", date: today, limit: 2000 });
+  /* The day's figures come from the database over the whole day
+     (queries.dayTotals); the list below is only the latest bills. Summing a
+     downloaded list (capped at 2,000) silently undercounted a busy day. */
+  const bills = useQuery<Bill[]>("queries", "listBills", { kind: "CAFE", date: today, limit: RECENT_BILLS });
+  const totals = useQuery<{ bills: number; voided: number; gross: number }>("queries", "dayTotals", { kind: "CAFE", date: today });
 
   const visible = useMemo(() => {
     const all = items.data ?? [];
@@ -85,7 +92,14 @@ export function CafeScreen() {
      counting it overstated the drawer by exactly the cancelled amount. */
   const todaysBills = (bills.data ?? []).filter((b) => !!b.created_at && todayKey(new Date(b.created_at)) === today);
   const takenBills = todaysBills.filter((b) => !b.voided);
-  const todaysTotal = takenBills.reduce((a, b) => a + b.grand_total, 0);
+  // Whole-day figures from the server; until they arrive, what is listed.
+  const todaysTotal = totals.data ? totals.data.gross : takenBills.reduce((a, b) => a + b.grand_total, 0);
+  const takenCount = totals.data ? totals.data.bills : takenBills.length;
+  const listedAll = todaysBills.length < RECENT_BILLS;
+  // If the whole-day figure failed to load on a day longer than the list, show
+  // nothing rather than a partial sum that reads like the day's takings.
+  const totalText = totals.data || listedAll ? money(todaysTotal) : "—";
+  const countText = totals.data || listedAll ? String(takenCount) : "Latest";
 
   function add(item: CatalogItem) {
     setLines((prev) => {
@@ -161,6 +175,7 @@ export function CafeScreen() {
       setToast(`Bill ${out.bill_no} — ${money(receipt.grand_total)}`);
       setTimeout(() => setToast(null), 2600);
       bills.reload();
+      totals.reload();
     }
   }
 
@@ -244,9 +259,9 @@ export function CafeScreen() {
         <Card className="cafe-summary">
           <div>
             <span>Today at this counter</span>
-            <strong className="num">{money(todaysTotal)}</strong>
+            <strong className="num">{totalText}</strong>
           </div>
-          <Button onClick={() => setSummaryOpen(true)}>{takenBills.length} bills</Button>
+          <Button onClick={() => setSummaryOpen(true)}>{countText} bills</Button>
         </Card>
 
         <div className="till-search">
@@ -317,11 +332,12 @@ export function CafeScreen() {
         </Sheet>
       )}
 
-      <Sheet open={summaryOpen} onClose={() => setSummaryOpen(false)} title="Today at this counter" subtitle={money(todaysTotal)}>
+      <Sheet open={summaryOpen} onClose={() => setSummaryOpen(false)} title="Today at this counter" subtitle={totalText}>
         {todaysBills.length === 0 ? (
           <EmptyState icon="🧾" title="No sales yet today" />
         ) : (
           <ul className="cafe-bills">
+            {!listedAll && <li className="cafe-bills-note">Latest {RECENT_BILLS} bills shown — the total above covers the whole day.</li>}
             {todaysBills.map((b) => (
               <li key={b.id}>
                 <span className="num">{b.bill_no}</span>

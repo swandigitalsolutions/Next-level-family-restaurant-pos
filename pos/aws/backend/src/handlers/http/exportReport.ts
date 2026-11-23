@@ -12,27 +12,12 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { getPool } from "../../lib/db";
 import { writeAudit } from "../../lib/audit";
-import { RESTAURANT_TZ, normalizeRole, EXPORT_MAX_ROWS } from "../../lib/config";
+import { normalizeRole, EXPORT_MAX_ROWS } from "../../lib/config";
+import { csvCell, localStamp } from "../../lib/csvExport";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function csvCell(v: unknown): string {
-  let s = v == null ? "" : String(v);
-  // Neutralise spreadsheet formula injection. Customer names arrive from the
-  // till exactly as typed; Excel and Sheets execute a cell that starts with
-  // =, +, - or @, so a "customer" named =HYPERLINK(...) turns the owner's own
-  // sales report into a live attack the moment they open it. A leading
-  // apostrophe keeps the text readable and inert.
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-  // A bare \r is a row break to Excel too (the file uses \r\n), so it must
-  // be quoted like \n or one customer name splits into two rows.
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-function localStamp(d: Date): string {
-  const p = new Intl.DateTimeFormat("en-CA", { timeZone: RESTAURANT_TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).formatToParts(d);
-  const g = (t: string) => p.find((x) => x.type === t)?.value || "00";
-  return `${g("year")}-${g("month")}-${g("day")} ${g("hour")}:${g("minute")}:${g("second")}`;
-}
+// csvCell / localStamp are shared with the self-hosted streamed export (lib/csvExport).
 
 let verifier: ReturnType<typeof CognitoJwtVerifier.create> | undefined;
 function getVerifier() {

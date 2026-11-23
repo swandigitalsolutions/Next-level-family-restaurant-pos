@@ -348,6 +348,11 @@ export const handler = dispatch({
         throw err;
       }
 
+      /* The dashboard keeps a summary per closed day (lib/statsService,
+         migration 010). That day's figures just changed, so its summary goes
+         in the same transaction; it is rebuilt from the bills on next use. */
+      await client.query("DELETE FROM stats_day_cache WHERE date_key = $1", [bill.date_key]);
+
       await auditInTx(client, {
         actorUid: caller.uid,
         actorUsername: caller.username || null,

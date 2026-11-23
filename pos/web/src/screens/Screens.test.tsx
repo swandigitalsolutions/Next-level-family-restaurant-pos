@@ -334,6 +334,30 @@ describe("bill history", () => {
     expect(screen.queryByRole("button", { name: /void/i })).toBeNull();
   });
 
+  /* Cloud-scale audit: a busy day has far more bills than one page. */
+  test("a day's takings come from the server's whole-day summary, not the bills on screen", async () => {
+    callable.fn = makeCallable({
+      "queries.listOrders": { orders: [summary], total: 5000, has_more: true, next_cursor: "c1", summary: { bills: 5000, voided: 12, gross: 4123456.5 } },
+    });
+    renderScreen(<OrdersScreen />);
+    expect(await screen.findByText(/5000 bills · 12 cancelled, not counted/)).toBeInTheDocument();
+    expect(screen.getByText("₹41,23,456.50")).toBeInTheDocument();
+  });
+
+  test("Load more fetches the next page with the server's cursor and appends it", async () => {
+    const second = { ...summary, id: "b2", bill_no: "FOOD-000000" };
+    const spy = makeCallable({
+      "queries.listOrders": (b: { cursor?: string }) =>
+        b.cursor === "c1" ? { orders: [second], has_more: false, next_cursor: null, summary: null } : { orders: [summary], has_more: true, next_cursor: "c1", summary: null },
+    });
+    callable.fn = spy;
+    renderScreen(<OrdersScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("FOOD-000000")).toBeInTheDocument();
+    expect(screen.getByText("FOOD-000001")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
   test("says the immutability rule on the screen itself", async () => {
     callable.fn = makeCallable({ "queries.listOrders": { orders: [], total: 0 } });
     renderScreen(<OrdersScreen />);
@@ -366,6 +390,14 @@ describe("audit log", () => {
     expect(await screen.findByText(/"from": 120/)).toBeInTheDocument();
   });
 
+  test("pages by has_more, without a total", async () => {
+    const entry = { id: 1, actor_id: "u1", actor_username: "anita", actor_role: "manager", action: "bill.create", entity_type: "food_bill", entity_id: "b1", details: {}, created_at: "2026-09-19T10:00:00.000Z" };
+    callable.fn = makeCallable({ "queries.auditLog": { entries: [entry], has_more: true, total: null } });
+    renderScreen(<AuditScreen />);
+    expect(await screen.findByRole("button", { name: "Older" })).toBeEnabled();
+    expect(screen.queryByText(/ of /)).toBeNull();
+  });
+
   test("says plainly that nothing here can be edited or removed", async () => {
     callable.fn = makeCallable({ "queries.auditLog": { entries: [], total: 0 } });
     renderScreen(<AuditScreen />);
@@ -381,6 +413,18 @@ describe("cafe till", () => {
     id: "i1", name: "Cafe Chai", category_id: "c1", category_name: "Tea", price: 20, stock_qty: null,
     description: null, brand: null, bottle_size: null, tax_rate: 0, status: "active", kind: "cafe", image_url: null,
   };
+
+  test("the day's total is the server's whole-day figure, beyond the bills listed", async () => {
+    callable.fn = makeCallable({
+      "queries.listCategories": [cat],
+      "queries.listCatalogItems": [chai],
+      "queries.listBills": [],
+      "queries.dayTotals": { bills: 2150, voided: 1, gross: 221450 },
+    });
+    renderScreen(<CafeScreen />);
+    expect(await screen.findByRole("button", { name: "2150 bills" })).toBeInTheDocument();
+    expect(screen.getByText("₹2,21,450.00")).toBeInTheDocument();
+  });
 
   test("settles a sale as a CAFE bill with no tax", async () => {
     const spy = makeCallable({

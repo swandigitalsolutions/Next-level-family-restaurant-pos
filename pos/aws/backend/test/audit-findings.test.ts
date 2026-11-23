@@ -160,7 +160,10 @@ test("listOrders pages in SQL: a deep offset returns the right page without load
   }
   const page = await q("listOrders", { limit: 2, offset: 2 });
   assert.equal(page.status, 200);
-  assert.equal(page.body.total, 5);
+  // No count over all history any more (lib/billSearch): one more row says
+  // whether an older page exists.
+  assert.equal(page.body.total, null);
+  assert.equal(page.body.has_more, true);
   assert.deepEqual(page.body.orders.map((o: any) => o.grand_total), [780, 520]);
 });
 

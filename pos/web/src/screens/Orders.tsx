@@ -29,6 +29,15 @@ const toReceipt = (bill: Bill): ReceiptData => billToReceipt(bill, { reprint: tr
 
 type TypeFilter = "all" | "FOOD" | "ALCOHOL" | "CAFE";
 
+/** queries.listOrders. `summary` covers the whole day and is present only
+ * when a date is chosen; `next_cursor` fetches the next (older) page. */
+interface OrdersPage {
+  orders: OrderSummary[];
+  has_more?: boolean;
+  next_cursor?: string | null;
+  summary?: { bills: number; voided: number; gross: number } | null;
+}
+
 export function OrdersScreen() {
   const [type, setType] = useState<TypeFilter>("all");
   const [date, setDate] = useState(todayKey());
@@ -42,20 +51,35 @@ export function OrdersScreen() {
   const { role } = useSession();
   const mayVoid = role === "admin" || role === "manager";
 
-  const list = useQuery<{ orders: OrderSummary[]; total: number }>("queries", "listOrders", {
-    type,
-    date: date || "",
-    search: search.trim(),
-    limit: 100,
-  });
+  const filters = { type, date: date || "", search: search.trim() };
+  const filterKey = JSON.stringify(filters);
+  const list = useQuery<OrdersPage>("queries", "listOrders", { ...filters, limit: 100 });
   const detail = useQuery<Bill>("queries", "getBill", { id: openId }, { enabled: !!openId });
 
-  const orders = list.data?.orders ?? [];
-  /* Cancelled bills stay in the list, but not in the takings. This summed
-     them in, so cancelling a bill left the figure an owner reads at close of
-     day unchanged — the one number the cancellation exists to correct. */
-  const gross = orders.reduce((a, o) => a + (o.voided ? 0 : o.grand_total), 0);
-  const voidedCount = orders.filter((o) => o.voided).length;
+  /* Older pages, fetched with the server's cursor. Kept per filter, so
+     changing the filters starts again from the first page. */
+  const [more, setMore] = useState<{ key: string; orders: OrderSummary[]; cursor: string | null }>({ key: "", orders: [], cursor: null });
+  const moreAction = useAction();
+  const extra = more.key === filterKey ? more : { key: filterKey, orders: [], cursor: null };
+  const orders = [...(list.data?.orders ?? []), ...extra.orders];
+  const nextCursor = extra.orders.length ? extra.cursor : (list.data?.next_cursor ?? null);
+  async function loadMore() {
+    if (!nextCursor) return;
+    const page = await moreAction.run(() => callable<OrdersPage>("queries", "listOrders", { ...filters, limit: 100, cursor: nextCursor }));
+    if (page) setMore({ key: filterKey, orders: [...extra.orders, ...page.orders], cursor: page.next_cursor ?? null });
+  }
+
+  /* Cancelled bills stay in the list, but not in the takings. For a day, the
+     figures come from the server over the WHOLE day: summing the bills on
+     screen showed only the latest 100 as the day's takings on any busy day.
+     Without a date there is no day total, only what is shown. */
+  const summary = list.data?.summary ?? null;
+  const shownGross = orders.reduce((a, o) => a + (o.voided ? 0 : o.grand_total), 0);
+  const shownVoided = orders.filter((o) => o.voided).length;
+  const gross = summary ? summary.gross : shownGross;
+  const summaryText = summary
+    ? `${summary.bills} bills${summary.voided > 0 ? ` · ${summary.voided} cancelled, not counted` : ""}`
+    : `${orders.length} bills shown${shownVoided > 0 ? ` · ${shownVoided} cancelled, not counted` : ""}`;
 
   return (
     <div className="orders">
@@ -86,9 +110,7 @@ export function OrdersScreen() {
 
       <Card className="orders-summary">
         <div>
-          <span>
-            {orders.length} bills shown{voidedCount > 0 ? ` · ${voidedCount} cancelled, not counted` : ""}
-          </span>
+          <span>{summaryText}</span>
           <strong className="num">{money(gross)}</strong>
         </div>
         {date && (
@@ -129,6 +151,15 @@ export function OrdersScreen() {
             </li>
           ))}
         </ul>
+      )}
+
+      {moreAction.error && <ErrorNote message={moreAction.error} />}
+      {!list.initial && nextCursor && (
+        <div className="orders-more">
+          <Button onClick={loadMore} disabled={moreAction.busy}>
+            {moreAction.busy ? "Loading…" : "Load more"}
+          </Button>
+        </div>
       )}
 
       <Sheet
@@ -247,6 +278,7 @@ export function OrdersScreen() {
                   setVoidFor(null);
                   setVoidReason("");
                   detail.reload();
+                  setMore({ key: "", orders: [], cursor: null }); // the pages restart from the newest bill
                   list.reload();
                 }
               }}

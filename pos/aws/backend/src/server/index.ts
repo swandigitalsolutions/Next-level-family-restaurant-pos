@@ -54,7 +54,8 @@ import { handler as websiteApi } from "../handlers/http/websiteApi";
 import { handler as websiteMenu } from "../handlers/http/websiteMenu";
 import { handler as qrApi } from "../handlers/http/qrApi";
 import { handler as paymentWebhook } from "../handlers/http/paymentWebhook";
-import { handler as exportReport } from "../handlers/http/exportReport";
+import { billsCsvStream, localStamp } from "../lib/csvExport";
+import { writeAudit } from "../lib/audit";
 
 /** Callable modules, keyed exactly as the CDK api-stack routed them. */
 const CALLABLE_MODULES: Record<string, (event: any) => Promise<any>> = {
@@ -312,19 +313,54 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
   app.route({ method: ["GET", "POST"], url: "/api/qr/*", handler: publicRoute(qrApi) });
 
   // Report export carries a session like any staff action.
+  /* Streamed (lib/csvExport): read in batches, written as the client takes
+     it, so any range — a year at 20,000 orders a day — exports without the
+     whole file in memory and without the 20,000-row cap the AWS handler
+     (handlers/http/exportReport) still needs for its 6 MB Lambda limit. Same
+     access rule, same validation messages, same bytes. */
+  let exportsRunning = 0;
+  const maxExports = Number(process.env.EXPORT_MAX_CONCURRENT) || 2;
   app.get("/api/reports/export", async (req, reply) => {
     const auth = await authenticate(req.headers.authorization);
     if (!auth.ok) return reply.code(auth.status).send({ error: { code: auth.code, message: auth.message } });
-    const event = buildEvent({
-      method: "GET",
-      rawPath: "/api/reports/export",
-      headers: req.headers as any,
-      query: req.query as any,
-      sourceIp: req.ip,
-      caller: auth.caller as CallerIdentity,
-    });
-    const result = normaliseResult(await exportReport(event));
-    return reply.code(result.statusCode).headers(result.headers).send(result.body);
+    const caller = auth.caller as CallerIdentity;
+    if (!["admin", "manager"].includes(caller.role)) {
+      return reply.code(403).send({ success: false, error: "You do not have permission to perform this action." });
+    }
+    const q = (req.query || {}) as Record<string, unknown>;
+    const type = String(q.type || "all").toLowerCase();
+    const from = String(q.from || "");
+    const to = String(q.to || "");
+    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    if (!["food", "alcohol", "cafe", "all"].includes(type)) return reply.code(400).send({ success: false, error: "type must be food, alcohol, cafe or all" });
+    if (from && !DATE_RE.test(from)) return reply.code(400).send({ success: false, error: "from must be YYYY-MM-DD" });
+    if (to && !DATE_RE.test(to)) return reply.code(400).send({ success: false, error: "to must be YYYY-MM-DD" });
+
+    /* Each export is memory-bounded; this bounds how many run at once, so a
+       few long ones cannot take the database and the event loop from the tills. */
+    if (exportsRunning >= maxExports) {
+      return reply.code(429).header("retry-after", "30").send({ success: false, error: "Another export is running. Please try again in a moment." });
+    }
+    exportsRunning += 1;
+    let released = false;
+    const release = () => { if (!released) { released = true; exportsRunning -= 1; } };
+    let stream: ReturnType<typeof billsCsvStream>;
+    try {
+      // Recorded before the first byte, so an export abandoned half way is
+      // still on the record.
+      await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "report.export", entityType: "bills", entityId: null, details: { type, from, to, streamed: true } });
+      stream = billsCsvStream(await getPool(), { type, from, to }, (rows) => req.log.info({ rows, type, from, to }, "csv export finished"));
+    } catch (e) {
+      release();
+      throw e;
+    }
+    stream.once("close", release);
+    stream.on("error", (err) => req.log.error({ err }, "csv export failed part way"));
+    const stamp = localStamp(new Date()).replace(/[- :]/g, "").slice(0, 15);
+    return reply
+      .header("content-type", "text/csv")
+      .header("content-disposition", `attachment; filename="sales-report-${type}-${stamp}.csv"`)
+      .send(stream);
   });
 
   /* ── realtime ────────────────────────────────────────────────────────── */

@@ -97,13 +97,18 @@ docker run -d --name nlfr-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=postgres -e POSTGRES_DB=posdb -p 5432:5432 postgres:16-alpine
 
 # schema, privileges, and the real 202-dish menu
-# (production install: see DEPLOYMENT_GUIDE.md — all four migrations, 001–004;
+# (production install: see DEPLOYMENT_GUIDE.md — 001–004 and 006–010;
 #  on Supabase also 005, see DEPLOYMENT_PLAN.md)
 psql "$DB" -f pos/aws/db/migrations/001_init.sql
 psql "$DB" -c "CREATE ROLE pos_app LOGIN PASSWORD 'change-me';"
 psql "$DB" -f pos/aws/db/migrations/002_privileges.sql
 psql "$DB" -f pos/aws/db/migrations/003_signout.sql
 psql "$DB" -f pos/aws/db/migrations/004_bill_voids.sql
+psql "$DB" -f pos/aws/db/migrations/006_kitchen_ticket_cancelled.sql
+psql "$DB" -f pos/aws/db/migrations/007_qr_guest_session.sql
+psql "$DB" -f pos/aws/db/migrations/008_fk_indexes.sql
+psql "$DB" -f pos/aws/db/migrations/009_phone_search_index.sql
+psql "$DB" -f pos/aws/db/migrations/010_stats_day_cache.sql
 cd pos/aws/db && npm install && DATABASE_URL="$DB" node scripts/seed-menu.mjs
 
 # the POS server — JWT_SECRET must be 32+ characters or it refuses to sign in
@@ -119,9 +124,15 @@ cd pos/web && npm install && npm run dev
 ## Tests
 
 ```bash
-cd pos/aws/backend && npm test    # 232 tests, against posdb_test — see below
-cd pos/web && npm run check       # 194 tests + typecheck + build
+cd pos/aws/backend && npm test    # 281 tests, against posdb_test — see below
+cd pos/web && npm run check       # 204 tests + typecheck + build
 ```
+
+**The front-end tests need Node 22.22.2 or newer** (or 24.15+), the version
+in `.nvmrc`. Their DOM library (jsdom 30, and the undici it loads) uses zlib's
+zstd support; on an older Node 22 every test file crashes before it runs with
+`Cannot read properties of undefined (reading 'bind')`. The server itself, and
+`vite build`, still run on Node 22.12 or newer.
 
 Everything runs against a real PostgreSQL — nothing is mocked at the database
 boundary — and the end-to-end suites drive a real HTTP listener with real

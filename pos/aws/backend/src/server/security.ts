@@ -37,69 +37,154 @@ export function trustProxySetting(raw = process.env.TRUST_PROXY): boolean | stri
 
 /* ── rate limiting ───────────────────────────────────────────────────────── */
 
+/*
+ * Limits used to be per client address only: 30 QR orders and 60 sign-ins a
+ * minute per address. In the cloud every till and every guest on the
+ * restaurant's Wi-Fi arrives from ONE public address, so the whole restaurant
+ * shared those buckets (measured: the 31st QR order of a minute and the 61st
+ * sign-in were refused). Now each route has two layers:
+ *
+ *   ceiling  per address, checked before the body is read — high enough for
+ *            a whole restaurant behind one address, still stops a flood;
+ *   fine     per the thing being protected, checked once the (2 MB-capped)
+ *            body is parsed:
+ *              sign-in   per username per address (brute force is ALSO
+ *                        stopped by the account lockout, lib/loginGuard)
+ *              QR order  per table code, from any address — one table cannot
+ *                        flood reception's alarm, even from many phones
+ *              QR reads  per guest session, else per table code / order ref
+ *
+ * Every number is an environment setting. In-memory, one process (the POS
+ * runs as one instance); the counter map is capped so invented usernames or
+ * tokens cannot grow it without bound — at the cap, fine-grained counting
+ * pauses but the per-address ceilings still apply.
+ */
 export interface RateRule {
   /** Short name for the log line and the bucket key. */
   name: string;
   method: string;
   /** Matches req.url with the query string removed. */
   path: RegExp;
-  /** Requests allowed per window, per client address. */
+  /** Requests allowed per window, per key. */
   max: number;
   windowMs: number;
+  /** "ip": per client address, before the body is read. "fine": per `key`, after. */
+  stage: "ip" | "fine";
+  /** For fine rules: the bucket, or null to skip (e.g. no username given). */
+  key?: (req: FastifyRequest, body: any) => string | null;
 }
 
-/**
- * Generous enough that a busy dinner never meets them: the whole dining room
- * shares the restaurant's one public address when guests order over wifi, and
- * the website's server is one address for every online customer. They exist
- * to stop a script, not a Saturday.
- */
+const envInt = (k: string, d: number) => {
+  const v = Number(process.env[k]);
+  return Number.isFinite(v) && v > 0 ? v : d;
+};
+
+function parsedBody(req: FastifyRequest): any {
+  if (typeof req.body !== "string" || !req.body) return null;
+  try {
+    return JSON.parse(req.body);
+  } catch {
+    return null;
+  }
+}
+
+/** Second path segment after /api/qr/: the table code or order reference. */
+const qrPathKey = (path: string) => path.replace(/^\/api\/qr\/?/, "").split("/").slice(0, 2).join("/");
+
 export function defaultRateRules(): RateRule[] {
-  const n = (k: string, d: number) => {
-    const v = Number(process.env[k]);
-    return Number.isFinite(v) && v > 0 ? v : d;
-  };
+  const M = 60_000;
   return [
-    // On top of the 6-failures lockout, which only counts failures.
-    { name: "login", method: "POST", path: /^\/api\/auth\/login$/, max: n("RATE_LOGIN_PER_MIN", 60), windowMs: 60_000 },
+    { name: "login-ip", stage: "ip", method: "POST", path: /^\/api\/auth\/login$/, max: envInt("RATE_LOGIN_PER_MIN", 300), windowMs: M },
+    {
+      name: "login-user", stage: "fine", method: "POST", path: /^\/api\/auth\/login$/, max: envInt("RATE_LOGIN_USER_PER_MIN", 20), windowMs: M,
+      key: (req, body) => {
+        const u = String(body?.username ?? "").trim().toLowerCase().slice(0, 128);
+        return u ? `${req.ip}|${u}` : null;
+      },
+    },
     // Every order rings the reception alarm; this is the one public write.
-    { name: "qr-order", method: "POST", path: /^\/api\/qr\/orders\/?$/, max: n("RATE_QR_ORDER_PER_MIN", 30), windowMs: 60_000 },
-    { name: "qr-read", method: "GET", path: /^\/api\/qr\//, max: n("RATE_QR_READ_PER_MIN", 600), windowMs: 60_000 },
-    { name: "website", method: "*", path: /^\/api\/website\//, max: n("RATE_WEBSITE_PER_MIN", 600), windowMs: 60_000 },
+    { name: "qr-order-ip", stage: "ip", method: "POST", path: /^\/api\/qr\/orders\/?$/, max: envInt("RATE_QR_ORDER_PER_MIN", 300), windowMs: M },
+    {
+      name: "qr-order-table", stage: "fine", method: "POST", path: /^\/api\/qr\/orders\/?$/, max: envInt("RATE_QR_ORDER_TABLE_PER_MIN", 10), windowMs: M,
+      key: (_req, body) => {
+        const t = String(body?.token ?? "").trim().slice(0, 128);
+        return t || "(no table code)";
+      },
+    },
+    { name: "qr-read-ip", stage: "ip", method: "GET", path: /^\/api\/qr\//, max: envInt("RATE_QR_READ_PER_MIN", 6000), windowMs: M },
+    {
+      name: "qr-read-key", stage: "fine", method: "GET", path: /^\/api\/qr\//, max: envInt("RATE_QR_READ_KEY_PER_MIN", 120), windowMs: M,
+      key: (req) => {
+        const s = req.headers["x-guest-session"];
+        return typeof s === "string" && s ? "s:" + s.slice(0, 120) : "p:" + qrPathKey(req.url.split("?")[0]);
+      },
+    },
+    { name: "website", stage: "ip", method: "*", path: /^\/api\/website\//, max: envInt("RATE_WEBSITE_PER_MIN", 600), windowMs: M },
   ];
 }
 
-export function installRateLimits(app: FastifyInstance, rules: RateRule[] = defaultRateRules()): void {
+export function installRateLimits(app: FastifyInstance, rules: RateRule[] = defaultRateRules(), maxKeys = 200_000): void {
   const hits = new Map<string, { count: number; resetAt: number }>();
 
   // Forget windows that have closed, so a scan from many addresses cannot grow
   // the map without bound.
-  const sweep = setInterval(() => {
+  const sweep = () => {
     const now = Date.now();
     for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
-  }, 60_000);
-  sweep.unref?.();
-  app.addHook("onClose", async () => clearInterval(sweep));
+  };
+  const timer = setInterval(sweep, 60_000);
+  timer.unref?.();
+  app.addHook("onClose", async () => clearInterval(timer));
 
-  app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
-    const path = req.url.split("?")[0];
-    const rule = rules.find((r) => (r.method === "*" || r.method === req.method) && r.path.test(path));
-    if (!rule) return;
-    const key = `${rule.name}|${req.ip}`;
+  const refuse = (req: FastifyRequest, reply: FastifyReply, rule: RateRule, resetAt: number) => {
+    const retry = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
+    req.log.warn({ rule: rule.name, ip: req.ip }, "rate limit hit");
+    return reply
+      .code(429)
+      .header("retry-after", String(retry))
+      .send({ error: { code: "resource-exhausted", message: "Too many requests. Please wait a moment and try again." } });
+  };
+
+  /** Counts one hit; returns the bucket when it is over its limit. */
+  const over = (rule: RateRule, bucket: string, mayCreate: boolean) => {
+    const key = `${rule.name}|${bucket}`;
     const now = Date.now();
     let e = hits.get(key);
     if (!e || e.resetAt <= now) {
+      if (!mayCreate) return null;
       e = { count: 0, resetAt: now + rule.windowMs };
       hits.set(key, e);
     }
     e.count += 1;
-    if (e.count > rule.max) {
-      const retry = Math.max(1, Math.ceil((e.resetAt - now) / 1000));
-      req.log.warn({ rule: rule.name, ip: req.ip }, "rate limit hit");
-      return reply
-        .code(429)
-        .header("retry-after", String(retry))
-        .send({ error: { code: "resource-exhausted", message: "Too many requests. Please wait a moment and try again." } });
+    return e.count > rule.max ? e : null;
+  };
+  const roomForMore = () => {
+    if (hits.size < maxKeys) return true;
+    sweep();
+    return hits.size < maxKeys;
+  };
+  const matching = (req: FastifyRequest, stage: RateRule["stage"]) => {
+    const path = req.url.split("?")[0];
+    return rules.filter((r) => r.stage === stage && (r.method === "*" || r.method === req.method) && r.path.test(path));
+  };
+
+  app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
+    for (const rule of matching(req, "ip")) {
+      // Address ceilings are always counted, even when the map is full.
+      const e = over(rule, req.ip, true);
+      if (e) return refuse(req, reply, rule, e.resetAt);
+    }
+  });
+
+  app.addHook("preHandler", async (req: FastifyRequest, reply: FastifyReply) => {
+    const fine = matching(req, "fine");
+    if (!fine.length) return;
+    const body = parsedBody(req);
+    for (const rule of fine) {
+      const bucket = rule.key?.(req, body);
+      if (!bucket) continue;
+      const e = over(rule, bucket, roomForMore());
+      if (e) return refuse(req, reply, rule, e.resetAt);
     }
   });
 }

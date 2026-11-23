@@ -109,6 +109,7 @@
   padding-bottom: 7px; border-bottom: 1px solid var(--border); }
 .cafe-bills li > span:first-child { font-family: var(--font-mono); font-size: .8rem; }
 .cafe-bills li > span:nth-child(2) { flex: 1; color: var(--text-soft); font-size: .8rem; }
+.cafe-bills li.cafe-bills-note { color: var(--text-soft); font-size: .8rem; }
 
 /* ── the docked bill (>=1100px) ─────────────────────────────────────────────
  *

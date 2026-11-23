@@ -18,7 +18,7 @@ available.
 | | **A. Raspberry Pi in the restaurant** (what it was designed for) | **B. Cloud:** Supabase database + a small always-on server in Mumbai |
 |---|---|---|
 | Billing when the restaurant's internet is down | **Keeps working.** Tills reach the Pi over the shop's Wi-Fi. | **Stops.** No till can reach the server until the internet is back. |
-| Owner checks the dashboard from home | Needs a Cloudflare Tunnel (guide §10) | Yes, from anywhere |
+| Owner checks the dashboard from home | Needs a Cloudflare Tunnel behind Cloudflare Access (guide §10) | Yes, from anywhere |
 | Hardware to buy | Pi 5 (8 GB), SSD, case, small UPS | None (tills and router only) |
 | Running cost | Electricity | Server ~$6–12/month + Supabase Free ($0) or Pro ($25/month) |
 | Backups | Nightly dump on the Pi; must be copied off the box | Supabase Pro: daily, automatic. Free: none, so the server's nightly dump is required |
@@ -91,11 +91,17 @@ In the Supabase **SQL Editor** (it runs as `postgres`):
    CREATE ROLE pos_app LOGIN PASSWORD '<openssl rand -base64 32>';
    ```
 2. Run the migrations in order: `001_init.sql`, `002_privileges.sql`,
-   `003_signout.sql`, `004_bill_voids.sql`, **`005_supabase_lockdown.sql`**.
+   `003_signout.sql`, `004_bill_voids.sql`, **`005_supabase_lockdown.sql`**,
+   `006_kitchen_ticket_cancelled.sql`, `007_qr_guest_session.sql`,
+   `008_fk_indexes.sql`, `009_phone_search_index.sql`,
+   `010_stats_day_cache.sql`. 010 adds one table and locks it the same way as
+   005. **Run 008 and 009 with `psql -f` over a direct connection, not in the
+   SQL Editor:** they use `CREATE INDEX CONCURRENTLY`, which cannot run inside
+   a transaction. 009 needs the `pg_trgm` extension.
 3. Record them:
    ```sql
    CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now());
-   INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('005_supabase_lockdown');
+   INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('005_supabase_lockdown'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache');
    ```
 4. **Why 005 matters.** Supabase publishes every table in `public` through
    its Data API to the `anon` role, whose key is public by design. Tested on
@@ -216,7 +222,7 @@ through the SQL Editor:
 ## 3. Go-live checklist
 
 - [ ] Supabase project in **Mumbai**; Enforce SSL on; Data API off; plan chosen (Pro, or Free + off-site nightly dump)
-- [ ] Migrations 001–**005** applied and recorded
+- [ ] Migrations 001–**007** applied and recorded
 - [ ] `https://pos.<domain>/api/health` shows `"db":"up"`; the server log shows no `config:` errors
 - [ ] In Supabase, `select ssl from pg_stat_ssl` shows `true` for the server's connections
 - [ ] Data API check: `curl https://<ref>.supabase.co/rest/v1/users -H "apikey: <anon key>"` is refused or empty
