@@ -1,8 +1,17 @@
-# Deployment Guide — Next Level POS on a Raspberry Pi 5
+# Deployment Guide — Next Level POS on one machine
 
-> **Choosing between the Pi and the cloud (Supabase + a VPS)?** Start with
-> [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md). It compares the two and lists what
-> differs on a VPS; the steps below are shared by both.
+> **This is the install guide** for the current system: one Node.js 22 server,
+> the React staff app and PostgreSQL 16. It is written for a Raspberry Pi 5 in
+> the restaurant; the same steps apply to one Linux cloud server.
+> **Choosing between on-site and cloud?** The on-site plan (hardware, network,
+> backups) is [docs/audit/DEPLOYMENT_PLAN.md](docs/audit/DEPLOYMENT_PLAN.md);
+> cloud sizing, costs and the cloud acceptance tests are in
+> [docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md](docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md).
+> The older Supabase + VPS plan is archived in
+> [docs/archive/](docs/archive/README.md).
+>
+> **Not production-ready yet.** Everything below marked [verified] was verified
+> on a laptop, not on a Pi or a cloud server; see the checklist in §13.
 
 This takes a blank Pi 5 to a running POS that the tills, the kitchen screen and
 the table QR menus can use. Follow it top to bottom the first time. The last
@@ -134,9 +143,11 @@ done
 - 001 cannot be re-run (it stops with "relation users already exists" and
   changes nothing). 002, 003, 004 and 006–010 are safe to re-run; 002 re-asserts that
   cancelled-bill records stay unchangeable.
-- **`005_supabase_lockdown.sql` is for a Supabase database only** (see
-  [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md)). On the Pi it finds no Supabase
-  roles and does nothing, so running it here is harmless but not needed.
+- **`005_supabase_lockdown.sql` is for a Supabase database only**: it locks
+  the POS tables away from Supabase's public Data API (background in
+  [docs/archive/SUPABASE_VPS_DEPLOYMENT_PLAN.md](docs/archive/SUPABASE_VPS_DEPLOYMENT_PLAN.md)).
+  On the Pi it finds no Supabase roles and does nothing, so running it here is
+  harmless but not needed.
 
 **Record what you applied.** Nothing tracks this automatically, so keep a
 table of your own:
@@ -198,6 +209,12 @@ sudo chown -R pos: /var/lib/pos/assets
 
 ### Environment variable reference
 
+Every setting below, with safe placeholders, is in
+[`pos/aws/backend/.env.example`](pos/aws/backend/.env.example). Copy it to the
+root-only environment file (`/etc/pos-server.env` in §6.2), fill in the two
+required values, and never commit a filled-in copy. Defaults below are the
+ones in the code as of 24 Nov 2026.
+
 **Required or important:**
 
 | Variable | Required | Default | What it does / what happens if it is wrong |
@@ -217,7 +234,13 @@ sudo chown -R pos: /var/lib/pos/assets
 | Variable | Required | Default | What it does / what happens if it is wrong |
 |---|---|---|---|
 | `TRUST_PROXY` | no | loopback only | Which proxy may supply the client address. `true` is deliberately ignored because it lets anyone spoof their address past the login lockout. Use a CIDR list only for a proxy on another machine. |
-| `RATE_LOGIN_PER_MIN`, `RATE_QR_ORDER_PER_MIN`, `RATE_QR_READ_PER_MIN`, `RATE_WEBSITE_PER_MIN` | no | 60 / 30 / 600 / 600 | Per-address request limits. All guests on the restaurant Wi-Fi may share one address; raise `RATE_QR_ORDER_PER_MIN` if a busy night hits 429s. |
+| `RATE_LOGIN_PER_MIN` | no | `300` | Sign-in requests per minute from one address (a ceiling: every till behind the restaurant's router shares one address). |
+| `RATE_LOGIN_USER_PER_MIN` | no | `20` | Sign-in requests per minute for one username from one address. Wrong passwords are also limited by the account lockout: 6 per person in 5 minutes, 20 per account and 30 per address in 15 minutes. |
+| `RATE_QR_ORDER_PER_MIN` | no | `300` | Guest QR orders per minute from one address. |
+| `RATE_QR_ORDER_TABLE_PER_MIN` | no | `10` | Guest QR orders per minute for one table, from any address. |
+| `RATE_QR_READ_PER_MIN` | no | `6000` | Guest menu and order-status reads per minute from one address. |
+| `RATE_QR_READ_KEY_PER_MIN` | no | `120` | Guest reads per minute for one guest session, table or order. |
+| `RATE_WEBSITE_PER_MIN` | no | `600` | Website API requests per minute from one address (website ordering is off). |
 | `WS_REVALIDATE_MS` | no | `15000` | How often open live-order connections re-check that their user is still signed in and active. |
 
 **Tuning, rarely needed:**
@@ -227,8 +250,18 @@ sudo chown -R pos: /var/lib/pos/assets
 | `DB_CONNECT_TIMEOUT_MS` | no | `5000` | Timeout for opening a database connection. |
 | `DB_STATEMENT_TIMEOUT_MS` | no | `15000` | Server-side limit on one query. |
 | `DB_QUERY_TIMEOUT_MS` | no | `20000` | Client-side limit on one query. |
-| `EXPORT_MAX_ROWS` | no | `20000` | Largest CSV export. |
+| `EXPORT_MAX_CONCURRENT` | no | `2` | CSV exports running at once; a third is refused (429) so exports cannot starve the tills. Exports are streamed, with no row limit. |
+| `EXPORT_MAX_ROWS` | no | `20000` | Applies only to the old AWS Lambda export handler; the server ignores it. |
 | `PASSWORD_HASH_METHOD` | no | `scrypt` | Hash used for new passwords. |
+| `DB_CA_BUNDLE`, `DB_CA_PEM` | only for a hosted database | — | CA certificate (file path, or PEM text) to verify a hosted database's TLS certificate, e.g. a managed PostgreSQL. With `NODE_ENV=production` a non-local database must use TLS. |
+| `DB_SSL` | no | from the URL | `true` or `false` overrides the URL's `sslmode`. `false` is the only way to reach a non-local database without TLS in production; use it only on a private network. |
+| `DB_TLS_INSECURE` | never in production | — | `true` turns off certificate verification. |
+| `RESTAURANT_GSTIN` | no | a sample value | Server-side fallback only. The GSTIN printed on receipts is `VITE_RESTAURANT_GSTIN` below. |
+
+The server also reads a few variables only for the old AWS Lambda deployment
+(`DB_SECRET_ARN`, `DB_PROXY_ENDPOINT`, `DB_NAME`, `AWS_REGION`,
+`COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `WS_API_ENDPOINT`). Leave them
+unset; they are due to be removed with that code.
 
 **Website ordering (§5):**
 
@@ -394,7 +427,17 @@ Open `http://<pi-address>:8080`, sign in as `admin`, then:
 ```bash
 curl -s localhost:8080/api/health
 # {"ok":true,"db":"up",...}
+```
 
+> **Allow up to a minute for the first start.** The server normally reports
+> healthy within 1–2 seconds, but once during verification (24 Nov 2026, on a
+> laptop, straight after a fresh build) it was still not healthy after 15
+> seconds; the immediate retry took 1.7 seconds. The cause was not found. Give
+> any health check, load balancer or monitoring probe at least 30–60 seconds
+> of start-up grace before treating the server as failed, and report a slow
+> start if you see one on the real machine.
+
+```bash
 curl -sI localhost:8080/ | grep -i cache-control
 # no-cache
 
