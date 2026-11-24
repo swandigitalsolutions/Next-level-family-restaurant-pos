@@ -11,13 +11,23 @@
  * The server decides who is subscribed to what (see wsHub.ts), so a kitchen
  * tablet never even receives the first two. This file only decides what a
  * received event sounds like.
+ *
+ * Events are not stored, so one sent while a screen is offline never arrives.
+ * After every connect the client therefore reads what is waiting from the
+ * server, rings once for anything it has not seen, and tells the boards to
+ * refresh. The read happens after the hub's greeting: by then this socket is
+ * subscribed, so an order is either in the read or arrives as a live event.
  */
 import { alarmEngine, type AlarmChannel } from "../alarm/soundEngine";
+import { alarmKey, fetchPendingOrders, type PendingFetcher, type ServerChannel } from "./pendingOrders";
 
-export type ServerChannel = "live_orders" | "website_orders" | "kitchen";
+export type { ServerChannel } from "./pendingOrders";
+
+/** Sent to the boards after a catch-up read. `missed` counts orders per alarm. */
+export const RESYNC_EVENT = "connection.resynced";
 
 export interface RealtimeEvent {
-  channel: ServerChannel;
+  channel: ServerChannel | "sync";
   type: string;
   serverTime?: string;
   [key: string]: unknown;
@@ -42,8 +52,18 @@ function eventKey(event: RealtimeEvent): string {
     (event.ref as string) ??
     (event.id as string) ??
     ((event.ticket as { id?: string } | undefined)?.id ?? "");
-  return `${event.type}:${id}`;
+  return alarmKey(event.type, id);
 }
+
+const ALARM_FOR_CHANNEL: Record<ServerChannel, AlarmChannel> = {
+  live_orders: "qr",
+  website_orders: "website",
+  kitchen: "kitchen",
+};
+
+/** Far more than a tab can have waiting; stops a tablet left on for weeks growing. */
+const MAX_SEEN = 20_000;
+const SYNC_RETRY_MAX_MS = 15_000;
 
 type EventListener = (event: RealtimeEvent) => void;
 type StateListener = (state: ConnectionState) => void;
@@ -81,7 +101,30 @@ export class RealtimeClient {
    */
   private seen = new Set<string>();
 
+  /** Channels the server says this socket receives. */
+  private channels: ServerChannel[] = [];
+  /** Server time this session first joined each channel. Older orders never ring. */
+  private watchingSince = new Map<ServerChannel, number>();
+  private syncRunning = false;
+  private syncWanted = false;
+  private syncFailures = 0;
+  private syncRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped on disconnect, so a read that outlives its session is ignored. */
+  private syncEpoch = 0;
+
+  private readonly fetchPending: PendingFetcher;
+
+  constructor(fetchPending: PendingFetcher = fetchPendingOrders) {
+    this.fetchPending = fetchPending;
+  }
+
   connect(token: string): void {
+    // A different sign-in on this tablet starts clean. The same token coming
+    // back keeps its history, so anything missed in between still rings.
+    if (token !== this.token) {
+      this.seen.clear();
+      this.watchingSince.clear();
+    }
     this.token = token;
     this.closedByUs = false;
     this.watchNetwork(true);
@@ -150,20 +193,38 @@ export class RealtimeClient {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const url = `${proto}://${location.host}/ws?token=${encodeURIComponent(this.token)}`;
 
+    // Never two live sockets: each would deliver every event.
+    const previous = this.socket;
+    if (previous) {
+      previous.onopen = previous.onmessage = previous.onclose = previous.onerror = null;
+      try {
+        previous.close();
+      } catch {
+        /* already closing */
+      }
+    }
+
+    let socket: WebSocket;
     try {
-      this.socket = new WebSocket(url);
+      socket = new WebSocket(url);
     } catch {
+      this.socket = null;
       this.scheduleReconnect();
       return;
     }
+    this.socket = socket;
 
-    this.socket.onopen = () => {
-      this.retry = 0;
+    socket.onopen = () => {
+      if (this.socket !== socket) return;
+      // The back-off resets on the hub's greeting, not here. With the database
+      // down a socket opens and is closed at once, and resetting on open would
+      // have every screen retrying twice a second for the whole outage.
       this.lastFrameAt = Date.now();
       this.setState("connected");
     };
 
-    this.socket.onmessage = (raw) => {
+    socket.onmessage = (raw) => {
+      if (this.socket !== socket) return;
       this.lastFrameAt = Date.now();
       let event: RealtimeEvent;
       try {
@@ -173,11 +234,12 @@ export class RealtimeClient {
       }
       // The hub's greeting and its heartbeat keep the link honest; no screen
       // should refresh, and nothing should ring, for either.
+      if (event.type === "connected") this.onGreeting(event);
       if (HOUSEKEEPING.has(event.type)) return;
 
       const key = eventKey(event);
       const isNew = !this.seen.has(key);
-      if (isNew) this.seen.add(key);
+      if (isNew) this.remember(key);
 
       const channel = ALARM_FOR[event.type];
       if (channel && isNew) alarmEngine.ring(channel);
@@ -185,7 +247,8 @@ export class RealtimeClient {
       for (const listener of this.eventListeners) listener(event);
     };
 
-    this.socket.onclose = (ev) => {
+    socket.onclose = (ev) => {
+      if (this.socket !== socket) return;
       // 4401/4403 mean the session is no longer valid; retrying would just
       // hammer the server with a token that will never work again.
       if (this.closedByUs || ev.code === 4401 || ev.code === 4403) {
@@ -195,13 +258,113 @@ export class RealtimeClient {
       this.scheduleReconnect();
     };
 
-    this.socket.onerror = () => {
+    socket.onerror = () => {
       try {
-        this.socket?.close();
+        socket.close();
       } catch {
         /* already closing */
       }
     };
+  }
+
+  private remember(key: string): void {
+    this.seen.delete(key); // re-inserted as newest, so what is still waiting is kept
+    this.seen.add(key);
+    if (this.seen.size > MAX_SEEN) {
+      const oldest = this.seen.values().next().value;
+      if (oldest !== undefined) this.seen.delete(oldest);
+    }
+  }
+
+  /** The hub has subscribed this socket: safe to read what was missed. */
+  private onGreeting(event: RealtimeEvent): void {
+    this.retry = 0;
+    const channels = Array.isArray(event.channels) ? (event.channels as ServerChannel[]) : [];
+    const parsed = Date.parse(String(event.serverTime ?? ""));
+    const serverNow = Number.isNaN(parsed) ? Date.now() : parsed;
+    for (const channel of channels) {
+      if (!this.watchingSince.has(channel)) this.watchingSince.set(channel, serverNow);
+    }
+    this.channels = channels;
+    this.requestSync();
+  }
+
+  /** Reconnects that land during a read are folded into one more read. */
+  private requestSync(): void {
+    this.syncWanted = true;
+    if (this.syncRetryTimer) {
+      clearTimeout(this.syncRetryTimer);
+      this.syncRetryTimer = null;
+    }
+    if (!this.syncRunning) void this.runSync();
+  }
+
+  private async runSync(): Promise<void> {
+    const epoch = this.syncEpoch;
+    this.syncRunning = true;
+    try {
+      while (this.syncWanted && epoch === this.syncEpoch) {
+        this.syncWanted = false;
+        const channels = [...this.channels];
+        const results = await Promise.allSettled(
+          channels.map((channel) => Promise.resolve().then(() => this.fetchPending(channel))),
+        );
+        if (epoch !== this.syncEpoch) return;
+
+        const missed: Partial<Record<AlarmChannel, number>> = {};
+        let anyRead = channels.length === 0;
+        let anyFailed = false;
+        results.forEach((result, i) => {
+          if (result.status === "rejected") {
+            anyFailed = true;
+            return;
+          }
+          anyRead = true;
+          const channel = channels[i];
+          const since = this.watchingSince.get(channel) ?? Number.POSITIVE_INFINITY;
+          let count = 0;
+          for (const order of result.value) {
+            const created = order.createdAt ? Date.parse(order.createdAt) : Number.NaN;
+            if (!this.seen.has(order.key) && created >= since) count += 1;
+            this.remember(order.key);
+          }
+          if (count > 0) {
+            const alarm = ALARM_FOR_CHANNEL[channel];
+            missed[alarm] = count;
+            alarmEngine.ring(alarm); // one alarm however many orders were missed
+          }
+        });
+
+        if (anyRead) this.notifyResync(missed);
+        if (anyFailed) this.scheduleSyncRetry();
+        else this.syncFailures = 0;
+      }
+    } finally {
+      if (epoch === this.syncEpoch) this.syncRunning = false;
+    }
+  }
+
+  private notifyResync(missed: Partial<Record<AlarmChannel, number>>): void {
+    const event: RealtimeEvent = { channel: "sync", type: RESYNC_EVENT, missed };
+    for (const listener of this.eventListeners) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error("realtime listener failed", err);
+      }
+    }
+  }
+
+  /** The socket is back but the database may not be yet (a server restart). */
+  private scheduleSyncRetry(): void {
+    if (this.syncRetryTimer) return;
+    const delay = Math.min(SYNC_RETRY_MAX_MS, 1000 * 2 ** this.syncFailures) * (0.75 + Math.random() * 0.5);
+    this.syncFailures += 1;
+    this.syncRetryTimer = setTimeout(() => {
+      this.syncRetryTimer = null;
+      // Offline: the next greeting starts a fresh read.
+      if (this.state === "connected") this.requestSync();
+    }, delay);
   }
 
   private scheduleReconnect(): void {
@@ -222,6 +385,12 @@ export class RealtimeClient {
     this.watchNetwork(false);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    this.syncEpoch += 1;
+    this.syncRunning = false;
+    this.syncWanted = false;
+    this.syncFailures = 0;
+    if (this.syncRetryTimer) clearTimeout(this.syncRetryTimer);
+    this.syncRetryTimer = null;
     try {
       this.socket?.close();
     } catch {

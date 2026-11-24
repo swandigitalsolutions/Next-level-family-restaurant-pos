@@ -18,6 +18,7 @@
 import { useCallback, useState } from "react";
 import { useQuery, useTicker, useAction } from "../lib/useQuery";
 import { useRealtime, useSession } from "../lib/session";
+import { RESYNC_EVENT } from "../lib/realtime";
 import { callable } from "../lib/api";
 import { elapsed, minutesSince } from "../lib/format";
 import { useAlarm, useAudioUnlockOnFirstGesture } from "../alarm/useAlarm";
@@ -66,7 +67,8 @@ export function KitchenScreen() {
     useCallback(
       (event) => {
         reload();
-        if (event.type === "ticket.created") {
+        const missedTickets = event.type === RESYNC_EVENT && Boolean((event.missed as { kitchen?: number } | undefined)?.kitchen);
+        if (event.type === "ticket.created" || missedTickets) {
           setFlash(true);
           setTimeout(() => setFlash(false), 2500);
         }

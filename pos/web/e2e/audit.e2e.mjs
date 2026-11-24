@@ -59,9 +59,12 @@ async function call(user, module, action, body = {}) {
   try { json = JSON.parse(text); } catch { json = text; }
   return { status: res.status, body: json };
 }
+/* Today's whole-day count from the server. Counting a listing stops working
+   once the database holds more bills than one page returns (200). */
 async function billCount() {
-  const r = await call("admin", "queries", "listOrders", { type: "all", date: "", search: "", limit: 1000 });
-  return r.body.orders.length;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  const r = await call("admin", "queries", "listOrders", { type: "all", date: today, search: "", limit: 1 });
+  return r.body.summary.bills;
 }
 
 /* ── harness ─────────────────────────────────────────────────────────── */
@@ -315,6 +318,9 @@ spec("session: token revoked mid-shift (API 401) sends user to login", async ({ 
   const p = await page({ user: "manager" });
   await p.goto(`${BASE}/orders`);
   await p.getByRole("heading", { name: "Bill history" }).waitFor();
+  // Let the catch-up read after connecting finish: it would also get the 401
+  // and leave for /login before the click below.
+  await p.waitForLoadState("networkidle");
   // Server now says the session is gone for every call.
   await p.route("**/api/**", (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "unauthenticated", message: "Your session has ended. Please sign in again." } }) }));
   await p.getByRole("tab", { name: "Food" }).click();
