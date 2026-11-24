@@ -1,0 +1,309 @@
+.till { display: flex; flex-direction: column; gap: 11px; padding-bottom: 72px; }
+.till.is-bar { --accent: var(--accent-press); }
+.till-head h1 { font-size: 1.35rem; }
+.till-taxnote { margin: 3px 0 0; font-size: .82rem; color: var(--text-soft); }
+
+/* table strip */
+.till-table-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.till-table-strip::-webkit-scrollbar { display: none; }
+.till-table {
+  flex: none; min-width: 96px; min-height: 76px; padding: 9px 11px;
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  border: 2px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface); color: var(--text); cursor: pointer;
+}
+.till-table strong { font-family: var(--font-display); font-size: 1.05rem; }
+.till-table span { font-size: .8rem; color: var(--text-soft); }
+.till-table em { font-style: normal; font-size: .72rem; color: var(--text-faint); }
+.till-table.is-open { border-color: var(--warn); background: var(--surface-dim); }
+.till-table.is-active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+.till-session-note { margin: 0; font-size: .85rem; color: var(--text-soft); }
+.till-link { border: 0; background: none; color: var(--accent); font: inherit; font-weight: 700;
+  text-decoration: underline; cursor: pointer; padding: 4px; }
+
+.till-search { display: flex; }
+
+/* catalog grid */
+.till-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); }
+.till-item {
+  position: relative; overflow: hidden;
+  min-height: 84px; padding: 0 0 10px; display: flex; flex-direction: column; gap: 3px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+  color: var(--text); cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--t-fast) var(--ease-out), box-shadow var(--t-base) var(--ease-out),
+    transform var(--t-fast) var(--ease-out);
+}
+/* The photo is the top third of the tile, bled to the edges. */
+.till-item-photo {
+  display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden;
+  margin-bottom: 7px;
+  /* A neutral wash under the photo. Images are lazy-loaded, so this is
+     what a tile below the fold shows until it is scrolled to — without it the
+     slot reads as a broken image rather than one still arriving. */
+  background: linear-gradient(135deg, var(--surface-dim), var(--border-soft));
+}
+.till-item-photo img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform var(--t-slow) var(--ease-out);
+}
+.till-item-name, .till-item-sub, .till-item-price, .till-item-stock { padding: 0 11px; }
+/* Tiles without a photo still need the top padding the photo was providing. */
+.till-item > .till-item-name:first-child { padding-top: 11px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .till-item:not(:disabled):hover {
+    border-color: var(--accent); box-shadow: var(--shadow-md); transform: translateY(-2px);
+  }
+  .till-item:not(:disabled):hover .till-item-photo img { transform: scale(1.06); }
+}
+.till-item:not(:disabled):active { transform: scale(.98); }
+.till-item.is-out { opacity: .45; cursor: not-allowed; }
+.till-item.is-out .till-item-photo img { filter: grayscale(1); }
+.till-item-name { font-weight: 650; font-size: .9rem; line-height: 1.25; }
+.till-item-sub { font-size: .74rem; color: var(--text-faint); }
+/* --text, not the accent: a red price on a dark surface is the lowest-contrast
+   thing on screen, and the price is the one number that must always read. */
+.till-item-price { margin-top: auto; padding-top: 4px; font-weight: 800; font-size: 1.02rem; color: var(--text); }
+.till-item-stock { font-size: .7rem; color: var(--ok); font-weight: 650; }
+.till-item-stock.is-out { color: var(--danger); }
+
+/* running total bar */
+.till-bar {
+  position: fixed; left: 8px; right: 8px; bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+  z-index: 35; min-height: var(--tap-lg); display: flex; align-items: center; gap: 11px;
+  padding: 0 16px; border: 0; border-radius: var(--r-md); cursor: pointer;
+  background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 1rem;
+  box-shadow: var(--shadow-md);
+}
+.till-bar-count { background: rgba(255,255,255,.22); border-radius: var(--r-pill); padding: 2px 10px; font-size: .88rem; }
+.till-bar strong { margin-left: auto; font-family: var(--font-display); font-size: 1.15rem; }
+@media (min-width: 1024px) { .till-bar { left: auto; right: 24px; width: 340px; bottom: 24px; } }
+
+/* bill sheet */
+.till-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.till-lines li { display: flex; align-items: center; gap: 9px; }
+.till-line-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.till-line-text strong { font-size: .9rem; }
+.till-line-text span { font-size: .76rem; color: var(--text-faint); }
+.till-line-total { min-width: 72px; text-align: right; font-size: .92rem; }
+
+.till-totals { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-size: .89rem; }
+.till-totals dt { color: var(--text-soft); }
+.till-totals dd { margin: 0; text-align: right; font-weight: 600; }
+.till-totals .is-total { font-family: var(--font-display); font-size: 1.1rem; font-weight: 700;
+  padding-top: 6px; border-top: 1px solid var(--border); color: var(--text); }
+
+.till-split { display: flex; flex-direction: column; gap: 7px; }
+.till-split > strong { font-family: var(--font-display); font-size: 1rem; color: var(--accent); }
+
+/* cafe-specific */
+.cafe-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cafe-summary > div { display: flex; flex-direction: column; }
+.cafe-summary span { font-size: .76rem; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-faint); }
+.cafe-summary strong { font-family: var(--font-display); font-size: 1.5rem; }
+.cafe-bills { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.cafe-bills li { display: flex; gap: 10px; align-items: baseline; font-size: .88rem;
+  padding-bottom: 7px; border-bottom: 1px solid var(--border); }
+.cafe-bills li > span:first-child { font-family: var(--font-mono); font-size: .8rem; }
+.cafe-bills li > span:nth-child(2) { flex: 1; color: var(--text-soft); font-size: .8rem; }
+.cafe-bills li.cafe-bills-note { color: var(--text-soft); font-size: .8rem; }
+
+/* ── the docked bill (>=1100px) ─────────────────────────────────────────────
+ *
+ * What a counter terminal looks like: the menu on the left, the bill always
+ * visible on the right. Below this width the bill is a sheet reached from the
+ * running-total bar, because a 340px panel beside a menu grid does not fit on
+ * a phone or a portrait tablet.
+ *
+ * The till is a flex column at narrow widths; here it becomes a two-column
+ * grid and every existing child is pinned to column 1, so the markup order
+ * does not have to change.
+ */
+@media (min-width: 1100px) {
+  .till {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    column-gap: 18px;
+    align-content: start;
+    padding-bottom: 16px;
+  }
+  .till-main {
+    grid-column: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .till-cart {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    /* Clears the shell's sticky top bar. */
+    top: 74px;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 96px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  .till-cart-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .till-cart-head strong {
+    font-family: var(--font-display);
+    font-size: 1.02rem;
+  }
+  .till-cart-head span {
+    font-size: 0.8rem;
+    color: var(--text-faint);
+  }
+  .till-cart-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .till-cart-foot {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border-soft);
+    background: var(--surface-dim);
+  }
+}
+
+/* The cafe has no separate Settle step, so its docked footer carries the two
+   settle buttons side by side. */
+.cafe-cart-foot {
+  display: flex;
+  gap: 8px;
+}
+.cafe-cart-foot .ui-btn {
+  flex: 1;
+}
+
+/* Below the dock, the panel is never rendered — but guard anyway so a stale
+   style cannot leave it stranded mid-page. */
+@media (max-width: 1099px) {
+  .till-cart {
+    display: none;
+  }
+}
+
+/* ── cash tendering ─────────────────────────────────────────────────────── */
+.till-cash {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-dim);
+}
+
+/* The notes a cashier is actually handed. */
+.till-quickcash {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.till-quickcash button {
+  flex: 1 1 auto;
+  min-width: 72px;
+  min-height: var(--tap);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out),
+    transform var(--t-fast) var(--ease-out);
+}
+.till-quickcash button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.till-quickcash button:active {
+  transform: scale(0.96);
+  background: var(--accent-soft);
+}
+
+/* Change due is the number the cashier reads back to the customer, so it is
+   the largest thing in the block. Short-by is the same shape in the danger
+   colour rather than a different layout, so the eye lands in the same place. */
+.till-change {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--ok-soft);
+  color: var(--text);
+  font-size: 0.92rem;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.till-change strong {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  color: var(--ok);
+}
+.till-change.is-short {
+  background: var(--danger-soft);
+}
+.till-change.is-short strong {
+  color: var(--danger);
+}
+
+/* ── discount: rupees or percent ────────────────────────────────────────── */
+.till-discount {
+  display: flex;
+  gap: 8px;
+}
+.till-discount .ui-input {
+  flex: 1;
+  min-width: 0;
+}
+.till-discount-mode {
+  flex: none;
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-dim);
+  overflow: hidden;
+}
+.till-discount-mode button {
+  width: 46px;
+  min-height: var(--tap-lg);
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+.till-discount-mode button.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.till-discount-mode button:not(.is-on):hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}

@@ -1,17 +1,35 @@
-__pycache__/
-*.pyc
-.DS_Store
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# builds
+dist/
+dist-ssr/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# secrets — never commit a real value for any of these
 .env
-backend/.env
+.env.*
+!.env.example
 
-# Local Python virtualenv
-.venv/
-venv/
+# local + editor
+*.local
+*.log
+npm-debug.log*
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
 
-# SQLite write-ahead-log sidecar files (created at runtime by WAL mode)
-*.db-wal
-*.db-shm
-*.db-journal
+# python / tooling scratch
+__pycache__/
 
-# Local database backups (see scripts/backup_db.ps1) - never commit real customer data
-/backups/
+# Menu-image correction working files (qa/refetch_bad_images.py).
+# The downloaded candidates and their contact sheets are scratch; the picks,
+# the credits and the replaced originals are not.
+pos/qa/candidates/
+pos/qa/candidate-sheets/

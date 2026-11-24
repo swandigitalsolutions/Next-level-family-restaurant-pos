@@ -1,0 +1,274 @@
+/*
+ * Sign-in.
+ *
+ * Two panes on a landscape till: a brand pane carrying the restaurant, and a
+ * form pane carrying the work. On a phone the brand pane is dropped entirely
+ * rather than stacked or shrunk — a cashier signing in on a handset mid-shift
+ * wants the two fields, not a hero image above the fold.
+ *
+ * What used to be here: one narrow centred card floating in dead space, over
+ * two blurred red and orange blobs left from the warm palette, under a dashed
+ * red-and-yellow rule. The blobs read as a smudge on the neutral ground and
+ * the rule read as clip art, so both are gone.
+ *
+ * Every colour is a semantic token, so the screen follows the light/dark
+ * choice instead of being painted for one of them.
+ */
+
+.login {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  /* minmax(0,1fr), not 1fr: a bare 1fr is minmax(auto,1fr), and that auto
+     minimum is the column's min-content width, which on a phone is wider than
+     the screen — the card overflowed to the right and the labels ran off. */
+  grid-template-columns: minmax(0, 1fr);
+  /* An explicit row is what makes the brand pane reach the bottom. A grid row
+     sized from content does not grow to fill its container's min-height, so
+     without this the pane stops wherever its text ends. minmax(0,1fr) rather
+     than 1fr so a short viewport scrolls instead of crushing the fields. */
+  grid-template-rows: minmax(0, 1fr);
+  background: var(--bg);
+}
+
+/* ── the brand pane ─────────────────────────────────────────────────────── */
+.login-brand {
+  display: none; /* phone-first: see the 820px breakpoint */
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  align-items: flex-start;
+  /* Three bands — brand, what it runs, the footer — rather than one clump
+     floating in the middle of a very tall panel. */
+  justify-content: space-between;
+  gap: 32px;
+  padding: 56px 48px;
+  background: linear-gradient(150deg, #d81b34 0%, #b3122a 45%, #7d0c1e 100%);
+  color: #fff;
+}
+/* A light source behind the logo, so the panel reads as a surface rather than
+   a flat fill of colour. */
+.login-brand::after {
+  content: "";
+  position: absolute;
+  top: -18%;
+  left: -12%;
+  width: 62%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.22), transparent 68%);
+  pointer-events: none;
+}
+.login-brand-top {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+/* A faint diagonal weave, at low contrast. Enough to stop a large flat block
+   of colour looking like an unstyled div, not enough to read as a texture. */
+.login-brand::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.045) 0 2px,
+    transparent 2px 16px
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+.login-brand > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* What the system runs. Each line gets a tick, set in a circle so the list
+   reads as a set of capabilities rather than bullet points. */
+.login-brand-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  font-size: 0.97rem;
+  color: rgba(255, 255, 255, 0.92);
+}
+.login-brand-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.login-brand-list li::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16) center / 11px 11px no-repeat
+    url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12.5l5 5L20 6.5'/%3E%3C/svg%3E");
+}
+.login-brand h1 {
+  font-size: clamp(2rem, 3.2vw, 2.7rem);
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.login-brand p {
+  margin: -6px 0 0;
+  font-size: 1rem;
+  color: rgba(255, 255, 255, 0.86);
+}
+.login-brand-foot {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+/* The logo is a circular badge on white, so it keeps a white disc of its own. */
+.login-logo {
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #fff;
+  padding: 4px;
+  box-shadow: var(--shadow-lg);
+  animation: login-badge 620ms var(--ease-spring) backwards;
+}
+@keyframes login-badge {
+  from {
+    opacity: 0;
+    transform: scale(0.84) translateY(10px);
+  }
+}
+
+/* ── the form pane ──────────────────────────────────────────────────────── */
+.login-card {
+  align-self: center;
+  justify-self: center;
+  width: min(100%, 420px);
+  padding: 32px 28px calc(32px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  animation: login-in 460ms var(--ease-out) backwards;
+}
+
+/* On a phone the form IS the page, so a card border around the whole viewport
+   would be noise. From the two-pane width it becomes a raised surface, which
+   is what stops it reading as text floating on a grey field. */
+@media (min-width: 820px) {
+  .login-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-xl);
+    box-shadow: var(--shadow-lg);
+  }
+}
+@keyframes login-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* Shown only where the brand pane is not. */
+.login-logo-sm {
+  width: 64px;
+  height: 64px;
+  align-self: flex-start;
+  padding: 3px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 2px;
+}
+
+.login-title {
+  font-size: 1.85rem;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin: 0;
+}
+.login-sub {
+  margin: -9px 0 6px;
+  font-size: 0.92rem;
+  color: var(--text-soft);
+  /* Keeps a single short word off a line of its own. */
+  text-wrap: pretty;
+}
+
+.login-pw {
+  display: flex;
+  gap: 8px;
+}
+.login-pw button {
+  flex: none;
+  width: var(--tap-lg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-dim);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.login-pw button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.login-pw button:active {
+  transform: scale(0.94);
+}
+
+.login-error {
+  margin: 0;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-left-width: 4px;
+  border-radius: var(--r-md);
+  padding: 11px 13px;
+  font-size: 0.87rem;
+  color: var(--text);
+  animation: m-rise var(--t-base) var(--ease-out);
+}
+
+.login-foot {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+}
+
+/* ── landscape till / desktop ───────────────────────────────────────────── */
+@media (min-width: 820px) {
+  .login {
+    /* The brand pane is the smaller half: the form is the thing being used. */
+    grid-template-columns: minmax(280px, 0.85fr) 1fr;
+  }
+  .login-brand {
+    display: flex;
+  }
+  .login-logo-sm {
+    display: none;
+  }
+  .login-card {
+    width: min(100%, 400px);
+    padding: 40px;
+  }
+  .login-title {
+    font-size: 2.05rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-card,
+  .login-logo {
+    animation: none;
+  }
+}
