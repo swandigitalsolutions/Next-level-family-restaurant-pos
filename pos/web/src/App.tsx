@@ -19,6 +19,7 @@ import { TablesScreen } from "./screens/Tables";
 import { StaffScreen } from "./screens/Staff";
 import { AuditScreen } from "./screens/Audit";
 import { GuestMenuScreen } from "./screens/GuestMenu";
+import { PhotoCreditsScreen } from "./screens/PhotoCredits";
 
 import "./styles/fonts.css";
 import "./styles/tokens.css";
@@ -66,6 +67,7 @@ export default function App() {
           {/* public */}
           <Route path="/login" element={<LoginRoute />} />
           <Route path="/menu/:token" element={<GuestMenuScreen />} />
+          <Route path="/credits" element={<PhotoCreditsScreen />} />
 
           {/* the kitchen display is full-bleed and dark — no shell */}
           <Route

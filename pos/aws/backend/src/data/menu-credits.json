@@ -10,9 +10,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Max%27s_Roasted_Chicken_-_Evan_Swigart.jpg"
  },
  "Chicken Tikka": {
-  "author": "Minaxibose1992",
-  "license": "CC BY-SA 4.0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Chicken-Tikka.jpg"
+  "author": "Charles Haynes from Hobart, Australia",
+  "license": "CC BY-SA 2.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Skewers_(4009290611).jpg"
  },
  "Hariyali Chicken Tikka": {
   "author": "P1898",
@@ -35,9 +35,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kadai_Paneer_(15913018051).jpg"
  },
  "Palak Paneer": {
-  "author": "DreamyFlutura11",
-  "license": "CC BY-SA 4.0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Palak_Paneer_(Cottage_cheese_in_spinach_gravy).jpg"
+  "author": "Miansari66",
+  "license": "CC0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Palak_Paneer.JPG"
  },
  "Chicken Roll": {
   "author": "Vivekpat30",
@@ -295,9 +295,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Chicken_fried_rice_-_Stir_Fry_by_CK_2023-12-02.jpg"
  },
  "Veg Schezwan Fried Rice": {
-  "author": "Sakurakat",
-  "license": "CC0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Veg_Triple_Schezwan_Fried_Rice_Vishwanand_2026-01-28.jpg"
+  "author": "Nandhinikandhasamy",
+  "license": "CC BY-SA 4.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Schezwan_Egg_Fried_Rice_with_raitha_03.jpg"
  },
  "Chicken Schezwan Fried Rice": {
   "author": "Thamizhpparithi Maari",
@@ -305,9 +305,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Schezwan_fried_rice.jpg"
  },
  "Cheese Sandwich": {
-  "author": "Wind Hashira",
-  "license": "CC BY-SA 4.0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Bombay_cheese_sandwich.jpg"
+  "author": "Senator2029",
+  "license": "CC BY-SA 3.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Grilled_cheese_sandwich_on_white_plate.jpg"
  },
  "Paneer Sandwich": {
   "author": "Bhagyashri Wakhale",
@@ -315,9 +315,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Paneer_Tikka_Snadwich_-_Wagh_Bakri_Tea_Lounge,_Vadodara_-_06.jpg"
  },
  "Grilled Veg Sandwich": {
-  "author": "Jemin Ramoliya",
+  "author": "YKanchan07",
   "license": "CC BY-SA 4.0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Vegetable_grill_sandwich-Ahmedabad-Gujarat-0005.jpg"
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Veg_sandwich.jpg"
  },
  "Chicken Sandwich": {
   "author": "N509FZ",
@@ -370,9 +370,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Glass_cola.jpg"
  },
  "Mineral Water": {
-  "author": "Original uploader was Jm51 at en.wikipedia",
-  "license": "CC BY-SA 3.0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kirkland_Signature_Drinking_Water_1.5L_20050508.jpg"
+  "author": "Kurt Kaiser",
+  "license": "CC0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Glass_of_water_ouside.jpg"
  },
  "Tandoori Chai": {
   "author": "Gaurav Dhwaj Khadka",
@@ -390,9 +390,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:Khobani_Ka_Meetha.JPG"
  },
  "Kulfi": {
-  "author": "Francesc Fort",
+  "author": "Ravi Talwar",
   "license": "CC BY-SA 4.0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Kulfi_de_pistatxo.jpg"
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Pista_Kulfi.jpg"
  },
  "Cheese Pav Bhaji": {
   "author": "Yash Agarwal",
@@ -420,9 +420,9 @@
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:BHALE_PAPDI.jpg"
  },
  "Plain Dosa": {
-  "author": "Andy Li",
-  "license": "CC0",
-  "sourceUrl": "https://commons.wikimedia.org/wiki/File:PLAIN_DOSA_-_Mini_Madras_2026-03-13.jpg"
+  "author": "Rakesh Origanti",
+  "license": "CC BY-SA 4.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Plain_Dosa_with_Peanut_Chutney.jpg"
  },
  "Onion Dosa": {
   "author": "Manpreet Kaur from India",
@@ -508,5 +508,25 @@
   "author": "John Freeman",
   "license": "CC BY 2.0",
   "sourceUrl": "https://commons.wikimedia.org/wiki/File:BBQ_Chicken_(1)_(26498009359).jpg"
+ },
+ "Dal Fry": {
+  "author": "Ravi Talwar",
+  "license": "CC BY-SA 4.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Chana_Dal_Curry.jpg"
+ },
+ "Dal Tadka (Spicy)": {
+  "author": "Southofindia",
+  "license": "CC BY-SA 3.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Tadka_Dal.jpg"
+ },
+ "Palak Dal": {
+  "author": "Yummy O Yummy",
+  "license": "CC BY 2.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Dal_Palak_Spinach_and_lentil_curry_(15914333462).jpg"
+ },
+ "Gajar Halwa": {
+  "author": "rovingI",
+  "license": "CC BY 2.0",
+  "sourceUrl": "https://commons.wikimedia.org/wiki/File:Gajar_Halwa_(Carrot_fudge).jpg"
  }
 }
