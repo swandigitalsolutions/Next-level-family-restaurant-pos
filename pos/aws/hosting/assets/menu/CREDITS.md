@@ -1,8 +1,19 @@
 # Menu photo credits
 
 Most photos are cropped from the restaurant's own printed menu card and need no attribution (see the list at the bottom).
-The remaining photos are from Wikimedia Commons, used under the licenses shown (CC0 / public domain / CC BY / CC BY-SA).
-CC BY and CC BY-SA require attribution; keep this file with the app and link it from the site footer or an About page.
+The remaining photos are from Wikimedia Commons, used under the licences shown (CC0 / public domain / CC BY / CC BY-SA).
+
+- **Where guests see the credit:** the guest QR menu links to *Photo credits* (`/credits`), which shows the author, a
+  link to the licence and a link to the source for every photo below (served by `GET /api/credits/photos` from
+  `pos/aws/backend/src/data/menu-credits.json`). The separate website receives the same credit with each dish.
+- **Changes made:** every photo was cropped, resized and converted to WebP for the menu. Adapted CC BY-SA photos are
+  shared under the same licence.
+- **Licence texts:** CC BY 2.0/3.0/4.0 — https://creativecommons.org/licenses/by/2.0/ (3.0, 4.0 likewise);
+  CC BY-SA 2.0/3.0/4.0 — https://creativecommons.org/licenses/by-sa/2.0/ (3.0, 4.0 likewise);
+  CC0 — https://creativecommons.org/publicdomain/zero/1.0/.
+- **Keep in step:** a new or replaced photo needs its row here and its entry in `menu-credits.json`; the backend test
+  `photo-credits.test.ts` fails if a menu photo has neither a credit nor a place in the own-photo list.
+- The 14 photos replaced on 25 Sep 2026 are also recorded, with titles, in `replacement-photo-credits.json`.
 
 | Dish | File | Author | License | Source |
 |---|---|---|---|---|
@@ -13,7 +24,7 @@ CC BY and CC BY-SA require attribution; keep this file with the app and link it 
 | Butter Kulcha | butter-kulcha.webp | Vivekvaid | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Amritsari_Kulcha.jpg |
 | Buttermilk | buttermilk.webp | Dr. Satish Upalkar | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Buttermilk_glass.jpg |
 | Cheese Pav Bhaji | cheese-pav-bhaji.webp | Yash Agarwal | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:CheesePavBhaji.jpg |
-| Cheese Sandwich | cheese-sandwich.webp | Wind Hashira | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Bombay_cheese_sandwich.jpg |
+| Cheese Sandwich | cheese-sandwich.webp | Senator2029 | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Grilled_cheese_sandwich_on_white_plate.jpg |
 | Chicken 65 | chicken-65.webp | Vis M | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Chicken_65,_Kerala.jpg |
 | Chicken Clear Soup | chicken-clear-soup.webp | shankar s. from Dubai, united arab emirates | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Clear_chicken_soup_(11968429276).jpg |
 | Chicken Curry | chicken-curry.webp | hellosputnik | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Chicken_Tikka_Masala-01.jpg |
@@ -35,7 +46,7 @@ CC BY and CC BY-SA require attribution; keep this file with the app and link it 
 | Chicken Schezwan Noodles | chicken-schezwan-noodles.webp | Seratobikiba | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Schezwan_noodles_in_india.jpg |
 | Chicken Singapore Noodles | chicken-singapore-noodles.webp | Andy Li | CC0 | https://commons.wikimedia.org/wiki/File:Singapore_Fried_Noodles_-_Unithai_2025-05-07.jpg |
 | Chicken Sweet Corn Soup | chicken-sweet-corn-soup.webp | Thamizhpparithi Maari | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Chicken_sweet_corn_soup.jpg |
-| Chicken Tikka | chicken-tikka.webp | Minaxibose1992 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Chicken-Tikka.jpg |
+| Chicken Tikka | chicken-tikka.webp | Charles Haynes from Hobart, Australia | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Skewers_(4009290611).jpg |
 | Chilli Chicken | chilli-chicken.webp | Gaurav Dhwaj Khadka | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Chicken_Chilli_1.jpg |
 | Clear Vegetable Soup | clear-vegetable-soup.webp | PattayaPatrol | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:DFC_3982_A_steaming_bowl_of_homemade_vegetable_soup_garnished_with_chopped_parsley_served_with_a_slice_of_rustic_brown_bread.jpg |
 | Coffee | coffee.webp | Julius Schorzman | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:A_small_cup_of_coffee.JPG |
@@ -54,17 +65,17 @@ CC BY and CC BY-SA require attribution; keep this file with the app and link it 
 | Gajar Halwa | gajar-halwa.webp | rovingI | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Gajar_Halwa_(Carrot_fudge).jpg |
 | Gobi Manchurian | gobi-manchurian.webp | Harsha K R from Bangalore, India | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Gobi_Manchurian.jpg |
 | Grill Chicken | grill-chicken.webp | Anandha abirami Govindan | CC BY 3.0 | https://commons.wikimedia.org/wiki/File:Grill_chicken.jpg |
-| Grilled Veg Sandwich | grilled-veg-sandwich.webp | Jemin Ramoliya | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Vegetable_grill_sandwich-Ahmedabad-Gujarat-0005.jpg |
+| Grilled Veg Sandwich | grilled-veg-sandwich.webp | YKanchan07 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Veg_sandwich.jpg |
 | Hariyali Chicken Tikka | hariyali-chicken-tikka.webp | P1898 | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Chicken_Hariyali_kebab.jpg |
 | Honey Chilli Potato | honey-chilli-potato.webp | VaisakhBabuThikkodi | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Crispy_Honey_Chilly_Potato_-_Bangalore_-_Karnataka_-_IMG_001.jpg |
 | Irani Chicken | irani-chicken.webp | Fl4812a | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Jujeh_Kabob.JPG |
 | Kadai Paneer | kadai-paneer.webp | Yummy O Yummy | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Kadai_Paneer_(15913018051).jpg |
 | Kaju Masala | kaju-masala.webp | Prasadsovani | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Cashew_Curry.JPG |
-| Kulfi | kulfi.webp | Francesc Fort | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Kulfi_de_pistatxo.jpg |
+| Kulfi | kulfi.webp | Ravi Talwar | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Pista_Kulfi.jpg |
 | Lassi | lassi.webp | Ravi Dwivedi | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Lassi_with_malai_and_barfi.jpg |
 | Mango Juice | mango-juice.webp | Lisa Pinehill | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Glass_of_Mango_Juice.jpg |
 | Masala Puri | masala-puri.webp | Kaushik AP | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Masala_puri.jpg |
-| Mineral Water | mineral-water.webp | Original uploader was Jm51 at en.wikipedia | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Kirkland_Signature_Drinking_Water_1.5L_20050508.jpg |
+| Mineral Water | mineral-water.webp | Kurt Kaiser | CC0 | https://commons.wikimedia.org/wiki/File:Glass_of_water_ouside.jpg |
 | Mushroom Butter Masala | mushroom-butter-masala.webp | Yummy O Yummy | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Mushroom_Butter_Masala_(15914329462).jpg |
 | Mushroom Chilli | mushroom-chilli.webp | Anuradhayeluri | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Mushroom_Manchurian_dry.jpg |
 | Mushroom Kadai | mushroom-kadai.webp | transcendancing | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Mushroom_and_Capsicum_Kadai_curry_-_sharper_and_spicier,_rich_deep_flavour._-mycookingadventures_-vegcookingadventures_(39535227371).jpg |
@@ -74,7 +85,7 @@ CC BY and CC BY-SA require attribution; keep this file with the app and link it 
 | Onion Dosa | onion-dosa.webp | Manpreet Kaur from India | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Onion_Dosa_(22325953018).jpg |
 | Orange Juice | orange-juice.webp | Agricultural Research Service | Public domain | https://commons.wikimedia.org/wiki/File:Orange_juice_1.jpg |
 | Palak Dal | palak-dal.webp | Yummy O Yummy | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Dal_Palak_Spinach_and_lentil_curry_(15914333462).jpg |
-| Palak Paneer | palak-paneer.webp | DreamyFlutura11 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Palak_Paneer_(Cottage_cheese_in_spinach_gravy).jpg |
+| Palak Paneer | palak-paneer.webp | Miansari66 | CC0 | https://commons.wikimedia.org/wiki/File:Palak_Paneer.JPG |
 | Paneer Chilli | paneer-chilli.webp | Marajozkee | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Chilly_Paneer_01.jpg |
 | Paneer Kaju Masala | paneer-kaju-masala.webp | Sidhabiswanath | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Cashew_paneer.jpg |
 | Paneer Roll | paneer-roll.webp | Shafana jasmine | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Paneer_kathi_roll_homemade.jpg |
@@ -82,7 +93,7 @@ CC BY and CC BY-SA require attribution; keep this file with the app and link it 
 | Papdi Chaat | papdi-chaat.webp | Sonia Goyal | CC BY-SA 2.0 | https://commons.wikimedia.org/wiki/File:Papdi-chaat.jpg |
 | Peas Pulao | peas-pulao.webp | Miansari66 | CC0 | https://commons.wikimedia.org/wiki/File:Mattar_Pulao_(Peas_Pullao).JPG |
 | Pepper Chicken | pepper-chicken.webp | Ser Amantio di Nicolao | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Black_pepper_chicken,_bourbon_chicken,_and_fried_rice_from_King_Cajun_Grill,_Fashion_Centre_at_Pentagon_City.jpg |
-| Plain Dosa | plain-dosa.webp | Andy Li | CC0 | https://commons.wikimedia.org/wiki/File:PLAIN_DOSA_-_Mini_Madras_2026-03-13.jpg |
+| Plain Dosa | plain-dosa.webp | Rakesh Origanti | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Plain_Dosa_with_Peanut_Chutney.jpg |
 | Plain Kulcha | plain-kulcha.webp | Avinashvh1n1 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Kulcha_from_Peninsula_Sion.jpg |
 | Plain Naan | plain-naan.webp | Wiki Asmah | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Food_in_Paradise_restaurant_Bukit_Bintang_20260427_-_16.jpg |
 | Pongal | pongal.webp | Sudhan Ram | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Ven_Pongal_with_cashew.jpg |
@@ -103,7 +114,7 @@ CC BY and CC BY-SA require attribution; keep this file with the app and link it 
 | Veg Hakka Noodles | veg-hakka-noodles.webp | Farhana Sayyed | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Hakka_Noodles_Veg.jpg |
 | Veg Hot & Sour Soup | veg-hot-and-sour-soup.webp | Raamsanjay | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Hot_%26_sour_veg_soup.jpg |
 | Veg Roll | veg-roll.webp | Mailz2kumar | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Veg_Roll.JPG |
-| Veg Schezwan Fried Rice | veg-schezwan-fried-rice.webp | Sakurakat | CC0 | https://commons.wikimedia.org/wiki/File:Veg_Triple_Schezwan_Fried_Rice_Vishwanand_2026-01-28.jpg |
+| Veg Schezwan Fried Rice | veg-schezwan-fried-rice.webp | Nandhinikandhasamy | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Schezwan_Egg_Fried_Rice_with_raitha_03.jpg |
 | Veg Schezwan Noodles | veg-schezwan-noodles.webp | Gauvdhami | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Schezwan_noodles.jpg |
 | Veg Singapore Noodles | veg-singapore-noodles.webp | Handrieu | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Singapore_Noodles.jpg |
 | Veg Spring Roll | veg-spring-roll.webp | YKanchan07 | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Veg_spring_roll.jpg |

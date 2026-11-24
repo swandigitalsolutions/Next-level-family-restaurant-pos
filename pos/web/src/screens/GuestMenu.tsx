@@ -10,7 +10,7 @@
  * authenticated client, because the guest has no session and never gets one.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { money } from "../lib/format";
 import { Button, EmptyState, Field, Input, Sheet, Spinner, NumberStepper } from "../components/ui";
 import { DishPhoto } from "../components/DishPhoto";
@@ -294,6 +294,11 @@ export function GuestMenuScreen() {
           </ul>
         </section>
       ))}
+
+      {/* Some photos are CC BY / CC BY-SA, which require visible credit. */}
+      <Link to="/credits" className="guest-credits-link">
+        Photo credits
+      </Link>
 
       {count > 0 && (
         <button type="button" className="guest-fab" onClick={() => setCartOpen(true)}>

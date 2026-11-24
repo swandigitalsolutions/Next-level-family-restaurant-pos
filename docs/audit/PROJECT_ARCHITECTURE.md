@@ -45,7 +45,9 @@ Raspberry Pi 5 inside the restaurant; it runs unchanged on any Linux VPS.
 | Staff + guest web app | `pos/web` | React 19, React Router 7, Vite 8, TypeScript 6; tests: Vitest 5 + jsdom 30 |
 | Database | `pos/aws/db/migrations` | PostgreSQL 16; migrations 001–010 (005 Supabase only), rollbacks for 006–010 in `rollback/`; seed scripts for the 202-dish menu and 55-item cafe menu |
 | Browser test suite | `pos/web/e2e/audit.e2e.mjs` | Playwright 1.63, 61 scenarios |
-| Unused | `pos/aws/infra` (AWS CDK), `pos/aws/hosting` (legacy static pages) | Not deployed. The directory name `aws/` is historical |
+| Photos | `pos/aws/hosting/assets` | Dish photos served at `/assets/*`, with their credits |
+| Verification tools | `pos/tools` | API workflow, security, reconnect, install and history-scan checks for test servers |
+| Dormant AWS code | Cognito, Secrets Manager and API Gateway paths inside `pos/aws/backend/src` | Still imported; unused by the self-hosted server; due for a separate refactor. The AWS CDK stacks, Lambda WebSocket handlers and legacy static pages were removed on 24 Nov 2026. The directory name `aws/` is historical |
 
 Package manager: **npm**, with a lockfile per package (`npm ci`). No Docker
 files. No CI configuration in the repository.
@@ -119,12 +121,13 @@ follow orders placed before the change), `NODE_ENV`, `HOST`, `PORT`, `STATIC_DIR
 `DB_CA_BUNDLE` / `sslmode` (hosted DB), `RESTAURANT_TZ`, `RESTAURANT_GSTIN`,
 `TRUST_PROXY`, `WEBSITE_ORDERS_ENABLED`, `WEBSITE_API_KEYS`,
 `PAYMENT_PROVIDER`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
-`RAZORPAY_WEBHOOK_SECRET`. There is no `.env.example` file; the full list with
-explanations is in `DEPLOYMENT_GUIDE.md` and `DEPLOYMENT_PLAN.md`.
+`RAZORPAY_WEBHOOK_SECRET`. Every setting, with safe placeholders, is in `pos/aws/backend/.env.example`
+(added 24 Nov 2026); explanations are in `DEPLOYMENT_GUIDE.md` §4.
 
-## Existing documentation (still accurate unless noted)
+## Existing documentation
 
-`README.md`, `pos/README-POS.md`, `pos/RUN-ON-PI.md`, `DEPLOYMENT_GUIDE.md`
-(Pi), `DEPLOYMENT_PLAN.md` (cloud, 12 Nov), `QA_PRODUCTION_AUDIT.md` (three
-earlier audits: Sep, Oct, 12 Nov), `pos/PRINTING.md`, `pos/HARDENING.md`,
-`pos/PRD.md`.
+Current: `README.md` (index), `pos/README-POS.md` (development),
+`DEPLOYMENT_GUIDE.md` (install), `pos/PRINTING.md`, and the reports in
+`docs/audit/`. Superseded documents (the 12 Nov Supabase plan, the earlier QA
+audit, the three-track PRD, the September hardening pass, the Pi notes and the
+AWS Lambda documents) moved to `docs/archive/` on 24 Nov 2026.

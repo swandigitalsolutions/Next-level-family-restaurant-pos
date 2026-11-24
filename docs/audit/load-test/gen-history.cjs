@@ -1,10 +1,11 @@
 // node gen-history.cjs <backendDir> <sqlFile> <startDate> <days> <ordersPerDay>
+// POS_LOAD_SERVER_URL: as in setup-loaddb.cjs. Stops when C: has less than 12 GB free (Windows).
 const { Client } = require(process.argv[2] + "/node_modules/pg");
 const fs = require("fs"); const { execSync } = require("child_process");
 const [,, , sqlFile, start, days, perDay] = process.argv;
 const freeGB = () => Number(execSync("powershell -NoProfile -Command \"[math]::Round((Get-PSDrive C).Free/1GB,1)\"").toString().trim());
 (async () => {
-  const c = new Client({ connectionString: "postgres://postgres@127.0.0.1:55432/posdb_load", statement_timeout: 0 }); await c.connect();
+  const c = new Client({ connectionString: (process.env.POS_LOAD_SERVER_URL || "postgres://postgres@127.0.0.1:55432/").replace(/\/?$/, "/") + "posdb_load", statement_timeout: 0 }); await c.connect();
   await c.query(fs.readFileSync(sqlFile, "utf8"));
   const max = async (p) => Number((await c.query("select coalesce(max(substring(bill_no from '[0-9]+$')::int),0) m from bills where bill_no like $1", [p + "-%"])).rows[0].m);
   let f = await max("FOOD"), a = await max("ALC"), k = await max("CAFE");

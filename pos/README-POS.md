@@ -15,24 +15,24 @@ working when the internet drops.
 ```
 pos/
 ├── aws/backend/          the server (name is historical — see below)
-│   ├── src/handlers/       15 business-logic handlers, shared with the AWS track
-│   ├── src/lib/            money, authz, repo, pricing, werkzeug hashes …
-│   ├── src/server/         the self-hosted server: Fastify, JWT auth, WS hub
-│   └── test/               232 tests against a real PostgreSQL
-├── aws/db/migrations/    the schema (19 tables) + the privileges that make
-│                         bills immutable
+│   ├── src/handlers/       business-logic handlers (callable + HTTP)
+│   ├── src/lib/            money, authz, repo, pricing, search, stats, CSV …
+│   ├── src/server/         the server: Fastify, JWT auth, WebSocket hub
+│   └── test/               backend tests against a real PostgreSQL
+├── aws/db/migrations/    the schema (21 tables), 001–010, rollbacks for 006–010
+├── aws/hosting/assets/   dish photos and their credits
 ├── web/                  the React front-end (Vite + TypeScript)
 │   ├── src/alarm/          the order-alarm engine and its settings UI
-│   ├── src/screens/        14 screens
+│   ├── src/screens/        the staff screens and the guest QR menu
 │   └── src/lib/            api client, realtime client, role matrix
-└── frontend/, backend/   Track A (Flask) — the original, superseded
+└── tools/                verification and security tools (tools/verify/README.md)
 ```
 
-> **Why is the server under `aws/`?** It began as the AWS migration and still
-> shares every handler with it. Only three files were AWS-specific, and
-> `src/server/` replaces them. Moving 531 files would have risked the passing
-> test suite for a cosmetic gain; the CDK stacks in `aws/infra/` are simply
-> unused.
+> **Why is the server under `aws/`?** It began as an AWS Lambda port and still
+> shares every handler with it. `src/server/` hosts those handlers in one
+> process. The Lambda infrastructure, its WebSocket handlers and the old static
+> pages were removed in November 2026; a few dormant AWS code paths (Cognito,
+> Secrets Manager, API Gateway broadcasts) remain until a separate refactor.
 
 ---
 
@@ -120,19 +120,23 @@ who just walked out — takes effect on their next tap, with no re-login.
 docker run -d --name nlfr-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=postgres -e POSTGRES_DB=posdb -p 55432:5432 postgres:16-alpine
 
-# schema
+# schema: 001, the app role, then 002–004 and 006–010 (005 is Supabase-only)
 docker exec -i nlfr-pg psql -U postgres -d posdb < aws/db/migrations/001_init.sql
 docker exec nlfr-pg psql -U postgres -d posdb -c "CREATE ROLE pos_app LOGIN PASSWORD 'dev';"
-docker exec -i nlfr-pg psql -U postgres -d posdb < aws/db/migrations/002_privileges.sql
+for f in 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session \
+         008_fk_indexes 009_phone_search_index 010_stats_day_cache; do
+  docker exec -i nlfr-pg psql -U postgres -d posdb -v ON_ERROR_STOP=1 < aws/db/migrations/$f.sql || break
+done
 
-# the real menu — 26 categories, 202 dishes
-cd aws/db && npm install && DATABASE_URL=postgres://postgres@localhost:55432/posdb node scripts/seed-menu.mjs
+# the real menu — 26 categories, 202 dishes, and 55 cafe items
+cd aws/db && npm install
+DATABASE_URL=postgres://pos_app:dev@localhost:55432/posdb node scripts/seed-menu.mjs
+DATABASE_URL=postgres://pos_app:dev@localhost:55432/posdb node scripts/seed-cafe.mjs
 
-# the server
+# the server: connects as pos_app (it refuses a superuser); website ordering stays off
 cd aws/backend && npm install
-DATABASE_URL=postgres://postgres@localhost:55432/posdb \
+DATABASE_URL=postgres://pos_app:dev@localhost:55432/posdb \
 JWT_SECRET="$(openssl rand -base64 48)" \
-PAYMENT_PROVIDER=mock ALLOW_MOCK_PAYMENTS=true WEBSITE_API_KEYS=dev-key \
 npx ts-node src/server/index.ts
 
 # the front-end (proxies /api and /ws to :8080)
@@ -141,9 +145,11 @@ cd web && npm install && npm run dev
 
 ### Development sign-ins
 
-A local database needs staff before anything can be used. These are the
-accounts the development database is seeded with, one per role, so the role
-matrix can actually be exercised:
+A local database needs staff before anything can be used. No script creates
+them: make the first admin as in `DEPLOYMENT_GUIDE.md` §7.1, then add the rest
+from the Staff screen. The browser tests and `pos/tools/verify` expect one
+local account per role, named as below (the verification tools read their
+passwords from the git-ignored `pos/tools/verify/dev-logins.json`):
 
 | Username | Password | Role | Lands on |
 |---|---|---|---|
@@ -159,10 +165,12 @@ matrix can actually be exercised:
 > every one of them from the Staff screen before the till is put on a counter;
 > a password change also ends that user's existing sessions.
 
-The floor is seeded with twelve tables (`T1`–`T10`, plus `G1`/`G2` in the
-garden), each with its own QR token.
+Tables are created in Tables & QR; each gets its own QR token. The browser
+tests and verification tools expect tables `T1`–`T10`, plus bar items for the
+alcohol till (see the header of `web/e2e/audit.e2e.mjs`).
 
-For the Pi, see [RUN-ON-PI.md](RUN-ON-PI.md).
+For a real install (Pi or Linux server), see
+[DEPLOYMENT_GUIDE.md](../DEPLOYMENT_GUIDE.md).
 
 ---
 

@@ -3,15 +3,43 @@
 The point-of-sale the restaurant staff use, and the design material it was
 built from.
 
-It is designed to run **self-hosted on a Raspberry Pi 5 in the restaurant** —
-one Node process and a PostgreSQL on the same box. No cloud account, and
-billing keeps working when the internet drops.
+**Architecture:** one Node.js 22 server (Fastify, TypeScript) serving the API,
+the live order alerts over WebSocket and the React staff app, with
+PostgreSQL 16 as the only data store. It can run on a Raspberry Pi 5 in the
+restaurant (billing keeps working when the internet drops) or on one cloud
+server with a managed PostgreSQL. Details:
+[docs/audit/PROJECT_ARCHITECTURE.md](docs/audit/PROJECT_ARCHITECTURE.md).
 
 ```
 .
-├── pos/        the POS — server, staff front-end, database schema
-└── design/     the prompt pack and screen mockups the UI came from
+├── pos/aws/backend   the server (the folder name is historical; nothing runs on AWS)
+├── pos/aws/db        migrations 001–010 with rollbacks, menu loaders
+├── pos/web           the React staff app and guest QR menu
+├── pos/tools         verification and security tools for test servers
+├── docs/audit        audit reports, cloud sizing, load tests
+├── docs/archive      superseded documents, kept for history
+└── design/           the prompt pack and screen mockups the UI came from
 ```
+
+**Status: not production-ready.** All tests pass and the system has been
+load-tested, but only on one Windows laptop with 3.66 million synthetic bills.
+It has not yet run on the restaurant's hardware or on a cloud server, and
+printers, payments, backups and failover are unverified. See
+[docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md](docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md)
+§0 for the measurements and the remaining blockers.
+
+**Documentation:**
+
+| Need | Read |
+|---|---|
+| Install on one machine (Pi or Linux server) | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) |
+| Every server setting | [pos/aws/backend/.env.example](pos/aws/backend/.env.example) and guide §4 |
+| On-site (local-first) plan, hardware and network | [docs/audit/DEPLOYMENT_PLAN.md](docs/audit/DEPLOYMENT_PLAN.md) |
+| Cloud sizing, costs and acceptance tests | [docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md](docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md) |
+| Development setup and test accounts | [pos/README-POS.md](pos/README-POS.md) |
+| Printing | [pos/PRINTING.md](pos/PRINTING.md) |
+| Verifying a test server | [pos/tools/verify/README.md](pos/tools/verify/README.md) |
+| Older plans (Supabase, AWS Lambda, Firebase, Flask) | [docs/archive/](docs/archive/README.md) — historical only |
 
 > **The public website lives in its own repository.** It is a separate Next.js
 > deploy that talks to this POS over HTTP — it reads the menu from
@@ -88,8 +116,8 @@ who has just walked out — takes effect on their next tap, with no re-login.
 
 ## Running it
 
-Full instructions: [pos/README-POS.md](pos/README-POS.md) and, for the Pi,
-[pos/RUN-ON-PI.md](pos/RUN-ON-PI.md).
+Full instructions: [pos/README-POS.md](pos/README-POS.md); for a real install,
+[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md).
 
 ```bash
 # a disposable Postgres
@@ -98,7 +126,7 @@ docker run -d --name nlfr-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
 
 # schema, privileges, and the real 202-dish menu
 # (production install: see DEPLOYMENT_GUIDE.md — 001–004 and 006–010;
-#  on Supabase also 005, see DEPLOYMENT_PLAN.md)
+#  on Supabase also 005, see DEPLOYMENT_GUIDE.md §3.2)
 psql "$DB" -f pos/aws/db/migrations/001_init.sql
 psql "$DB" -c "CREATE ROLE pos_app LOGIN PASSWORD 'change-me';"
 psql "$DB" -f pos/aws/db/migrations/002_privileges.sql
@@ -124,8 +152,8 @@ cd pos/web && npm install && npm run dev
 ## Tests
 
 ```bash
-cd pos/aws/backend && npm test    # 281 tests, against posdb_test — see below
-cd pos/web && npm run check       # 204 tests + typecheck + build
+cd pos/aws/backend && npm test    # 288 tests, against posdb_test — see below
+cd pos/web && npm run check       # 232 tests + typecheck + build
 ```
 
 **The front-end tests need Node 22.22.2 or newer** (or 24.15+), the version

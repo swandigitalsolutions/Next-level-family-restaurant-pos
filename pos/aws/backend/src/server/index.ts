@@ -56,6 +56,7 @@ import { handler as qrApi } from "../handlers/http/qrApi";
 import { handler as paymentWebhook } from "../handlers/http/paymentWebhook";
 import { billsCsvStream, localStamp } from "../lib/csvExport";
 import { writeAudit } from "../lib/audit";
+import { PHOTO_CREDIT_NOTICE, photoCredits } from "../lib/photoCredits";
 
 /** Callable modules, keyed exactly as the CDK api-stack routed them. */
 const CALLABLE_MODULES: Record<string, (event: any) => Promise<any>> = {
@@ -163,6 +164,14 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
     for (const [k, v] of Object.entries(req.headers)) out[k.toLowerCase()] = Array.isArray(v) ? v.join(",") : v;
     return out;
   };
+
+  /* ── photo credits ───────────────────────────────────────────────────── */
+  /* Public, like the guest menu that links to it: the attribution that
+     CC BY / CC BY-SA require for the Wikimedia Commons menu photos. */
+  const credits = { notice: PHOTO_CREDIT_NOTICE, photos: photoCredits() };
+  app.get("/api/credits/photos", async (_req, reply) => {
+    return reply.header("cache-control", "public, max-age=3600").send(credits);
+  });
 
   /* ── health ──────────────────────────────────────────────────────────── */
   app.get("/api/health", async (_req, reply) => {
