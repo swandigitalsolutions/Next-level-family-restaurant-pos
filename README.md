@@ -152,8 +152,8 @@ cd pos/web && npm install && npm run dev
 ## Tests
 
 ```bash
-cd pos/aws/backend && npm test    # 283 tests, against posdb_test — see below
-cd pos/web && npm run check       # 229 tests + typecheck + build
+cd pos/aws/backend && npm test    # 288 tests, against posdb_test — see below
+cd pos/web && npm run check       # 232 tests + typecheck + build
 ```
 
 **The front-end tests need Node 22.22.2 or newer** (or 24.15+), the version
