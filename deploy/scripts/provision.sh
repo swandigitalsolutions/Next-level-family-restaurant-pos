@@ -12,6 +12,28 @@ need_root
 load_conf
 . /etc/os-release
 [ "${ID:-}" = ubuntu ] && [ "${VERSION_ID:-}" = 24.04 ] || die "Ubuntu 24.04 only (found ${PRETTY_NAME:-unknown})"
+case $(systemd-detect-virt 2>/dev/null || echo none) in
+  lxc|lxc-libvirt|openvz|docker|podman|systemd-nspawn|wsl) die "needs a full virtual machine (KVM or similar), not a container: firewall and kernel settings would not apply" ;;
+esac
+[ "${SSH_PORT:-22}" = 22 ] || die "SSH_PORT must be 22: Ubuntu 24.04 starts SSH from ssh.socket, which ignores Port in sshd_config"
+for v in PGBACKREST_CIPHER_PASS RESTIC_PASSWORD; do
+  val=${!v:-}
+  [ "${#val}" -ge 24 ] || die "$v must be at least 24 characters"
+done
+unset val
+[ "$PGBACKREST_CIPHER_PASS" != "$RESTIC_PASSWORD" ] || die "use two different backup passwords"
+# Never cut off the session running this: the firewall below allows SSH only
+# from ADMIN_SSH_CIDRS, and SSH passwords are switched off.
+if [ -n "${SSH_CONNECTION:-}" ]; then
+  me=${SSH_CONNECTION%% *}
+  python3 - "$me" $ADMIN_SSH_CIDRS <<'PY' || die "your address $me is not in ADMIN_SSH_CIDRS; you would be locked out"
+import ipaddress, sys
+ip = ipaddress.ip_address(sys.argv[1])
+sys.exit(0 if any(ip in ipaddress.ip_network(c, strict=False) for c in sys.argv[2:]) else 1)
+PY
+fi
+keys=$(cat /root/.ssh/authorized_keys ${SUDO_USER:+"/home/$SUDO_USER/.ssh/authorized_keys"} 2>/dev/null | grep -c '^ssh-\|^ecdsa-' || true)
+[ "$keys" -gt 0 ] || die "no SSH key in authorized_keys; add one before password login is switched off"
 REF=${1:-main}
 REPO_DEPLOY=$(cd "$HERE/.." && pwd)
 # NLPOS_RESTORE=1: rebuilding a lost server from backups (RUNBOOK §5.3). The
@@ -57,14 +79,13 @@ GIT_SSH_COMMAND="ssh -i /etc/nlpos/deploy_key -o IdentitiesOnly=yes -o StrictHos
 log "4/9 firewall and SSH"
 ufw --force reset >/dev/null
 ufw default deny incoming; ufw default allow outgoing
-for c in $ADMIN_SSH_CIDRS; do ufw allow from "$c" to any port "$SSH_PORT" proto tcp comment 'admin ssh'; done
+for c in $ADMIN_SSH_CIDRS; do ufw allow from "$c" to any port 22 proto tcp comment 'admin ssh'; done
 ufw allow 80/tcp comment 'http (redirect + ACME)'; ufw allow 443/tcp comment https; ufw allow 443/udp comment http3
 ufw --force enable
 cat > /etc/ssh/sshd_config.d/60-nlpos.conf <<EOF
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
-Port $SSH_PORT
 EOF
 sshd -t && systemctl reload ssh
 systemctl enable --now fail2ban
@@ -73,9 +94,11 @@ echo 'APT::Periodic::Update-Package-Lists "1"; APT::Periodic::Unattended-Upgrade
 log "5/9 PostgreSQL tuning, WAL archiving, backups"
 bash "$HERE/pg-tune.sh"
 export S3_ENDPOINT S3_REGION S3_BUCKET S3_URI_STYLE S3_KEY S3_KEY_SECRET PGBACKREST_CIPHER_PASS BACKUP_RETENTION_FULL PGDATA STANZA
-render "$REPO_DEPLOY/postgres/pgbackrest.conf.template" /etc/pgbackrest.conf 0640 \
+install -d -m 0750 -o root -g postgres /etc/pgbackrest
+render "$REPO_DEPLOY/postgres/pgbackrest.conf.template" /etc/pgbackrest/pgbackrest.conf 0640 \
   S3_ENDPOINT S3_REGION S3_BUCKET S3_URI_STYLE S3_KEY S3_KEY_SECRET PGBACKREST_CIPHER_PASS BACKUP_RETENTION_FULL PGDATA STANZA
-chown root:postgres /etc/pgbackrest.conf
+chown root:postgres /etc/pgbackrest/pgbackrest.conf
+rm -f /etc/pgbackrest.conf   # the package's old-location sample must not shadow ours
 install -d -o postgres -g postgres -m 0750 /var/spool/pgbackrest /var/log/pgbackrest
 systemctl restart postgresql
 if [ "$RESTORE" != 1 ]; then

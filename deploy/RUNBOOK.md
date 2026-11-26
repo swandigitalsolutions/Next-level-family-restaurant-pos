@@ -42,6 +42,10 @@ Every procedure is done on **staging first**.
 - **Rollback by hand:** `bash $S/rollback.sh` (previous) or `rollback.sh <id>`.
   The database is not rolled back; migrations are additive. To undo a
   migration: its `rollback/*.down.sql`, or a restore to before the release (§5).
+- **Interrupted migration 008 or 009:** an index build that was cut off stays
+  behind as INVALID, `verify-schema.sh` fails and re-running the migration
+  stops on its own check. Drop the invalid index named in the error
+  (`DROP INDEX CONCURRENTLY <name>;` as postgres), then run the release again.
 - **Settings change:** edit `/etc/nlpos/pos-server.env`, `systemctl restart nlpos-server`.
 - **Server resize:** `bash $S/pg-tune.sh && systemctl restart postgresql`.
 - Release outside service hours; staging gets every release first.
@@ -74,7 +78,7 @@ Reuses `docs/audit/load-test` (see its README). Pass criteria come from
 |---|---|---|
 | Database full | Mon 03:30 | `BACKUP_RETENTION_FULL` weeks (default 5) |
 | Database differential | Tue–Sun 03:30 | until its full expires |
-| WAL (every change) | continuously, ≤ 60 s behind | same window: any moment can be restored |
+| WAL (every change) | continuously; at most 5 minutes behind when quiet | same window: any moment can be restored |
 | Photos and uploads | daily 04:00 | 30 daily, 12 monthly |
 | Verification | Wed 05:00 | `pgbackrest verify`, `restic check` (5 % of data read) |
 
@@ -90,7 +94,7 @@ than 30 h or WAL archiving stalls.
 | Bad release | `rollback.sh` | minutes |
 | PostgreSQL won't start | `journalctl -u postgresql@16-main`; disk full → free space; else §5.2 | < 1 h |
 | Wrong data written (bad import, mistake) | §5.2 to the minute before | < 1 h, data after that moment lost |
-| VPS lost or provider account lost | §5.3 | < 2 h, ≤ ~1 min lost |
+| VPS lost or provider account lost | §5.3 | < 2 h, ≤ 5 min lost |
 | Restaurant internet down | Tills cannot reach a cloud POS: 4G fail-over router; paper bills as last resort | — |
 
 ### 5.1 Monthly restore drill (does not touch the live database)

@@ -13,6 +13,14 @@ need_root
 load_conf
 TARGET=${1:?usage: restore-pitr.sh latest|"<timestamp with zone>" --confirm}
 [ "${2:-}" = --confirm ] || die "this replaces the live database; add --confirm"
+if [ "${DEPLOY_ENV:-}" = production ]; then
+  # A second, deliberate step on the live system: type the domain.
+  if [ -t 0 ]; then read -r -p "PRODUCTION database on $DOMAIN will be replaced. Type the domain to continue: " typed
+  else typed=${NLPOS_CONFIRM_DOMAIN:-}; fi
+  [ "$typed" = "$DOMAIN" ] || die "domain not confirmed; nothing changed"
+fi
+exec 9>/run/nlpos-release.lock
+flock -n 9 || die "a release or rollback is running"
 
 sudo -u postgres pgbackrest --stanza=$STANZA info
 args=(--stanza=$STANZA --delta)

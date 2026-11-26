@@ -20,7 +20,9 @@ KEEP_RELEASES=5
 
 # ── Access ──────────────────────────────────────────────────────────────────
 ADMIN_SSH_CIDRS="<203.0.113.10/32>"     # space-separated; SSH is closed to everyone else
-SSH_PORT=22
+SSH_PORT=22                             # must stay 22 (Ubuntu 24.04 socket-activated SSH)
+# provision.sh refuses to run if your own SSH address is not in ADMIN_SSH_CIDRS
+# or if no SSH key is installed, so it cannot lock you out.
 
 # ── PostgreSQL (on this server, listening on localhost only) ────────────────
 # Leave sizing empty to derive it from the machine (pg-tune.sh): shared_buffers

@@ -10,6 +10,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 need_root
 load_conf
 REF=${1:?usage: release.sh <git ref>}
+exec 9>/run/nlpos-release.lock
+flock -n 9 || die "another release or rollback is running"
 export GIT_SSH_COMMAND="ssh -i /etc/nlpos/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 MIRROR=$BASE/repo.git
 HISTORY=$BASE/releases.log
@@ -64,8 +66,11 @@ else
   exit 1
 fi
 
-# Keep the newest KEEP_RELEASES (never the live one).
+# Keep the newest KEEP_RELEASES, and always the live one and the release a
+# rollback would return to.
 live=$(readlink -f "$CURRENT")
+back=$(awk '$2=="OK"{print $3}' "$HISTORY" | grep -vx "$(basename "$live")" | tail -1 || true)
 ls -1d "$RELEASES"/*/ | sort -r | tail -n +"$(( ${KEEP_RELEASES:-5} + 1 ))" | while read -r old; do
-  [ "$(readlink -f "$old")" = "$live" ] || rm -rf "$old"
+  old=${old%/}
+  [ "$old" = "$live" ] || [ "$(basename "$old")" = "$back" ] || rm -rf -- "$old"
 done

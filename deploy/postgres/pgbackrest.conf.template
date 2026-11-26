@@ -1,4 +1,4 @@
-# Rendered by deploy/scripts/provision.sh into /etc/pgbackrest.conf (root:postgres 0640).
+# Rendered by deploy/scripts/provision.sh into /etc/pgbackrest/pgbackrest.conf (root:postgres 0640).
 # Encrypted, off-site, S3-compatible repository; WAL archived continuously.
 [global]
 repo1-type=s3

@@ -11,6 +11,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
 need_root
 load_conf
+exec 9>/run/nlpos-release.lock
+flock -n 9 || die "another release or rollback is running"
 live=$(basename "$(readlink -f "$CURRENT")")
 if [ -n "${1:-}" ]; then target=$1
 else target=$(awk '$2=="OK"{print $3}' "$BASE/releases.log" | grep -vx "$live" | tail -1); fi

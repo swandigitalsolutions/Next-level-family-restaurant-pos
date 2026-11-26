@@ -41,7 +41,12 @@ checkpoint_timeout = 15min
 checkpoint_completion_target = 0.9
 archive_mode = on
 archive_command = 'pgbackrest --stanza=$STANZA archive-push %p'
-archive_timeout = 60                    # at most ~1 minute of transactions at risk
+# A forced switch archives a whole 16 MB segment even when idle. 5 minutes, with
+# new segments zero-filled instead of recycled (they then compress to almost
+# nothing), keeps a quiet night from filling the bucket. RPO: up to 5 minutes.
+archive_timeout = 300
+wal_recycle = off
+wal_init_zero = on
 
 # Evidence for the next incident (the audit saw a 21 s stall with no logs)
 log_min_duration_statement = 1000

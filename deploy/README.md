@@ -19,7 +19,7 @@ real server yet; the first run is the staging server (RUNBOOK §1).
 | HTTPS | Caddy obtains and renews the certificate; security headers; the app listens on 127.0.0.1 only |
 | Persistent storage | Code in `/opt/nlpos/releases/*` (read-only); photos and uploads in `/var/lib/nlpos/assets`; secrets in `/etc/nlpos` (root, 0600) |
 | Encrypted backups | pgBackRest (database, AES-256, weekly full + daily differential) and restic (photos) to any S3-compatible bucket at another provider |
-| WAL archiving and point-in-time recovery | Continuous WAL archive (`archive_timeout` 60 s, so about a minute at risk); `scripts/restore-pitr.sh` restores any moment in the retention window (about 4–5 weeks) |
+| WAL archiving and point-in-time recovery | Continuous WAL archive (switched at least every 5 minutes, so up to about 5 minutes at risk); `scripts/restore-pitr.sh` restores any moment in the retention window (about 4–5 weeks) |
 | Monitoring | `scripts/monitor.sh` every minute: app health, PostgreSQL, HTTPS, disk, memory, connections, lock waits, WAL archiving, backup age, CPU steal; alerts on change to a webhook; heartbeat to an external dead-man service |
 | Versioned releases and rollback | `scripts/release.sh <tag>` builds a new release, backs up before migrations, switches atomically and **rolls back by itself** if not healthy in 90 s; `scripts/rollback.sh` switches back by hand |
 | Disaster recovery | `scripts/dr-drill.sh` restores into a scratch copy and checks it without touching the live database; RUNBOOK §5 covers each failure |
@@ -41,6 +41,28 @@ for the app at 100 sessions and handled 1,141 orders/min under stress.
 These are estimates until the cloud performance test (RUNBOOK §3) passes on
 the chosen VPS. **Shared-CPU plans vary; measure CPU steal during that test.**
 
+**Proposed staging candidate: CloudOnFire Elite (8 vCPU, 16 GB RAM, 150 GB NVMe).**
+`pg-tune.sh` would set shared_buffers 4 GB, effective_cache_size about
+11 GB, maintenance_work_mem 1 GB and 8 parallel workers; three years of
+data plus WAL spool, releases and logs fit in 150 GB with room to spare.
+Before buying, confirm: an Ubuntu 24.04 image, a full virtual machine (KVM;
+`provision.sh` refuses containers such as OpenVZ/LXC), an India region,
+whether vCPUs are dedicated or shared, the price including GST, and the
+provider's own snapshot/backup options. Not yet verified.
+
+## Backup keys and protection
+
+- Two encryption passwords (`PGBACKREST_CIPHER_PASS`, `RESTIC_PASSWORD`,
+  each 24+ characters and different; `provision.sh` refuses otherwise) and the
+  bucket key live only in root-only files on the server. **Keep copies in the
+  company password manager**: without them no backup can be restored.
+- Give the server a bucket key limited to that one bucket. It needs delete
+  rights to expire old backups, so a compromised server could also delete
+  backups: turn on the bucket's **versioning / object lock** with a retention
+  of at least 30 days if the storage provider offers it.
+- Change the passwords only by creating a new bucket path and taking a new full
+  backup; old backups stay readable with the old passwords.
+
 ## Budget (₹2,500/month including GST)
 
 That leaves about ₹2,100 before tax, which rules out managed PostgreSQL;
@@ -53,7 +75,7 @@ different provider from the VPS.
 
 **What this budget cannot buy:** a standby server or managed database
 failover. Recovery from losing the VPS is a rebuild from backups (RUNBOOK
-§5.3): target under 2 hours, at most about a minute of data lost.
+§5.3): target under 2 hours, up to about 5 minutes of data lost.
 
 ## Layout
 
