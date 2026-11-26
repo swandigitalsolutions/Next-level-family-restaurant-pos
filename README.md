@@ -33,6 +33,7 @@ printers, payments, backups and failover are unverified. See
 | Need | Read |
 |---|---|
 | Install on one machine (Pi or Linux server) | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) |
+| Cloud VPS: automated provisioning, backups, monitoring, releases, recovery | [deploy/README.md](deploy/README.md) and [deploy/RUNBOOK.md](deploy/RUNBOOK.md) |
 | Every server setting | [pos/aws/backend/.env.example](pos/aws/backend/.env.example) and guide §4 |
 | On-site (local-first) plan, hardware and network | [docs/audit/DEPLOYMENT_PLAN.md](docs/audit/DEPLOYMENT_PLAN.md) |
 | Cloud sizing, costs and acceptance tests | [docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md](docs/audit/CLOUD_CAPACITY_AND_DEPLOYMENT.md) |

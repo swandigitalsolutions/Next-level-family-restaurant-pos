@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily differential database backup (03:30 IST, Tue-Sun)
+
+[Timer]
+OnCalendar=Mon..Sat *-*-* 22:00:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+Unit=nlpos-backup@diff.service
+
+[Install]
+WantedBy=timers.target

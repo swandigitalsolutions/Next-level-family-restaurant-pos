@@ -1,0 +1,6 @@
+[Unit]
+Description=Next Level POS health and backup monitor
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/nlpos/current/deploy/scripts/monitor.sh

@@ -1,0 +1,61 @@
+# Next Level POS — server deployment settings (one file per server).
+# Copy to /etc/nlpos/deploy.conf (root:root, 0600) and fill in. Never commit a
+# filled-in copy: it holds the backup encryption passwords.
+# Placeholders look like <this>. Values here are shell assignments.
+
+# ── Identity ────────────────────────────────────────────────────────────────
+DEPLOY_ENV=staging                      # staging | production
+DOMAIN=<pos.example.com>                # DNS A/AAAA record must point at this server
+ACME_EMAIL=<ops@example.com>            # Let's Encrypt account e-mail (certificate expiry notices)
+# Staging only: use Let's Encrypt's staging CA so repeated rebuilds do not hit
+# rate limits (browsers will warn). Leave empty for production.
+ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+
+# ── Source of releases ──────────────────────────────────────────────────────
+# Read-only deploy key: provision.sh creates /etc/nlpos/deploy_key; add its
+# .pub to the GitHub repository as a read-only deploy key.
+REPO_URL=git@github.com:swandigitalsolutions/Next-level-family-restaurant-pos.git
+NODE_VERSION=22.23.5                    # >= 22.22.2 (see .nvmrc); checked against nodejs.org SHASUMS256
+KEEP_RELEASES=5
+
+# ── Access ──────────────────────────────────────────────────────────────────
+ADMIN_SSH_CIDRS="<203.0.113.10/32>"     # space-separated; SSH is closed to everyone else
+SSH_PORT=22
+
+# ── PostgreSQL (on this server, listening on localhost only) ────────────────
+# Leave sizing empty to derive it from the machine (pg-tune.sh): shared_buffers
+# 25% of RAM, effective_cache_size 70%, etc. Override only after measuring.
+PG_SHARED_BUFFERS=
+PG_EFFECTIVE_CACHE_SIZE=
+PG_WORK_MEM=16MB
+PG_MAINTENANCE_WORK_MEM=
+PG_MAX_CONNECTIONS=60                   # app pool 20 + backups, monitoring, admin
+DB_POOL_MAX=20
+
+# ── Off-site backups (any S3-compatible object storage) ─────────────────────
+# Use a bucket at a DIFFERENT provider from the VPS, so losing the VPS account
+# does not lose the backups. Create a key limited to this bucket.
+S3_ENDPOINT=<s3.region.provider.com>    # host only, no https://
+S3_REGION=<region>
+S3_BUCKET=<nlpos-backups>
+S3_URI_STYLE=host                       # host | path (some providers need path)
+S3_KEY=<access key id>
+S3_KEY_SECRET=<secret access key>
+# Two independent encryption passwords. Store copies OFF this server (password
+# manager): without them the backups cannot be restored.
+PGBACKREST_CIPHER_PASS=<long random password>
+RESTIC_PASSWORD=<another long random password>
+# Point-in-time window: weekly full + daily differential, keep this many fulls.
+BACKUP_RETENTION_FULL=5                 # ≈ 4–5 weeks of point-in-time recovery
+PHOTO_KEEP_DAILY=30
+PHOTO_KEEP_MONTHLY=12
+
+# ── Monitoring ──────────────────────────────────────────────────────────────
+# HEARTBEAT_URL is pinged every minute while healthy; configure the external
+# service to alert when pings stop (covers "the whole server is down").
+# ALERT_WEBHOOK_URL receives a JSON POST {"text": "..."} on every new problem.
+HEARTBEAT_URL=
+ALERT_WEBHOOK_URL=
+DISK_ALERT_PERCENT=80
+BACKUP_MAX_AGE_HOURS=30
+HEALTH_GRACE_SECONDS=90                 # start-up grace before a release counts as failed

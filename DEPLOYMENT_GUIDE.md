@@ -1,5 +1,9 @@
 # Deployment Guide — Next Level POS on one machine
 
+> **On a cloud VPS, use the automated kit in [deploy/](deploy/README.md)**
+> (provisioning, HTTPS, encrypted backups with point-in-time recovery,
+> monitoring, releases and rollback); this guide explains the same steps by hand.
+>
 > **This is the install guide** for the current system: one Node.js 22 server,
 > the React staff app and PostgreSQL 16. It is written for a Raspberry Pi 5 in
 > the restaurant; the same steps apply to one Linux cloud server.
