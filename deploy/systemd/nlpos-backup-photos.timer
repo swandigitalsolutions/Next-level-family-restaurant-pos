@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily photo backup (04:00 IST)
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+Unit=nlpos-backup@photos.service
+
+[Install]
+WantedBy=timers.target
