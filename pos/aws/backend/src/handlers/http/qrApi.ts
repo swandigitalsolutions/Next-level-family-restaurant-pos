@@ -145,9 +145,22 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
         if (!clientRef) return null;
         const prior = (await pool.query("SELECT * FROM qr_orders WHERE client_ref=$1", [clientRef])).rows[0];
         if (!prior) return null;
-        // Same key, different table, cart or phone: not a retry of that order.
-        if (prior.table_id !== table.id || prior.request_hash !== requestHash || prior.guest_session_hash !== guestSessionHash(guestSession)) {
+        // Same key, different table or phone: not this phone's order. Say nothing about it.
+        if (prior.table_id !== table.id || prior.guest_session_hash !== guestSessionHash(guestSession)) {
           return err("This order was already sent. Please refresh the page and check your orders.", 409);
+        }
+        /* This phone's earlier submission DID arrive, but the cart has changed
+           since (the guest edited it after an error). Do not place a second
+           order behind their back: show them the one already placed. */
+        if (prior.request_hash !== requestHash) {
+          return {
+            statusCode: 409, headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              success: false,
+              error: "Your earlier order was already received. Your changes were not sent.",
+              data: { ...qrOrderPayload(prior), table_label: table.table_no, guest_session: guestSession, already_placed: true },
+            }),
+          };
         }
         return ok({ ...qrOrderPayload(prior), table_label: table.table_no, guest_session: guestSession, deduplicated: true });
       };

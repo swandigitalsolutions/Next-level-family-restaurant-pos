@@ -13,7 +13,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable } from "../lib/api";
-import { usePendingSale, PendingSaleBanner } from "../lib/usePendingSale";
+import { usePendingSale } from "../lib/usePendingSale";
+import { PendingSaleBanner } from "../components/PendingSaleBanner";
 import { money, todayKey } from "../lib/format";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";

@@ -89,8 +89,12 @@ test("QR: the same key with a different cart, table or phone is refused, not mat
   const { pool, dosa, token } = await qrSetup();
   const first = await qr(cart(token, dosa));
   assert.equal(first.status, 201);
+  // Same phone, cart changed after the first attempt arrived: no second order,
+  // and the phone is shown the order it already placed.
   const otherCart = await qr(cart(token, dosa, { items: [{ id: dosa, qty: 3 }] }));
   assert.equal(otherCart.status, 409);
+  assert.equal(otherCart.body.data.already_placed, true);
+  assert.equal(otherCart.body.data.public_ref, first.body.data.public_ref);
   const t6 = await seedTable(pool, "T6");
   const token6 = (await pool.query("SELECT qr_token FROM restaurant_tables WHERE id=$1", [t6])).rows[0].qr_token;
   assert.equal((await qr(cart(token6, dosa))).status, 409);
@@ -141,6 +145,10 @@ test("till reload: the lost sale is found by its key, only by its cashier or a m
   assert.equal((await asUser(billingHandler, "findBillByClientRef", { client_ref: ref }, "manager", manager)).body.found, true);
   assert.equal((await asUser(billingHandler, "findBillByClientRef", { client_ref: ref }, "kitchen", cashier)).status, 403);
   assert.equal((await asUser(billingHandler, "findBillByClientRef", {}, "billing", cashier)).status, 422);
+  // Another cashier holding the key is refused and told nothing about the bill.
+  const stolen = await asUser(billingHandler, "createBill", sale, "billing", other);
+  assert.equal(stolen.status, 409);
+  assert.equal(JSON.stringify(stolen.body).includes(created.body.bill_no), false);
   // Resending the restored sale with the kept key bills nothing new.
   const resent = await asUser(billingHandler, "createBill", sale, "billing", cashier);
   assert.equal(resent.body.bill_no, created.body.bill_no);

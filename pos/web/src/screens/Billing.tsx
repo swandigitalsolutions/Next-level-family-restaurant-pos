@@ -17,7 +17,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { callable } from "../lib/api";
-import { usePendingSale, PendingSaleBanner } from "../lib/usePendingSale";
+import { usePendingSale } from "../lib/usePendingSale";
+import { PendingSaleBanner } from "../components/PendingSaleBanner";
 import type { PendingSale } from "../lib/pendingSale";
 import { money } from "../lib/format";
 import {

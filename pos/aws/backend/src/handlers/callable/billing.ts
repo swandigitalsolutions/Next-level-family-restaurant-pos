@@ -37,11 +37,20 @@ function normalizeClientRef(raw: unknown): string | null {
 async function findBillByClientRef(clientRef: string) {
   const pool = await getPool();
   const res = await pool.query(
-    "SELECT id, type, bill_no FROM bills WHERE client_ref = $1 LIMIT 1",
+    "SELECT id, type, bill_no, created_by_uid FROM bills WHERE client_ref = $1 LIMIT 1",
     [clientRef],
   );
   const row = res.rows[0];
-  return row ? { id: row.id, type: row.type, bill_no: row.bill_no } : null;
+  return row ? { id: row.id, type: row.type, bill_no: row.bill_no, created_by_uid: row.created_by_uid as string } : null;
+}
+
+/** A retry key replays only the bill its own cashier rang up (managers: any).
+ * Anyone else holding the key learns nothing about that bill. */
+function replayFor(existing: { id: string; type: string; bill_no: string; created_by_uid: string }, caller: { uid: string; role: string }) {
+  if (existing.created_by_uid !== caller.uid && caller.role !== "manager" && caller.role !== "admin") {
+    throw new HttpError(409, "failed-precondition", "This sale key was already used. Start a new sale.");
+  }
+  return { id: existing.id, type: existing.type, bill_no: existing.bill_no, deduplicated: true };
 }
 
 /* Bill-writing transactions run at READ COMMITTED, not the SERIALIZABLE
@@ -121,7 +130,7 @@ export const handler = dispatch({
     const clientRef = normalizeClientRef(body?.client_ref);
     if (clientRef) {
       const existing = await findBillByClientRef(clientRef);
-      if (existing) return { ...existing, deduplicated: true };
+      if (existing) return replayFor(existing, caller);
     }
 
     const billId = "bill_" + randomUUID();
@@ -153,7 +162,7 @@ export const handler = dispatch({
       // back the bill the winner created.
       if (clientRef) {
         const existing = await findBillByClientRef(clientRef);
-        if (existing) return { ...existing, deduplicated: true };
+        if (existing) return replayFor(existing, caller);
       }
       throw e;
     }

@@ -60,11 +60,13 @@ function saveGuestSession(token: string, value: string): void {
 }
 
 /* The retry key for the order being placed (backend qrApi, migration 011).
-   One per cart: kept, with the cart's signature, until the server confirms
-   the order, so tapping again after a lost reply - even after reloading the
-   page and adding the same items - returns the order already placed instead
-   of sending the kitchen a second one. A changed cart is a new order and gets
-   a new key. Ignored after two hours. Only the key and signature are kept. */
+   Kept until the server confirms an order, so tapping again after a lost
+   reply - even after reloading the page - returns the order already placed
+   instead of sending the kitchen a second one. It is kept even if the guest
+   changes the cart meanwhile: if the earlier attempt did arrive, the server
+   answers with THAT order rather than quietly placing a second; if it did
+   not, the changed cart is placed under the key. Only after a confirmed order
+   does the next one get a new key. Ignored after two hours. */
 const PENDING_KEY = (token: string) => `nlfr.qr.pending.${token}`;
 const PENDING_TTL_MS = 2 * 60 * 60 * 1000;
 function newOrderKey(): string {
@@ -72,16 +74,16 @@ function newOrderKey(): string {
   if (c && typeof c.randomUUID === "function") return c.randomUUID().replace(/-/g, "");
   return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join("");
 }
-function orderKeyFor(token: string, signature: string): string {
+function orderKeyFor(token: string): string {
   try {
     const p = JSON.parse(localStorage.getItem(PENDING_KEY(token)) || "null");
-    if (p && p.signature === signature && typeof p.ref === "string" && Date.now() - Number(p.at) < PENDING_TTL_MS) return p.ref;
+    if (p && typeof p.ref === "string" && Date.now() - Number(p.at) < PENDING_TTL_MS) return p.ref;
   } catch {
     /* unreadable or blocked: start afresh */
   }
   const ref = newOrderKey();
   try {
-    localStorage.setItem(PENDING_KEY(token), JSON.stringify({ ref, signature, at: Date.now() }));
+    localStorage.setItem(PENDING_KEY(token), JSON.stringify({ ref, at: Date.now() }));
   } catch {
     /* private mode: the key still covers retries on this page */
   }
@@ -187,7 +189,7 @@ export function GuestMenuScreen() {
     setPlacing(true);
     setPlaceError(null);
     const items = lines.map((l) => ({ id: l.item.id, kind: l.item.kind, qty: l.qty }));
-    const clientRef = orderKeyFor(token, JSON.stringify([items.map((i) => [i.id, i.qty]), name.trim(), note.trim()]));
+    const clientRef = orderKeyFor(token);
     try {
       const res = await fetch("/api/qr/orders", {
         method: "POST",
@@ -202,6 +204,18 @@ export function GuestMenuScreen() {
         }),
       });
       const body = await res.json().catch(() => null);
+      if (res.status === 409 && body?.data?.already_placed) {
+        // The earlier attempt arrived; show that order, keep the cart, say so.
+        clearOrderKey(token);
+        if (typeof body.data.guest_session === "string") {
+          setGuestSession(body.data.guest_session);
+          saveGuestSession(token, body.data.guest_session);
+        }
+        setPlaced(body.data);
+        setCartOpen(false);
+        setPlaceError(`${body.error} Order ${body.data.order_no} is with the restaurant; add anything extra as a new order.`);
+        return;
+      }
       if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) ?? body?.message ?? "Could not place the order.");
       const data = body?.data ?? body;
       clearOrderKey(token); // placed; the next order is a new one
@@ -257,6 +271,7 @@ export function GuestMenuScreen() {
           </span>
           <h2>Order placed</h2>
           <p className="guest-placed-no">{placed.order_no}</p>
+          {placeError && <p className="guest-error" role="alert">{placeError}</p>}
           <ol className="guest-steps">
             {STEPS.map((step, i) => (
               <li key={step} className={i <= stepIndex ? "is-done" : ""}>
@@ -270,7 +285,7 @@ export function GuestMenuScreen() {
           ) : (
             <p className="guest-hint">Your food is on its way to the kitchen. Wave to a server if you need anything.</p>
           )}
-          <Button onClick={() => setPlaced(null)}>Order something else</Button>
+          <Button onClick={() => { setPlaced(null); setPlaceError(null); }}>Order something else</Button>
         </div>
       </div>
     );

@@ -24,12 +24,12 @@ vi.mock("../lib/api", () => ({
 }));
 vi.mock("../lib/session", async () => {
   const actual = await vi.importActual<typeof import("../lib/session")>("../lib/session");
-  return { ...actual, useRealtime: () => {}, useSessionUser: () => user.current };
+  return { ...actual, useRealtime: () => {}, useSession: () => ({ user: user.current }) };
 });
 
 import { BillingScreen } from "./Billing";
 import { GuestMenuScreen } from "./GuestMenu";
-import { pendingKey } from "../lib/pendingSale";
+import { listPendingSales, savePendingSale, type PendingSale } from "../lib/pendingSale";
 
 const cat: Category = { id: "c1", name: "Mains", status: "active", sort_order: 0, kind: "food", sales_channel: "RESTAURANT" };
 const item = (over: Partial<CatalogItem> = {}): CatalogItem => ({
@@ -42,8 +42,8 @@ const baseMap = {
   "queries.listCatalogItems": [item(), item({ id: "i2", name: "Paneer Tikka", price: 180 })],
   "queries.listTables": [],
 };
-const KEY = pendingKey("u_cash1", "FOOD");
-const stored = () => JSON.parse(localStorage.getItem(KEY) || "null");
+const stored = (staff = "u_cash1", till: "FOOD" | "ALCOHOL" = "FOOD") => listPendingSales(staff, till)[0] ?? null;
+const rawStored = () => Object.keys(localStorage).filter((k) => k.startsWith("nlpos.pendingSale")).map((k) => localStorage.getItem(k)).join("");
 const createCalls = () => (callable.fn as any).mock.calls.filter((c: any[]) => c[1] === "createBill");
 
 async function ringUpAndSave(name = "Masala Dosa") {
@@ -75,8 +75,7 @@ describe("till: an unconfirmed sale survives a reload", () => {
     expect(p.staffId).toBe("u_cash1");
     expect(p.till).toBe("FOOD");
     expect(p.lines[0]).toMatchObject({ item_id: "i1", qty: 1, price: 120 });
-    const raw = localStorage.getItem(KEY)!;
-    expect(raw).not.toMatch(/customer|phone|payment|card|upi/i);
+    expect(rawStored()).not.toMatch(/customer|phone|payment|card|upi/i);
   });
 
   test("after a reload, a sale the server DID bill is reported and never resent", async () => {
@@ -137,6 +136,52 @@ describe("till: an unconfirmed sale survives a reload", () => {
     expect(stored()).not.toBeNull();
   });
 
+  test("after signing out and back in, the same cashier is asked about it", async () => {
+    const p = await loseOneSale();
+    user.current = null; // signed out: nothing is shown or resolved
+    callable.fn = makeCallable(baseMap);
+    renderScreen(<BillingScreen kind="food" />);
+    await screen.findByText("Masala Dosa");
+    expect(screen.queryByText(/unconfirmed sale/i)).toBeNull();
+    cleanup();
+    user.current = { id: "u_cash1", username: "cash1", full_name: "Cash One", role: "billing" };
+    const lookup = vi.fn(() => ({ found: false }));
+    callable.fn = makeCallable({ ...baseMap, "billing.findBillByClientRef": lookup });
+    renderScreen(<BillingScreen kind="food" />);
+    expect(await screen.findByRole("button", { name: /restore sale/i })).toBeInTheDocument();
+    expect(lookup).toHaveBeenCalledWith({ client_ref: p.clientRef });
+  });
+
+  test("another open tab's sale is left to that tab; a closed tab's sale is picked up", async () => {
+    const base: PendingSale = {
+      v: 2, clientRef: "ref-other-tab-0001", till: "FOOD", staffId: "u_cash1", tabId: "other-tab", seenAt: Date.now(),
+      signature: "x", savedAt: new Date().toISOString(), total: 180, lines: [{ item_id: "i2", item_name: "Paneer Tikka", price: 180, qty: 1 }], discount: "0",
+    };
+    savePendingSale(base);
+    const lookup = vi.fn(() => ({ found: false }));
+    callable.fn = makeCallable({ ...baseMap, "billing.findBillByClientRef": lookup });
+    renderScreen(<BillingScreen kind="food" />);
+    await screen.findByText("Masala Dosa");
+    expect(screen.queryByText(/unconfirmed sale/i)).toBeNull();
+    expect(lookup).not.toHaveBeenCalled();
+    cleanup();
+    savePendingSale({ ...base, seenAt: Date.now() - 60_000 }); // that tab was closed a minute ago
+    renderScreen(<BillingScreen kind="food" />);
+    expect(await screen.findByRole("button", { name: /restore sale/i })).toBeInTheDocument();
+    expect(lookup).toHaveBeenCalledWith({ client_ref: "ref-other-tab-0001" });
+  });
+
+  test("a food-till sale is not offered on the bar till", async () => {
+    await loseOneSale();
+    const lookup = vi.fn(() => ({ found: false }));
+    callable.fn = makeCallable({ ...baseMap, "billing.findBillByClientRef": lookup });
+    renderScreen(<BillingScreen kind="alcohol" />);
+    await screen.findByText("Masala Dosa");
+    expect(screen.queryByText(/unconfirmed sale/i)).toBeNull();
+    expect(lookup).not.toHaveBeenCalled();
+    expect(stored("u_cash1", "FOOD")).not.toBeNull();
+  });
+
   test("editing the cart after a lost reply: if the first attempt WAS billed, stop", async () => {
     let n = 0;
     callable.fn = makeCallable({
@@ -173,7 +218,7 @@ describe("guest QR menu: one key per cart", () => {
         posts.push(JSON.parse(String(init.body)));
         const r = onPost(posts.length);
         if (r === "network") throw new TypeError("Failed to fetch");
-        return { ok: r.ok, json: async () => r.body } as Response;
+        return { ok: r.ok, status: r.ok ? 200 : 409, json: async () => r.body } as Response;
       }
       return { ok: true, json: async () => ({ data: { status: "NEW" } }) } as Response;
     }));
@@ -206,8 +251,13 @@ describe("guest QR menu: one key per cart", () => {
     expect(localStorage.getItem("nlfr.qr.pending.tok")).toBeNull();
   });
 
-  test("a different cart is a different order, with a different key", async () => {
-    mockFetch(() => "network");
+  test("changing the cart after an unconfirmed attempt cannot silently place a second order", async () => {
+    // Attempt 1 reached the kitchen but its reply was lost; the guest edits the cart and retries.
+    mockFetch((n) => (n === 1 ? "network" : {
+      ok: false,
+      body: { success: false, error: "Your earlier order was already received. Your changes were not sent.",
+        data: { public_ref: "r1", order_no: "QR-000001", status: "NEW", grand_total: 120, guest_session: "s", already_placed: true } },
+    }));
     open();
     await placeDosa();
     await screen.findByText(/failed to fetch/i);
@@ -215,7 +265,10 @@ describe("guest QR menu: one key per cart", () => {
     await userEvent.click(screen.getByRole("button", { name: /place order/i }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].items[0].qty).toBe(2);
-    expect(posts[1].client_ref).not.toBe(posts[0].client_ref);
+    expect(posts[1].client_ref).toBe(posts[0].client_ref); // same key: the server can tell
+    expect(await screen.findByText("QR-000001")).toBeInTheDocument();
+    expect(screen.getByText(/earlier order was already received/i)).toBeInTheDocument();
+    expect(localStorage.getItem("nlfr.qr.pending.tok")).toBeNull();
   });
 
   test("the server's refusal of a reused key is shown to the guest", async () => {
