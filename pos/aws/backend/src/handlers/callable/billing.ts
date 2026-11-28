@@ -11,7 +11,7 @@
 import { randomUUID } from "crypto";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine } from "../../lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine, round2 } from "../../lib/money";
 import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
@@ -69,6 +69,21 @@ const toSessionLine = (i: any): SessionLine => ({
   taxRate: i.kind === "alcohol" ? Number(i.taxRate ?? i.tax_rate) || 0 : 0,
   lineTotal: Number(i.lineTotal ?? i.line_total) || 0,
 });
+
+/** What a settle created, read back from its bills - the answer to a retry. */
+async function settledResult(client: { query: (q: string, p: unknown[]) => Promise<any> }, sess: any) {
+  const res = await client.query(
+    "SELECT id, type, bill_no, subtotal, tax, discount, grand_total, payment_method FROM bills WHERE id = ANY($1::text[]) ORDER BY array_position($1::text[], id)",
+    [sess.settled_bill_ids ?? []],
+  );
+  const sum = (k: string) => round2(res.rows.reduce((a: number, b: any) => a + Number(b[k]), 0));
+  return {
+    table_no: sess.table_no, session_id: sess.id,
+    bills: res.rows.map((b: any) => ({ type: b.type, id: b.id, bill_no: b.bill_no })),
+    subtotal: sum("subtotal"), tax: sum("tax"), discount: sum("discount"), grand_total: sum("grand_total"),
+    payment_method: res.rows[0]?.payment_method ?? null,
+  };
+}
 
 export const handler = dispatch({
   async createBill(body, event) {
@@ -149,6 +164,29 @@ export const handler = dispatch({
     return { id: billId, type, bill_no: billNo };
   },
 
+  /**
+   * Did a sale this till could not confirm get billed?
+   *
+   * The till keeps the retry key of a sale whose reply never arrived, across
+   * a page reload (web lib/pendingSale). On reload it asks here before letting
+   * the cashier ring it up again. Only the caller's own bills are found -
+   * a cashier cannot look up someone else's sale by key - and managers see
+   * any, as they can in bill history.
+   */
+  async findBillByClientRef(body, event) {
+    const caller = assertRole(event as any, ["cafe_billing", "billing", "manager", "admin"]);
+    const clientRef = normalizeClientRef(body?.client_ref);
+    if (!clientRef) throw new HttpError(422, "invalid-argument", "client_ref is required");
+    const pool = await getPool();
+    const res = await pool.query(
+      "SELECT id, type, bill_no, grand_total, created_by_uid FROM bills WHERE client_ref = $1 LIMIT 1",
+      [clientRef],
+    );
+    const row = res.rows[0];
+    const mayRead = row && (row.created_by_uid === caller.uid || caller.role === "manager" || caller.role === "admin");
+    return mayRead ? { found: true, id: row.id, type: row.type, bill_no: row.bill_no, grand_total: Number(row.grand_total) } : { found: false };
+  },
+
   async openTable(body, event) {
     const caller = assertRole(event as any, [...OPERATIONAL]);
     const tableId = String(body?.table_id ?? "");
@@ -184,7 +222,14 @@ export const handler = dispatch({
 
     const result = await withTransaction(async (client) => {
       const sessRes = await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [sessionId]);
-      if (!sessRes.rowCount || sessRes.rows[0].status !== "open") throw new HttpError(404, "not-found", "Open table session not found");
+      if (!sessRes.rowCount) throw new HttpError(404, "not-found", "Table session not found");
+      /* Already settled: almost always this same settle retried after its
+         reply was lost (wifi, a reload). Answering "not found" made the
+         cashier think nothing was billed and ring the sale up again by hand.
+         Hand back what that settle created instead; nothing is charged twice,
+         because nothing is written. */
+      if (sessRes.rows[0].status === "settled") return { ...(await settledResult(client, sessRes.rows[0])), already_settled: true };
+      if (sessRes.rows[0].status !== "open") throw new HttpError(409, "failed-precondition", "This table session is closed");
       const sess = sessRes.rows[0];
       const rawItems: any[] = Array.isArray(sess.items) ? sess.items : [];
       if (rawItems.length === 0) throw new HttpError(409, "failed-precondition", "Add at least one item before settling the table");

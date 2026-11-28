@@ -59,6 +59,42 @@ function saveGuestSession(token: string, value: string): void {
   }
 }
 
+/* The retry key for the order being placed (backend qrApi, migration 011).
+   One per cart: kept, with the cart's signature, until the server confirms
+   the order, so tapping again after a lost reply - even after reloading the
+   page and adding the same items - returns the order already placed instead
+   of sending the kitchen a second one. A changed cart is a new order and gets
+   a new key. Ignored after two hours. Only the key and signature are kept. */
+const PENDING_KEY = (token: string) => `nlfr.qr.pending.${token}`;
+const PENDING_TTL_MS = 2 * 60 * 60 * 1000;
+function newOrderKey(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID().replace(/-/g, "");
+  return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join("");
+}
+function orderKeyFor(token: string, signature: string): string {
+  try {
+    const p = JSON.parse(localStorage.getItem(PENDING_KEY(token)) || "null");
+    if (p && p.signature === signature && typeof p.ref === "string" && Date.now() - Number(p.at) < PENDING_TTL_MS) return p.ref;
+  } catch {
+    /* unreadable or blocked: start afresh */
+  }
+  const ref = newOrderKey();
+  try {
+    localStorage.setItem(PENDING_KEY(token), JSON.stringify({ ref, signature, at: Date.now() }));
+  } catch {
+    /* private mode: the key still covers retries on this page */
+  }
+  return ref;
+}
+function clearOrderKey(token: string): void {
+  try {
+    localStorage.removeItem(PENDING_KEY(token));
+  } catch {
+    /* nothing stored */
+  }
+}
+
 const STEPS = ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED"];
 const STEP_LABEL: Record<string, string> = {
   NEW: "Received",
@@ -150,6 +186,8 @@ export function GuestMenuScreen() {
   async function place() {
     setPlacing(true);
     setPlaceError(null);
+    const items = lines.map((l) => ({ id: l.item.id, kind: l.item.kind, qty: l.qty }));
+    const clientRef = orderKeyFor(token, JSON.stringify([items.map((i) => [i.id, i.qty]), name.trim(), note.trim()]));
     try {
       const res = await fetch("/api/qr/orders", {
         method: "POST",
@@ -159,12 +197,14 @@ export function GuestMenuScreen() {
           customer_name: name.trim(),
           customer_phone: phone.trim(),
           note: note.trim(),
-          items: lines.map((l) => ({ id: l.item.id, kind: l.item.kind, qty: l.qty })),
+          items,
+          client_ref: clientRef,
         }),
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(body?.error?.message ?? body?.message ?? "Could not place the order.");
+      if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) ?? body?.message ?? "Could not place the order.");
       const data = body?.data ?? body;
+      clearOrderKey(token); // placed; the next order is a new one
       if (typeof data?.guest_session === "string") {
         setGuestSession(data.guest_session);
         saveGuestSession(token, data.guest_session);

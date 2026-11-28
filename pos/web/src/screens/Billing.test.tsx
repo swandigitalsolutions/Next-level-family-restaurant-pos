@@ -389,18 +389,18 @@ describe("when the bill cannot be saved", () => {
     await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
   }
 
-  test("says so plainly, and says nobody has been charged", async () => {
+  test("says so plainly, and that a retry never bills twice", async () => {
     callable.fn = failing();
     await settleAndFail();
-    const note = await screen.findByText(/was NOT saved/i);
-    expect(note).toHaveTextContent(/nobody has been charged/i);
+    const note = await screen.findByText(/was not confirmed/i);
+    expect(note).toHaveTextContent(/never billed twice/i);
     expect(note).toHaveTextContent(/Cannot reach the POS server/);
   });
 
   test("keeps the settle screen open so the cashier can retry", async () => {
     callable.fn = failing();
     await settleAndFail();
-    await screen.findByText(/was NOT saved/i);
+    await screen.findByText(/was not confirmed/i);
     // Still on the settle step, not dumped back to the basket.
     expect(screen.getByRole("button", { name: /^save$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /edit/i })).toBeInTheDocument();
@@ -409,7 +409,7 @@ describe("when the bill cannot be saved", () => {
   test("does not clear the basket, so nothing has to be re-keyed", async () => {
     callable.fn = failing();
     await settleAndFail();
-    await screen.findByText(/was NOT saved/i);
+    await screen.findByText(/was not confirmed/i);
     expect(screen.getAllByText("Masala Dosa").length).toBeGreaterThan(0);
   });
 });

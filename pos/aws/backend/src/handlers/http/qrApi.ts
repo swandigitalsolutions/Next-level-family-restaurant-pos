@@ -8,7 +8,7 @@
  * swap (see aws/hosting/js/api-shim.js).
  */
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { randomUUID } from "crypto";
+import { randomUUID, createHash } from "crypto";
 import { RESTAURANT_NAME, RESTAURANT_TZ, QR_STATUSES, MAX_QR_LINE_QTY, MAX_QR_LINES } from "../../lib/config";
 import { getPool, withTransaction } from "../../lib/db";
 import { peekCounter, commitCounter } from "../../lib/counters";
@@ -28,6 +28,21 @@ async function tableByToken(token: string) {
   const pool = await getPool();
   const res = await pool.query("SELECT * FROM restaurant_tables WHERE qr_token=$1 LIMIT 1", [token]);
   return res.rows[0] || null;
+}
+
+/* The guest phone's retry key for one cart (migration 011). Random and
+   secret to that phone; it also seeds the guest session of a first order
+   (lib/guestSession), so it must be long enough to be unguessable. An old
+   page that sends none keeps working as before, without retry protection. */
+const QR_CLIENT_REF_RE = /^[A-Za-z0-9_-]{22,128}$/;
+function qrClientRef(raw: unknown): string | null {
+  const s = String(raw ?? "").trim();
+  return QR_CLIENT_REF_RE.test(s) ? s : null;
+}
+/** What was asked for, before any pricing: a retry must ask for the same. */
+function qrRequestHash(token: string, items: any[], customerName: string, note: string | null): string {
+  const lines = items.map((r) => [String(r?.id ?? ""), Number(r?.qty)]);
+  return createHash("sha256").update(JSON.stringify([token, lines, customerName, note])).digest("hex");
 }
 
 /* The kitchen moves its TICKET (kitchen.setKitchenTicketStatus), which writes
@@ -110,6 +125,35 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       const table = await tableByToken(token);
       if (!table) return err("This table code is not valid. Please ask our staff.", 404);
 
+      const customerName = String(body.customer_name || "Guest").trim().slice(0, 60) || "Guest";
+      const note = String(body.note || "").trim().slice(0, 280) || null;
+      /* The phone's guest session: kept if it already has a valid one for
+         this table (a second round of drinks joins the first order), issued
+         otherwise. Anything else in the header is ignored, never trusted.
+         A first order's session is derived from its retry key, so a retry
+         after a lost reply gets the same one (lib/guestSession). */
+      const clientRef = qrClientRef(body.client_ref);
+      const requestHash = clientRef ? qrRequestHash(token, rawItems, customerName, note) : null;
+      const offered = guestSessionFrom(event.headers as any);
+      const guestSession = verifyGuestSession(offered, table.id) ? offered : issueGuestSession(table.id, clientRef ?? undefined);
+
+      /* A retry of an order that was already placed - the reply was lost to
+         the guest's signal, or the page was reloaded - gets that order back,
+         not a second one. Checked before pricing, so an item that has sold
+         out since cannot turn a placed order into an error. */
+      const replay = async (): Promise<APIGatewayProxyResultV2 | null> => {
+        if (!clientRef) return null;
+        const prior = (await pool.query("SELECT * FROM qr_orders WHERE client_ref=$1", [clientRef])).rows[0];
+        if (!prior) return null;
+        // Same key, different table, cart or phone: not a retry of that order.
+        if (prior.table_id !== table.id || prior.request_hash !== requestHash || prior.guest_session_hash !== guestSessionHash(guestSession)) {
+          return err("This order was already sent. Please refresh the page and check your orders.", 409);
+        }
+        return ok({ ...qrOrderPayload(prior), table_label: table.table_no, guest_session: guestSession, deduplicated: true });
+      };
+      const earlier = await replay();
+      if (earlier) return earlier;
+
       const clean: any[] = []; let subtotal = 0; let taxTotal = 0;
       for (const raw of rawItems) {
         if (!raw || typeof raw !== "object") return err("That order contains an invalid item.");
@@ -137,25 +181,31 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       }
       subtotal = round2(subtotal); taxTotal = round2(taxTotal);
       const grandTotal = round2(subtotal + taxTotal);
-      const customerName = String(body.customer_name || "Guest").trim().slice(0, 60) || "Guest";
-      const note = String(body.note || "").trim().slice(0, 280) || null;
       const publicRef = randomUUID().replace(/-/g, "");
       const now = new Date();
-      /* The phone's guest session: kept if it already has a valid one for
-         this table (a second round of drinks joins the first order), issued
-         otherwise. Anything else in the header is ignored, never trusted. */
-      const offered = guestSessionFrom(event.headers as any);
-      const guestSession = verifyGuestSession(offered, table.id) ? offered : issueGuestSession(table.id);
 
-      await withTransaction(async (client) => {
-        const cur = await peekCounter(client, "qrOrder");
-        const orderNo = await commitCounter(client, "qrOrder", cur + 1);
-        await client.query(
-          `INSERT INTO qr_orders (public_ref, order_no, table_id, table_no, customer_name, note, status, subtotal, tax, grand_total, pushed_to_bill, created_at, updated_at, date_key, items, guest_session_hash)
-           VALUES ($1,$2,$3,$4,$5,$6,'NEW',$7,$8,$9,false,$10,$10,$11,$12,$13)`,
-          [publicRef, orderNo, table.id, table.table_no, customerName, note, subtotal, taxTotal, grandTotal, now, dateKey(now, RESTAURANT_TZ), JSON.stringify(clean), guestSessionHash(guestSession)],
-        );
-      });
+      let created: boolean;
+      try {
+        created = await withTransaction(async (client) => {
+          // A simultaneous retry may have committed since the check above.
+          if (clientRef && (await client.query("SELECT 1 FROM qr_orders WHERE client_ref=$1", [clientRef])).rowCount) return false;
+          const cur = await peekCounter(client, "qrOrder");
+          const orderNo = await commitCounter(client, "qrOrder", cur + 1);
+          await client.query(
+            `INSERT INTO qr_orders (public_ref, order_no, table_id, table_no, customer_name, note, status, subtotal, tax, grand_total, pushed_to_bill, created_at, updated_at, date_key, items, guest_session_hash, client_ref, request_hash)
+             VALUES ($1,$2,$3,$4,$5,$6,'NEW',$7,$8,$9,false,$10,$10,$11,$12,$13,$14,$15)`,
+            [publicRef, orderNo, table.id, table.table_no, customerName, note, subtotal, taxTotal, grandTotal, now, dateKey(now, RESTAURANT_TZ), JSON.stringify(clean), guestSessionHash(guestSession), clientRef, requestHash],
+          );
+          return true;
+        });
+      } catch (e: any) {
+        // Two retries raced and this one lost on the unique index (or ran out
+        // of serialization retries behind the winner): answer with the winner's order.
+        const winner = clientRef && (e?.code === "23505" || e?.code === "40001") ? await replay() : null;
+        if (winner) return winner;
+        throw e;
+      }
+      if (!created) return (await replay())!;
       const saved = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1", [publicRef])).rows[0];
       await broadcast("live_orders", { type: "qr_order.created", ref: publicRef }).catch((e) => console.error("broadcast failed (non-fatal)", e));
       return ok({ ...qrOrderPayload(saved), table_label: table.table_no, guest_session: guestSession }, 201);

@@ -13,7 +13,7 @@ server with a managed PostgreSQL. Details:
 ```
 .
 ├── pos/aws/backend   the server (the folder name is historical; nothing runs on AWS)
-├── pos/aws/db        migrations 001–010 with rollbacks, menu loaders
+├── pos/aws/db        migrations 001–011 with rollbacks, menu loaders
 ├── pos/web           the React staff app and guest QR menu
 ├── pos/tools         verification and security tools for test servers
 ├── docs/audit        audit reports, cloud sizing, load tests
@@ -126,7 +126,7 @@ docker run -d --name nlfr-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=postgres -e POSTGRES_DB=posdb -p 5432:5432 postgres:16-alpine
 
 # schema, privileges, and the real 202-dish menu
-# (production install: see DEPLOYMENT_GUIDE.md — 001–004 and 006–010;
+# (production install: see DEPLOYMENT_GUIDE.md — 001–004 and 006–011;
 #  on Supabase also 005, see DEPLOYMENT_GUIDE.md §3.2)
 psql "$DB" -f pos/aws/db/migrations/001_init.sql
 psql "$DB" -c "CREATE ROLE pos_app LOGIN PASSWORD 'change-me';"
@@ -138,6 +138,7 @@ psql "$DB" -f pos/aws/db/migrations/007_qr_guest_session.sql
 psql "$DB" -f pos/aws/db/migrations/008_fk_indexes.sql
 psql "$DB" -f pos/aws/db/migrations/009_phone_search_index.sql
 psql "$DB" -f pos/aws/db/migrations/010_stats_day_cache.sql
+psql "$DB" -f pos/aws/db/migrations/011_qr_order_retry_key.sql
 cd pos/aws/db && npm install && DATABASE_URL="$DB" node scripts/seed-menu.mjs
 
 # the POS server — JWT_SECRET must be 32+ characters or it refuses to sign in

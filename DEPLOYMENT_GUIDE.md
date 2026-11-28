@@ -123,15 +123,16 @@ into `DATABASE_URL` in §4.
 
 ```bash
 cd /opt/nlpos/pos/aws/db/migrations
-for f in 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache; do
+for f in 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key; do
   sudo -u postgres psql -d posdb -v ON_ERROR_STOP=1 -f $f.sql || break
 done
 ```
 
-- **All nine are required.** Without 003, sign-out and session revocation
+- **All ten are required.** Without 003, sign-out and session revocation
   break; without 004, bill history and the dashboard break; without 006,
   cancelling an order that the kitchen has accepted fails; without 007, no
-  guest can place a QR order; without 010, the dashboard fails. 008 and 009
+  guest can place a QR order; without 010, the dashboard fails; without 011, no guest can place a QR
+  order (the server writes its retry key). 008 and 009
   are what keep table release and phone search fast.
 - **Apply 008 and 009 with `psql -f` exactly as above, never with
   `--single-transaction` or a SQL editor that wraps a transaction.** They build
@@ -145,7 +146,7 @@ done
 - Several older documents list only 001–002 or 001–003. **This guide is the
   current list.**
 - 001 cannot be re-run (it stops with "relation users already exists" and
-  changes nothing). 002, 003, 004 and 006–010 are safe to re-run; 002 re-asserts that
+  changes nothing). 002, 003, 004 and 006–011 are safe to re-run; 002 re-asserts that
   cancelled-bill records stay unchangeable.
 - **`005_supabase_lockdown.sql` is for a Supabase database only**: it locks
   the POS tables away from Supabase's public Data API (background in
@@ -158,7 +159,7 @@ table of your own:
 
 ```bash
 sudo -u postgres psql -d posdb -c "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now());
-  INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache') ON CONFLICT DO NOTHING;"
+  INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache'),('011_qr_order_retry_key') ON CONFLICT DO NOTHING;"
 ```
 
 ### 3.3 Load the menu  [verified]
@@ -602,7 +603,7 @@ taken just before the update only if the new schema is incompatible.
 - [ ] `JWT_SECRET` was generated fresh for this Pi.
 - [ ] No development account exists: `SELECT username FROM users;` shows only
       real staff.
-- [ ] Migrations 001–004 and 006–010 are applied and recorded in `schema_migrations`.
+- [ ] Migrations 001–004 and 006–011 are applied and recorded in `schema_migrations`.
 - [ ] `WEBSITE_ORDERS_ENABLED` is unset, and `POST /api/website/orders` returns 503.
 - [ ] The Pi has a fixed address, and the QR codes were printed from it.
 - [ ] The RTC battery is fitted and `timedatectl` shows synchronized.

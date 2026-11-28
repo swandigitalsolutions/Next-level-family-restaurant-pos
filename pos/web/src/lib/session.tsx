@@ -124,6 +124,12 @@ export function useSession(): Session {
   return ctx;
 }
 
+/** The signed-in user, or null outside a session (no throw): for helpers
+ * such as lib/usePendingSale that scope what they keep to one person. */
+export function useSessionUser(): api.SessionUser | null {
+  return useContext(Ctx)?.user ?? null;
+}
+
 /**
  * Subscribe to realtime events, optionally filtered by type.
  *

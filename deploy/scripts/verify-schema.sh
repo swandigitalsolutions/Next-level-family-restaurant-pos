@@ -9,8 +9,8 @@ q() { psql_su -d posdb -tAc "$1"; }
 fail=0
 check() { if [ "$2" = "$3" ]; then log "PASS $1"; else log "FAIL $1 (got '$2', expected '$3')"; fail=1; fi; }
 
-check "migrations 001-004, 006-010 recorded" \
-  "$(q "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|010)_'")" 9
+check "migrations 001-004, 006-011 recorded" \
+  "$(q "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[01])_'")" 10
 check "no invalid indexes" "$(q "SELECT count(*) FROM pg_index WHERE NOT indisvalid")" 0
 check "pg_trgm installed" "$(q "SELECT count(*) FROM pg_extension WHERE extname='pg_trgm'")" 1
 check "21 application tables" "$(q "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename <> 'schema_migrations'")" 21
