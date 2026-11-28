@@ -16,9 +16,13 @@ import { handler as billingHandler } from "../src/handlers/callable/billing";
 before(async () => { await getPool(); });
 beforeEach(resetDb);
 
+/* One cashier per role per test: a retry comes from the cashier who rang the
+   sale up (a key replays only its own cashier's bill). */
+let cashiers: Record<string, Promise<string>> = {};
+beforeEach(() => { cashiers = {}; });
 async function call(body: unknown, role = "billing") {
   const pool = await getPool();
-  const uid = await seedUser(pool, role);
+  const uid = await (cashiers[role] ??= seedUser(pool, role));
   const res: any = await billingHandler(fakeEvent({ role, action: "createBill", body, uid }));
   return { status: res.statusCode, body: JSON.parse(res.body) };
 }

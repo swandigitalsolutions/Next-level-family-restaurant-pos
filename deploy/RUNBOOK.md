@@ -12,8 +12,10 @@ Every procedure is done on **staging first**.
    on your PC, `git archive --format=tar.gz -o nlpos.tgz <tag>`; copy it with
    `scp` and unpack it in `/root/nlpos-src`.
 3. **Configure:** `install -m 600 deploy/deploy.conf.example /etc/nlpos/deploy.conf`,
-   fill it in (staging keeps `ACME_CA` set; production clears it). Save both
-   encryption passwords in the password manager **before** going on.
+   fill it in (staging keeps `ACME_CA` set; production clears it). Write the
+   **recovery kit** (README "Recovery kit": both encryption passwords, bucket
+   details, a separate break-glass bucket key, provider logins) to the
+   password manager and the offline copy **before** going on.
 4. **Provision:** `bash deploy/scripts/provision.sh <tag>`. The first run stops
    after creating the deploy key: add `/etc/nlpos/deploy_key.pub` to GitHub as
    a **read-only** deploy key, then run it again. It installs everything,
@@ -118,7 +120,7 @@ target from the paper record.
 
 ## 6. Production go-live checklist
 - [ ] Staging passed §1.6, §3 and one §5.1 drill and one §5.3 rebuild (timed)
-- [ ] Production `deploy.conf`: `ACME_CA` empty, own bucket path, passwords in the password manager
+- [ ] Production `deploy.conf`: `ACME_CA` empty, own bucket path; recovery kit in the password manager **and** the offline copy, restored from once (§5.3) by someone other than its author
 - [ ] First admin by guide §7.1; real staff accounts; no development passwords
 - [ ] Heartbeat, HTTPS check and alert webhook proven
 - [ ] Printers, restaurant network and 4G fail-over tested (DEPLOYMENT_GUIDE §13)

@@ -5,7 +5,7 @@
 #
 # The database is NOT rolled back. Migrations only add things, so an older
 # release runs on the newer schema. If a migration itself must be undone, use
-# pos/aws/db/migrations/rollback/<name>.down.sql (006–010) by hand, or a
+# pos/aws/db/migrations/rollback/<name>.down.sql (006–011) by hand, or a
 # point-in-time restore to just before the release (RUNBOOK §5).
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"

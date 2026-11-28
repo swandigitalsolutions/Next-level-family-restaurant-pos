@@ -34,9 +34,18 @@ function sign(tableId: string, nonce: string): string {
   return crypto.createHmac("sha256", key()).update(`${tableId}\n${nonce}`).digest("base64url");
 }
 
-/** A new session for a phone at this table. */
-export function issueGuestSession(tableId: string): string {
-  const nonce = crypto.randomBytes(24).toString("base64url");
+/** A new session for a phone at this table.
+ *
+ * With `seed` (the phone's secret retry key for one order, qrApi.ts) the
+ * session is derived from it instead of drawn at random, so a retry of that
+ * order after a lost reply is handed the SAME session the first attempt
+ * issued: the server stores only its hash and could not repeat a random one.
+ * It stays unguessable because the seed is a random value only that phone
+ * holds, and unforgeable because it is still signed with the server's key. */
+export function issueGuestSession(tableId: string, seed?: string): string {
+  const nonce = seed
+    ? crypto.createHmac("sha256", key()).update(`nonce\n${tableId}\n${seed}`).digest().subarray(0, 24).toString("base64url")
+    : crypto.randomBytes(24).toString("base64url");
   return `${nonce}.${sign(tableId, nonce)}`;
 }
 

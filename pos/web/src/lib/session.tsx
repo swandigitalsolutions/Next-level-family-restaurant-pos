@@ -118,10 +118,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export function useSession(): Session {
+/** `{ optional: true }`: null outside a provider instead of throwing. */
+export function useSession<O extends boolean = false>(opts?: { optional?: O }): O extends true ? Session | null : Session {
   const ctx = useContext(Ctx);
-  if (!ctx) throw new Error("useSession must be used inside <SessionProvider>");
-  return ctx;
+  if (!ctx && !opts?.optional) throw new Error("useSession must be used inside <SessionProvider>");
+  return ctx as O extends true ? Session | null : Session;
 }
 
 /**

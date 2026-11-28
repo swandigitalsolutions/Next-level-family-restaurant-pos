@@ -10,9 +10,11 @@
  * no tax. A cafe sale is often a single ₹20 chai and the flow should feel
  * that cheap — tap the item, tap settle, choose cash.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable } from "../lib/api";
+import { usePendingSale } from "../lib/usePendingSale";
+import { PendingSaleBanner } from "../components/PendingSaleBanner";
 import { money, todayKey } from "../lib/format";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";
@@ -36,7 +38,8 @@ export function CafeScreen() {
   const [categoryId, setCategoryId] = useState<string | "all">("all");
   const [search, setSearch] = useState("");
   const [billOpen, setBillOpen] = useState(false);
-  const clientRef = useRef<string | null>(null);
+  // The sale's retry key, kept across reloads until confirmed (lib/pendingSale).
+  const pending = usePendingSale("CAFE");
   const [toPrint, setToPrint] = useState<ReceiptData[]>([]);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [method, setMethod] = useState("Cash");
@@ -80,9 +83,6 @@ export function CafeScreen() {
      charging the customer for what they no longer ordered. */
   const cartSignature =
     JSON.stringify(lines.map((l) => [l.item_id, l.price, l.qty])) + `|${discountNum}`;
-  useEffect(() => {
-    clientRef.current = null;
-  }, [cartSignature]);
   const itemCount = lines.reduce((a, l) => a + l.qty, 0);
 
   // Today's takings at this counter — the operator's only view of their day.
@@ -134,17 +134,24 @@ export function CafeScreen() {
   const lastPrintChoice = useRef(false);
   async function settle(doPrint: boolean) {
     lastPrintChoice.current = doPrint;
+    const ref = await pending.begin({
+      signature: cartSignature,
+      total,
+      lines: lines.map((l) => ({ item_id: l.item_id, item_name: l.item_name, price: l.price, qty: l.qty })),
+      discount,
+    });
+    if (!ref) return;
     const out = await action.run(() =>
       callable<{ id: string; bill_no: string }>("billing", "createBill", {
         type: "CAFE",
         items: lines.map((l) => ({ item_id: l.item_id, name: l.item_name, item_name: l.item_name, price: l.price, qty: l.qty, tax_rate: 0 })),
         discount: discountNum,
         payment_method: method,
-        client_ref: (clientRef.current ??= `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`),
+        client_ref: ref,
       }),
     );
     if (out) {
-      clientRef.current = null; // banked; the next sale needs its own key
+      pending.confirm(ref); // banked; the next sale needs its own key
       /* The on-screen version, built before the lines are cleared — used only
          if the saved bill cannot be read back. */
       const fallback: ReceiptData = {
@@ -187,7 +194,7 @@ export function CafeScreen() {
           money — in the sheet, the copy at the top of the screen is hidden. */}
       {action.error && (
         <ErrorNote
-          message={`This sale was NOT saved — nobody has been charged. ${action.error}`}
+          message={`This sale was not confirmed. ${action.error} Press Try again: the same sale is never billed twice.`}
           onRetry={() => settle(lastPrintChoice.current)}
         />
       )}
@@ -276,6 +283,7 @@ export function CafeScreen() {
 
         {items.error && <ErrorNote message={items.error} onRetry={items.reload} />}
         {/* Docked, the bill panel shows this error beside the buttons. */}
+        <PendingSaleBanner pending={pending} onRestore={(p) => { setLines(p.lines as Line[]); setDiscount(p.discount); }} />
         {!docked && action.error && <ErrorNote message={action.error} />}
 
         {items.initial ? (

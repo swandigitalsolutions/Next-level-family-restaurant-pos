@@ -1059,7 +1059,7 @@ spec("failure: createBill 500 then retry -> one bill, sheet stays open", async (
   const dlg = p.getByRole("dialog", { name: "Settle" });
   await dlg.getByRole("button", { name: "Save", exact: true }).click();
   await dlg.getByRole("alert").waitFor();
-  check((await dlg.getByRole("alert").innerText()).includes("NOT saved"), "clear failure text");
+  check((await dlg.getByRole("alert").innerText()).includes("not confirmed"), "clear failure text");
   await p.unroute("**/api/callable/billing/createBill");
   await dlg.getByRole("button", { name: "Try again" }).click();
   await toastText(p);

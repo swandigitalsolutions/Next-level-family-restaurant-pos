@@ -17,6 +17,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { callable } from "../lib/api";
+import { usePendingSale } from "../lib/usePendingSale";
+import { PendingSaleBanner } from "../components/PendingSaleBanner";
+import type { PendingSale } from "../lib/pendingSale";
 import { money } from "../lib/format";
 import {
   Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast,
@@ -93,8 +96,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      the settle call — as this did — made a fresh key every attempt, so if the
      response was lost to a wifi blip and the cashier pressed Settle again,
      the restaurant charged the customer twice and double-counted the takings.
-     Minted lazily and rotated only once a bill actually comes back. */
-  const clientRef = useRef<string | null>(null);
+     Minted lazily and rotated only once a bill actually comes back. It is
+     kept in localStorage until then (lib/pendingSale), so a reload does not
+     lose it either: the till asks the server about it on the next load. */
+  const pending = usePendingSale(isBar ? "ALCOHOL" : "FOOD");
   const loadedSessionId = useRef<string | null>(null);
   const sessionLines = session.data?.items;
   const loadedId = session.data?.id;
@@ -131,9 +136,15 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      never charges the edited one. Retrying an unchanged cart still reuses the
      key, which is what makes the retry safe. */
   const cartSignature = JSON.stringify(lines.map((l) => [l.item_id, l.item_name, l.price, l.qty])) + `|${discount}|${discountMode}`;
-  useEffect(() => {
-    clientRef.current = null;
-  }, [cartSignature]);
+
+  /** Put an unconfirmed sale from before a reload back on the till. */
+  function restoreSale(p: PendingSale) {
+    setMode("direct");
+    setSessionId(null);
+    setLines(p.lines as Line[]);
+    setDiscount(p.discount);
+    setDiscountMode(p.discountMode === "percent" ? "percent" : "amount");
+  }
 
   const visibleItems = useMemo(() => {
     const all = items.data ?? [];
@@ -391,6 +402,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         settled = true;
       }
     } else {
+      const ref = await pending.begin({ signature: cartSignature, total: grandTotal, lines, discount, discountMode });
+      if (!ref) return;
       const out = await action.run(() =>
         callable<{ id: string; bill_no: string; deduplicated?: boolean }>("billing", "createBill", {
           type: isBar ? "ALCOHOL" : "FOOD",
@@ -413,13 +426,13 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           payment_method: method,
           customer_name: customerName || "-",
           customer_phone: customerPhone || "-",
-          // Stable across retries — see clientRef above.
-          client_ref: (clientRef.current ??= `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`),
+          // Stable across retries and reloads — see `pending` above.
+          client_ref: ref,
         }),
       );
       if (out) {
         // Banked. The next sale is a new sale and needs its own key.
-        clientRef.current = null;
+        pending.confirm(ref);
         if (doPrint) void printSaved([out.id], [out.bill_no]);
         // `deduplicated` means this exact cart had already been billed and the
         // server returned the original rather than charging twice. Say so, so
@@ -652,6 +665,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
 
         {items.error && <ErrorNote message={items.error} onRetry={items.reload} />}
         {action.error && <ErrorNote message={action.error} />}
+        <PendingSaleBanner pending={pending} onRestore={restoreSale} />
 
         {items.initial ? (
           <Spinner label="Loading the menu" />
@@ -776,7 +790,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             cashier nothing about whether the customer has been charged. */}
         {action.error && (
           <ErrorNote
-            message={`This bill was NOT saved — nobody has been charged. ${action.error}`}
+            message={`This bill was not confirmed. ${action.error} Press Try again: the same sale is never billed twice.`}
             onRetry={() => settle(lastPrintChoice.current)}
           />
         )}

@@ -19,7 +19,7 @@ pos/
 │   ├── src/lib/            money, authz, repo, pricing, search, stats, CSV …
 │   ├── src/server/         the server: Fastify, JWT auth, WebSocket hub
 │   └── test/               backend tests against a real PostgreSQL
-├── aws/db/migrations/    the schema (21 tables), 001–010, rollbacks for 006–010
+├── aws/db/migrations/    the schema (21 tables), 001–011, rollbacks for 006–011
 ├── aws/hosting/assets/   dish photos and their credits
 ├── web/                  the React front-end (Vite + TypeScript)
 │   ├── src/alarm/          the order-alarm engine and its settings UI
@@ -120,11 +120,11 @@ who just walked out — takes effect on their next tap, with no re-login.
 docker run -d --name nlfr-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=postgres -e POSTGRES_DB=posdb -p 55432:5432 postgres:16-alpine
 
-# schema: 001, the app role, then 002–004 and 006–010 (005 is Supabase-only)
+# schema: 001, the app role, then 002–004 and 006–011 (005 is Supabase-only)
 docker exec -i nlfr-pg psql -U postgres -d posdb < aws/db/migrations/001_init.sql
 docker exec nlfr-pg psql -U postgres -d posdb -c "CREATE ROLE pos_app LOGIN PASSWORD 'dev';"
 for f in 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session \
-         008_fk_indexes 009_phone_search_index 010_stats_day_cache; do
+         008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key; do
   docker exec -i nlfr-pg psql -U postgres -d posdb -v ON_ERROR_STOP=1 < aws/db/migrations/$f.sql || break
 done
 

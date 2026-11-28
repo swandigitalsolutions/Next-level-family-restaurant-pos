@@ -54,14 +54,55 @@ provider's own snapshot/backup options. Not yet verified.
 
 - Two encryption passwords (`PGBACKREST_CIPHER_PASS`, `RESTIC_PASSWORD`,
   each 24+ characters and different; `provision.sh` refuses otherwise) and the
-  bucket key live only in root-only files on the server. **Keep copies in the
-  company password manager**: without them no backup can be restored.
+  bucket key live in root-only files on the server. That copy is lost with the
+  server, so the **recovery kit below must exist off the server before the
+  first backup is taken**: without it no backup can be restored.
 - Give the server a bucket key limited to that one bucket. It needs delete
   rights to expire old backups, so a compromised server could also delete
   backups: turn on the bucket's **versioning / object lock** with a retention
   of at least 30 days if the storage provider offers it.
 - Change the passwords only by creating a new bucket path and taking a new full
   backup; old backups stay readable with the old passwords.
+
+## Recovery kit (stored off the server)
+
+If the whole VPS is lost (deleted account, provider failure, ransomware), the
+root-only files go with it. Everything needed to rebuild from backups must
+also exist in two places that do not depend on the VPS provider.
+
+**What it holds**
+
+| Item | From |
+|---|---|
+| `PGBACKREST_CIPHER_PASS`, `RESTIC_PASSWORD` | `/etc/nlpos/deploy.conf` |
+| Bucket endpoint, region, bucket name and path, `STANZA` | `/etc/nlpos/deploy.conf` |
+| A **separate break-glass bucket key** (read and list only, that bucket) | created at the storage provider, never put on the server |
+| Storage-provider account login and its two-factor recovery codes | storage provider |
+| VPS-provider account login and its two-factor recovery codes | VPS provider |
+| Domain/DNS account login | registrar |
+| Release tag last deployed, `DOMAIN`, alert and heartbeat URLs | `releases.log`, `deploy.conf` |
+
+Not needed: the application secrets in `pos-server.env` (a rebuild generates
+new ones; staff sign in again) and the GitHub deploy key (a new one is made).
+
+**Where.** (1) The company password manager, in one entry
+"NLPOS production recovery kit", shared with at least two named people (the
+restaurant's owner and the Swan Digital Solutions administrator). (2) An
+offline copy: printed, or on an encrypted USB drive whose passphrase is in
+the password manager, kept sealed in a locked place away from the
+restaurant's tills. Never in the git repository, email, chat or the VPS
+provider's notes, and never on the server alone.
+
+**When.** Write both copies after filling in `deploy.conf` and before
+running `provision.sh` (RUNBOOK §1 step 3). Update both on the same day
+whenever a password, bucket key or account changes; keep old encryption
+passwords for as long as backups made with them are retained (30+ days).
+When someone with access leaves, rotate the passwords and keys they knew.
+
+**Proof.** The restore drill before go-live (RUNBOOK §5.3, a rebuild on a new
+server) is done using **only** the kit from the password manager, with the
+break-glass key; repeat each quarter and record the date in `releases.log`
+notes or the handover. A kit that has not restored a backup is not a kit.
 
 ## Budget (₹2,500/month including GST)
 
