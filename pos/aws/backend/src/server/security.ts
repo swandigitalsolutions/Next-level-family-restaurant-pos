@@ -12,7 +12,6 @@
  * counter is exactly as good as a shared store and has nothing to go down.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { BlockList, isIP } from "node:net";
 import { dbTransportProblem } from "../lib/dbTls";
 
 /* ── which proxies to trust ──────────────────────────────────────────────── */
@@ -28,41 +27,12 @@ import { dbTransportProblem } from "../lib/dbTls";
  * TRUST_PROXY: "false", or a comma list of addresses/CIDRs/keywords
  * (loopback, linklocal, uniquelocal) for a proxy on another box. "true" is
  * deliberately not honoured — it is the spoofable setting this replaces.
- *
- * TRUST_PROXY_HOPS=N (2-5), with TRUST_PROXY as addresses/CIDRs: a chain of N
- * proxies whose LAST hop (the direct peer) must be in TRUST_PROXY. AWS uses
- * TRUST_PROXY=<VPC CIDR> TRUST_PROXY_HOPS=2: CloudFront appends the viewer's
- * address, the load balancer appends CloudFront's, so the viewer is the third
- * address from the right and anything a client wrote further left is ignored.
- * (Fastify refuses a bare hop count because it cannot check the peer; this
- * does.) Only safe while the load balancer accepts traffic from CloudFront alone.
  */
-export type TrustProxy = boolean | string | ((address: string, hop: number) => boolean);
-
-export function trustProxySetting(raw = process.env.TRUST_PROXY, hopsRaw = process.env.TRUST_PROXY_HOPS): TrustProxy {
+export function trustProxySetting(raw = process.env.TRUST_PROXY): boolean | string {
   const v = String(raw ?? "").trim();
   if (!v || v === "true") return "loopback";
   if (v === "false") return false;
-  const hops = Number(String(hopsRaw ?? "").trim());
-  if (String(hopsRaw ?? "").trim() && !(Number.isInteger(hops) && hops >= 2 && hops <= 5)) {
-    throw new Error("TRUST_PROXY_HOPS must be a whole number from 2 to 5.");
-  }
-  if (!hops) return v;
-  const peers = new BlockList();
-  for (const part of v.split(",").map((p) => p.trim()).filter(Boolean)) {
-    const [addr, bits] = part.split("/");
-    const type = isIP(addr) === 6 ? "ipv6" : isIP(addr) === 4 ? "ipv4" : null;
-    if (!type) throw new Error(`TRUST_PROXY with TRUST_PROXY_HOPS takes addresses or CIDRs only, got "${part}".`);
-    if (bits === undefined) peers.addAddress(addr, type);
-    else peers.addSubnet(addr, Number(bits), type);
-  }
-  return (address: string, hop: number) => {
-    if (hop >= hops) return false;
-    if (hop > 0) return true;
-    const a = address.replace(/^::ffff:/i, "");
-    const type = isIP(a) === 6 ? "ipv6" : "ipv4";
-    return isIP(a) !== 0 && peers.check(a, type);
-  };
+  return v;
 }
 
 /* ── rate limiting ───────────────────────────────────────────────────────── */
