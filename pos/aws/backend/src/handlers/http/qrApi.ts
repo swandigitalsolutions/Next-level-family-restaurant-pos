@@ -12,7 +12,7 @@ import { randomUUID, createHash } from "crypto";
 import { RESTAURANT_NAME, RESTAURANT_TZ, QR_STATUSES, MAX_QR_LINE_QTY, MAX_QR_LINES } from "../../lib/config";
 import { getPool, withTransaction } from "../../lib/db";
 import { peekCounter, commitCounter } from "../../lib/counters";
-import { dateKey, round2, ValidationError } from "../../lib/money";
+import { dateKey, round2, ValidationError, lineTaxPaise, toPaise } from "../../lib/money";
 import { broadcast } from "../../lib/broadcastClient";
 import { posImageUrl } from "../../lib/assetUrl";
 import { issueGuestSession, verifyGuestSession, guestSessionHash, guestSessionFrom } from "../../lib/guestSession";
@@ -189,7 +189,9 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
         const price = round2(Number(r.price));
         const taxRate = kind === "alcohol" ? Number(r.tax_rate) || 0 : 0;
         const lineTotal = round2(price * qty);
-        subtotal += lineTotal; taxTotal += round2((lineTotal * taxRate) / 100);
+        // Per line, half-up in whole paise: the one rule shared with the tills,
+        // the bills and the guest's cart (lib/money lineTaxPaise, web lib/billMath).
+        subtotal += lineTotal; taxTotal += lineTaxPaise(toPaise(lineTotal), taxRate) / 100;
         clean.push({ kind, itemId, itemName: r.name, brand: kind === "alcohol" ? r.brand ?? "" : "", bottleSize: kind === "alcohol" ? r.bottle_size ?? "" : "", price, qty, taxRate, lineTotal });
       }
       subtotal = round2(subtotal); taxTotal = round2(taxTotal);

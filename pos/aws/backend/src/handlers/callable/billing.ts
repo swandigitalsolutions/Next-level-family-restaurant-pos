@@ -120,7 +120,7 @@ export const handler = dispatch({
 
     const billItems = !isAlc
       ? computed.items.map((l: any) => ({ itemName: l.itemName, price: l.price, qty: l.qty, lineTotal: l.lineTotal }))
-      : computed.items.map((l: any) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal }));
+      : computed.items.map((l: any) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal, discount: l.discount, taxableValue: l.taxableValue, taxAmount: l.taxAmount }));
 
     // A bill POST the browser had to retry - counter wifi, a reloaded tab, a
     // second tap after the first response was lost - must not become a second
@@ -259,7 +259,7 @@ export const handler = dispatch({
         const billId = "bill_" + randomUUID();
         const billItems = g.kind === "food"
           ? g.items.map((l) => ({ itemName: l.itemName, price: l.price, qty: l.qty, lineTotal: l.lineTotal }))
-          : g.items.map((l) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal }));
+          : g.items.map((l) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal, discount: l.discount ?? 0, taxableValue: l.taxableValue ?? l.lineTotal, taxAmount: l.taxAmount ?? 0 }));
         const row = buildBillRow({
           billNo, type: g.kind === "food" ? "FOOD" : "ALCOHOL", tableId: sess.table_id, tableSessionId: sessionId,
           customerName: sess.customer_name, customerPhone: sess.customer_phone, subtotal: g.subtotal, discount: g.discount,

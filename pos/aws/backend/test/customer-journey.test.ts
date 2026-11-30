@@ -335,7 +335,10 @@ test("ACT 2 — dine-in: QR order rings reception, kitchen rings on accept, more
     assert.equal(Number(food.subtotal), 570, "paneer + 2 naan + biryani");
     assert.equal(Number(bar.subtotal), 360, "2 beers");
     assert.equal(Number(food.tax), 0, "food is never taxed");
-    assert.equal(Number(bar.tax), 64.8, "only the bar is");
+    // T-06 (CGST Act s.15(3)(a)): GST is on the bar bill's value AFTER its
+    // 38.71 share of the discount: 18% of 321.29 = 57.8322 -> 57.83. (Was
+    // 64.80, 18% of the undiscounted 360 - the wrong-tax behaviour.)
+    assert.equal(Number(bar.tax), 57.83, "only the bar is, on its discounted value");
 
     // 100 x 570/930 = 61.29 on food; the remainder, 38.71, on the last group.
     assert.equal(Number(food.discount) + Number(bar.discount), 100, "the split adds back to exactly what was given");
@@ -344,7 +347,7 @@ test("ACT 2 — dine-in: QR order rings reception, kitchen rings on accept, more
 
     // What she actually hands over.
     const paid = Number(food.grand_total) + Number(bar.grand_total);
-    assert.equal(Math.round(paid * 100) / 100, 894.8, "570 + 360 + 64.80 tax - 100 discount");
+    assert.equal(Math.round(paid * 100) / 100, 887.83, "570 + 360 + 57.83 tax - 100 discount (T-06; was 894.80)");
 
     /* 8. The table is free again for the next guests. */
     const tables = await call<any[]>(reception.token, "queries", "listTables", {});
