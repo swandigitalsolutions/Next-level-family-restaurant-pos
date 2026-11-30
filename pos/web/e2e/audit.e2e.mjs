@@ -691,7 +691,11 @@ spec("billing: mixed table T1 -> FOOD + ALCOHOL bills with discount split", asyn
   const fsub = a.price * 2;
   const share = Math.round((100 * fsub) / (fsub + 250) * 100) / 100;
   check(Math.abs(foodBill.grand_total - (fsub - share)) < 0.02, `food total ${foodBill.grand_total} ≈ ${fsub - share}`);
-  check(Math.abs(alcBill.grand_total - (250 * 1.18 - (100 - share))) < 0.02, `alc total ${alcBill.grand_total} ≈ ${250 * 1.18 - (100 - share)}`);
+  // T-06 (CGST Act s.15(3)(a)): the bar is taxed on its value AFTER its share
+  // of the discount. Was 250 × 1.18 − alcShare, the wrong-tax behaviour.
+  const alcShare = 100 - share;
+  const alcExpected = 250 - alcShare + Math.round((250 - alcShare) * 18) / 100;
+  check(Math.abs(alcBill.grand_total - alcExpected) < 0.02, `alc total ${alcBill.grand_total} ≈ ${alcExpected}`);
   const t1 = (await tables()).find((x) => x.table_no === "T1");
   check(t1.status !== "open" && !t1.session_id, "T1 freed");
 });
