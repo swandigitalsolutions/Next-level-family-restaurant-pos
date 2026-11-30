@@ -6,6 +6,9 @@
  *
  *   SOURCE_URL=postgres://... TARGET_URL=postgres://... node db-verify.mjs [--json report.json]
  *
+ * Run it AFTER the migrate job on the target: until then pos_app is NOLOGIN
+ * there (db-restore.sh creates it without a password) and the role check fails.
+ *
  * URLs may carry ?sslmode=verify-full&sslrootcert=/etc/ssl/certs/rds-global-bundle.pem.
  *
  * Checks (FAIL unless noted):
@@ -152,10 +155,14 @@ async function main() {
       ORDER BY 1, 3, 4`;
     const [sg, tg] = await both(s, t, grantsSql);
     compareSets("table and sequence grants", sg, tg);
+    // Explicit column-level grants only (pg_attribute.attacl), owner excluded.
     const [scg, tcg] = await both(s, t, `
-      SELECT table_name, column_name, grantee, privilege_type FROM information_schema.column_privileges
-      WHERE table_schema='public' AND grantee NOT IN (SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename = table_name)
-      ORDER BY 1,2,3,4`);
+      SELECT c.relname AS tbl, a.attname AS col, coalesce(r.rolname, 'PUBLIC') AS grantee, x.privilege_type AS priv
+      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+      CROSS JOIN LATERAL aclexplode(a.attacl) x
+      LEFT JOIN pg_roles r ON r.oid = x.grantee
+      WHERE c.relnamespace = 'public'::regnamespace AND a.attacl IS NOT NULL AND x.grantee <> c.relowner
+      ORDER BY 1, 2, 3, 4`);
     compareSets("column grants", scg, tcg);
     const [sr, tr] = await both(s, t, `
       SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolcanlogin FROM pg_roles
