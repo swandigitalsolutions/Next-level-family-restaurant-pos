@@ -132,3 +132,57 @@ test("T-08: creating, editing and removing tables and categories is on the audit
   ]);
   assert.ok(rows.every((r) => r.actor_role === "manager"));
 });
+
+/* ── T-14: the kitchen never receives money fields ─────────────────────── */
+
+const MONEY_KEY = /price|total|tax|paise|discount|amount|sales(?!_channel)/i; // sales_channel names a till, not money
+function moneyKeys(v: unknown, path = ""): string[] {
+  if (Array.isArray(v)) return v.flatMap((x, i) => moneyKeys(x, `${path}[${i}]`));
+  if (v && typeof v === "object") {
+    return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => [...(MONEY_KEY.test(k) ? [`${path}.${k}`] : []), ...moneyKeys(x, `${path}.${k}`)]);
+  }
+  return [];
+}
+
+test("T-14: the kitchen cannot list catalog items (with their prices) of any kind", async () => {
+  const pool = await getPool();
+  for (const kind of ["food", "alcohol", "cafe"] as const) {
+    const cat = await seedCategory(pool, kind, "K-" + kind);
+    await seedItem(pool, { kind, categoryId: cat, name: "Item " + kind, price: 120, taxRate: kind === "alcohol" ? 10 : 0 });
+  }
+  const cook = await as("kitchen");
+  for (const kind of ["food", "alcohol", "cafe"]) {
+    assert.equal((await cook(queries, "listCatalogItems", { kind })).status, 403, `kitchen listCatalogItems ${kind}`);
+  }
+  // The tills that sell still get them.
+  assert.equal((await (await as("billing"))(queries, "listCatalogItems", { kind: "food" })).status, 200);
+  assert.equal((await (await as("cafe_billing"))(queries, "listCatalogItems", { kind: "cafe" })).status, 200);
+});
+
+test("T-14: nothing any queries.* action gives the kitchen carries a money field", async () => {
+  const pool = await getPool();
+  const cat = await seedCategory(pool, "food");
+  const dish = await seedItem(pool, { kind: "food", categoryId: cat, name: "Dosa", price: 80 });
+  const mgr = await as("manager");
+  const t = await mgr(tablesAdmin, "createTable", { table_no: "T1", seats: 4 });
+  const call = await as("billing");
+  await call(billing, "createBill", { type: "FOOD", items: [{ item_id: dish, qty: 1 }] });
+  const sess = (await call(billing, "openTable", { table_id: t.body.id })).body.session;
+  await call(queries, "saveTableSession", { id: sess.id, items: [{ item_id: dish, qty: 2 }] });
+
+  const cook = await as("kitchen");
+  const actions = ["listCategories", "listCatalogItems", "listTables", "getTableSession", "saveTableSession", "listBills", "dayTotals",
+    "getBill", "listOrders", "auditLog", "dashboard", "listWebsiteOrders", "getWebsiteOrder", "listKitchenTickets", "qrAdminTables",
+    "qrAdminOrders", "qrPulse"];
+  const allowed: string[] = [];
+  for (const action of actions) {
+    const r = await cook(queries, action, { kind: "food", id: sess.id, scope: "all" });
+    if (r.status === 200) {
+      allowed.push(action);
+      assert.deepEqual(moneyKeys(r.body), [], `${action} sends the kitchen money fields`);
+    } else {
+      assert.equal(r.status, 403, `${action}: ${r.status}`);
+    }
+  }
+  assert.deepEqual(allowed.sort(), ["listCategories", "listKitchenTickets"]);
+});
