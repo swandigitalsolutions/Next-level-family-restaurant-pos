@@ -13,9 +13,9 @@
  * failed attempt, because it is not a guess.
  */
 import { VALID_ROLES, normalizeRole, type Role } from "../lib/config";
-import { findUserByUsername, getUserByUid, findCredentialByUsername } from "../lib/repo";
+import { findUserByUsername, getUserByUid, findCredentialByUsername, updateCredential } from "../lib/repo";
 import { callerIp, reserveLoginAttempt, releaseLoginAttempt, LOCKED_MESSAGE } from "../lib/loginGuard";
-import { checkPasswordHash, generatePasswordHash } from "../lib/werkzeugHash";
+import { checkPasswordHash, generatePasswordHash, needsRehash } from "../lib/werkzeugHash";
 import { signSession, verifySession, bearerFrom } from "./jwt";
 import type { CallerIdentity } from "./event";
 
@@ -94,6 +94,17 @@ export async function login(
       code: "permission-denied",
       message: "Your account has no role assigned. Contact your administrator.",
     };
+  }
+
+  /* A hash carried over from the Flask app (older Werkzeug defaults) is
+     replaced with the current default now that the password is known to be
+     right. Best effort: a failed rewrite must never block a sign-in. */
+  if (credential && needsRehash(credential.passwordHash)) {
+    try {
+      await updateCredential(profile.uid, { passwordHash: generatePasswordHash(password) });
+    } catch (e) {
+      console.warn("password hash upgrade failed (sign-in continues)", (e as { code?: string })?.code ?? "error");
+    }
   }
 
   const { token, expiresIn } = signSession(profile.uid);
