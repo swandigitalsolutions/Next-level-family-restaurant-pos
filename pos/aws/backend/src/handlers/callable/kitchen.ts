@@ -80,7 +80,10 @@ export const handler = dispatch({
       await client.query(`UPDATE ${table} SET kitchen_ticket_id=$2, kitchen_status='QUEUED' WHERE ${idCol}=$1`, [id, ticketId]);
       await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "kitchen.accept", entityType: "kitchen_ticket", entityId: ticketId, details: { source, ref, source_id: id, items: items.length } });
 
-      return { ticket: ticketRow(ticketId, { source, source_id: id, ref, table_label: tableLabel, customer_name: customerName, items, status: "QUEUED", note: order.note ?? "", accepted_by_username: caller.username || null, created_at: now }), created: true };
+      const orderStatus = source === "qr"
+        ? (order.status === "NEW" ? "ACCEPTED" : order.status)
+        : (order.status === "CONFIRMED" ? "PREPARING" : order.status);
+      return { ticket: ticketRow(ticketId, { source, source_id: id, ref, table_label: tableLabel, customer_name: customerName, items, status: "QUEUED", note: order.note ?? "", accepted_by_username: caller.username || null, created_at: now }), created: true, orderStatus };
     });
 
     // Ring the kitchen only for a ticket that is genuinely new. Accepting is
@@ -88,6 +91,9 @@ export const handler = dispatch({
     // not put a second alarm through to the cooks for the same food.
     if (out.created) {
       await broadcast("kitchen", { type: "ticket.created", ticket: out.ticket }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+      // Reception's board (never subscribed to `kitchen`) must leave NEW too.
+      // A status type, not a *.created one: it refreshes the board, never rings.
+      await broadcastBoardStatus(source, id, "QUEUED", out.orderStatus);
     }
     return out.ticket;
   },
@@ -106,7 +112,7 @@ export const handler = dispatch({
       if (!snap.rowCount) throw new HttpError(404, "not-found", "Ticket not found");
       const t = snap.rows[0];
       const from = String(t.status ?? "");
-      if (from === to) return ticketRow(id, t);
+      if (from === to) return { ticket: ticketRow(id, t), changed: false, source: t.source as string | null, sourceId: t.source_id as string | null };
       if (!legalKitchenTicketTransition(from, to)) throw new HttpError(409, "failed-precondition", `Cannot move a ticket from ${from} to ${to}`);
       const now = new Date();
       const readyAt = to === "READY" ? now : t.ready_at;
@@ -117,10 +123,25 @@ export const handler = dispatch({
         const idCol = t.source === "qr" ? "public_ref" : "id";
         await client.query(`UPDATE ${table} SET kitchen_status=$2, updated_at=$3 WHERE ${idCol}=$1`, [t.source_id, to, now]);
       }
-      return ticketRow(id, { ...t, status: to, ready_at: readyAt, done_at: doneAt });
+      return { ticket: ticketRow(id, { ...t, status: to, ready_at: readyAt, done_at: doneAt }), changed: true, source: t.source as string | null, sourceId: t.source_id as string | null };
     });
 
-    await broadcast("kitchen", { type: "ticket.updated", ticket: out }).catch((e) => console.error("broadcast failed (non-fatal)", e));
-    return out;
+    await broadcast("kitchen", { type: "ticket.updated", ticket: out.ticket }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    if (out.changed && out.source && out.sourceId) await broadcastBoardStatus(out.source, out.sourceId, to);
+    return out.ticket;
   },
 });
+
+/**
+ * Tell the reception board an order moved (accepted, or the kitchen progressed
+ * it). QR orders go on live_orders, website orders on website_orders — the
+ * channels the cashier actually holds. Only ids and statuses: no items, no
+ * money. The event types (`qr_order.status`, `order.status`) are the ones the
+ * boards already treat as quiet refreshes (web/src/lib/realtime.ts ALARM_FOR).
+ */
+async function broadcastBoardStatus(source: string, sourceId: string, kitchenStatus: string, status?: string): Promise<void> {
+  const payload = source === "qr"
+    ? { type: "qr_order.status", ref: sourceId, kitchen_status: kitchenStatus, ...(status ? { status } : {}) }
+    : { type: "order.status", id: sourceId, kitchen_status: kitchenStatus, ...(status ? { status } : {}) };
+  await broadcast(source === "qr" ? "live_orders" : "website_orders", payload).catch((e) => console.error("broadcast failed (non-fatal)", e));
+}
