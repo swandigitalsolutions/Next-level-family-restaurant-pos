@@ -36,6 +36,7 @@ import {
 } from "./security";
 import { buildEvent, normaliseResult, type CallerIdentity } from "./event";
 import { RealtimeHub } from "./wsHub";
+import { PgFanout, fanoutChannelFromEnv, fanoutModeFromEnv } from "./pgFanout";
 import { verifySession } from "./jwt";
 import { revokeSessions } from "../lib/repo";
 
@@ -102,7 +103,7 @@ export function websiteOrdersEnabled(env: NodeJS.ProcessEnv = process.env): bool
   return env.WEBSITE_ORDERS_ENABLED === "true";
 }
 
-export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; hub: RealtimeHub } {
+export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; hub: RealtimeHub; fanout: PgFanout | null } {
   const app = Fastify({
     // The WebSocket carries its session token in the query string; the
     // default request log would write a live 12-hour token to journald.
@@ -124,7 +125,26 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
   installJsonCompression(app);
 
   const hub = new RealtimeHub();
-  setBroadcastSink(hub.publish);
+  /* REALTIME_FANOUT=pg (the AWS task definition sets it): more than one server
+     task, so each broadcast is also sent to the other tasks over Postgres
+     LISTEN/NOTIFY (./pgFanout). Unset (Pi, VPS): in-process only, as before. */
+  const fanout = fanoutModeFromEnv() === "pg"
+    ? new PgFanout({ getPool, deliver: hub.publish, channel: fanoutChannelFromEnv(), log: app.log })
+    : null;
+  if (fanout) {
+    setBroadcastSink(async (channel, payload) => {
+      hub.publish(channel, payload); // this task's screens first; never held up by the database
+      try {
+        await fanout.publish(channel, payload);
+      } catch (err) {
+        app.log.error({ err, channel }, "realtime fan-out publish failed; other tasks miss this alert");
+      }
+    });
+    fanout.start();
+    app.addHook("onClose", async () => fanout.stop());
+  } else {
+    setBroadcastSink(hub.publish);
+  }
   hub.startHeartbeat();
 
   /* A socket is authenticated once, at the handshake; re-check them all on a
@@ -186,7 +206,7 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
     return reply.code(db === "up" ? 200 : 503).send({
       ok: db === "up",
       db,
-      realtime: hub.stats(),
+      realtime: fanout ? { ...hub.stats(), fanout: fanout.stats() } : hub.stats(),
       time: new Date().toISOString(),
     });
   });
@@ -462,7 +482,7 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
     });
   }
 
-  return { app, hub };
+  return { app, hub, fanout };
 }
 
 /* ── entrypoint ────────────────────────────────────────────────────────── */

@@ -21,6 +21,11 @@
  * A cook is never subscribed to `live_orders`, so the kitchen cannot ring for
  * an order nobody has accepted yet — the separation is enforced here on the
  * server, not by the browser choosing to ignore a message.
+ *
+ * MORE THAN ONE SERVER (AWS: two ECS tasks behind a load balancer): with
+ * REALTIME_FANOUT=pg, ./pgFanout.ts also sends every broadcast to the other
+ * tasks over Postgres LISTEN/NOTIFY and calls publish() here with what they
+ * send. The role -> channel rules below still apply on every task.
  */
 import type { WebSocket } from "ws";
 import type { Role } from "../lib/config";
