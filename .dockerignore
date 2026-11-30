@@ -1,0 +1,25 @@
+# Only what the Dockerfile copies is needed; everything else stays out of the
+# build context (smaller, faster, and no local secrets or caches in layers).
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!pos/web/.env.example
+**/*.log
+**/coverage
+**/.vite
+**/test-results
+**/playwright-report
+.git
+.github
+wt
+infra
+docs
+design
+pos/web/e2e
+pos/tools
+pos/aws/backend/test
+**/cdk.out
+**/*.dump
+**/*.pem
+**/*.key
