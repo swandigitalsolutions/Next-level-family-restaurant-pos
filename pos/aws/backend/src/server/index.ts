@@ -115,7 +115,7 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
     // in X-Forwarded-For and dodge the lockout. See ./security.
     // Fastify accepts a hop count at runtime, but its typings omit `number`,
     // and the wider union sends overload resolution to the HTTP/2 signature.
-    trustProxy: trustProxySetting() as boolean | string,
+    trustProxy: trustProxySetting() as boolean | string, // or a function (TRUST_PROXY_HOPS); Fastify accepts it
     bodyLimit: 2 * 1024 * 1024,
   });
 
