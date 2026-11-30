@@ -80,6 +80,23 @@ describe("login", () => {
     expect(field).toHaveAttribute("type", "text");
   });
 
+  /* T-10: the toggle used to sit inside the field's <label>, so a screen
+     reader announced the input as "Password Show password". */
+  test("T-10 the password input is named just 'Password'; the toggle is its own pressed/unpressed button", async () => {
+    renderScreen(<LoginScreen />);
+    const input = screen.getByRole("textbox", { name: "Username" }); // sanity: plain names
+    expect(input).toBeInTheDocument();
+    const pw = screen.getByLabelText(/password/i, { selector: "input" });
+    expect(pw).toHaveAccessibleName("Password");
+    expect(pw.closest("label")?.querySelector("button")).toBeFalsy();
+    const toggle = screen.getByRole("button", { name: "Show password" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toHaveAttribute("aria-controls", pw.id);
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(pw).toHaveAttribute("type", "text");
+  });
+
   test("shows the server's message and clears the password on failure", async () => {
     signIn.mockRejectedValue(new ApiError(401, "unauthenticated", "Invalid username or password"));
     renderScreen(<LoginScreen />);

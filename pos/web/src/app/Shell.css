@@ -309,7 +309,8 @@
 .shell-tabs::-webkit-scrollbar {
   display: none;
 }
-.shell-tabs a {
+.shell-tabs a,
+.shell-tabs > button {
   position: relative;
   flex: 1 0 auto;
   min-width: 68px;
@@ -326,6 +327,13 @@
   scroll-snap-align: center;
   transition: color var(--t-fast) var(--ease-out);
 }
+.shell-tabs > button {
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
 .shell-tabs a svg {
   transition: transform var(--t-base) var(--ease-spring);
 }
@@ -337,10 +345,12 @@
 .shell-tabs a:active svg {
   transform: scale(0.9);
 }
-.shell-tabs a.is-active {
+.shell-tabs a.is-active,
+.shell-tabs > button.is-active {
   color: var(--accent);
 }
-.shell-tabs a.is-active::before {
+.shell-tabs a.is-active::before,
+.shell-tabs > button.is-active::before {
   content: "";
   position: absolute;
   top: 6px;
@@ -364,4 +374,27 @@
 .shell-side a svg,
 .shell-tabs a svg {
   flex: none;
+}
+
+/* T-09: the sections behind "More" on a phone. Full-width rows, 48px tall. */
+.shell-more {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.shell-more a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 600;
+}
+.shell-more a:hover,
+.shell-more a.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
