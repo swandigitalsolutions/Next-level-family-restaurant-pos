@@ -1,0 +1,81 @@
+.guest { min-height: 100vh; background: var(--bg); color: var(--text); padding-bottom: 92px; }
+
+.guest-head { background: var(--accent); color: var(--on-accent); padding: 16px 16px 18px; text-align: center; }
+.guest-rule { height: 5px; border-radius: var(--r-pill); margin-bottom: 12px;
+  background: repeating-linear-gradient(90deg, var(--warn) 0 12px, transparent 12px 18px,
+    var(--on-accent) 18px 26px, transparent 26px 32px); }
+.guest-head h1 { font-size: 1.35rem; }
+.guest-head p { margin: 4px 0 0; font-size: .88rem; color: var(--warn); font-weight: 700; }
+
+.guest-cats { position: sticky; top: 0; z-index: 10; display: flex; gap: 7px; overflow-x: auto;
+  padding: 10px 12px; background: var(--bg); border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.guest-cats::-webkit-scrollbar { display: none; }
+.guest-cats button { flex: none; min-height: var(--tap); padding: 0 14px; border-radius: var(--r-pill);
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-soft);
+  font-weight: 600; font-size: .85rem; cursor: pointer; }
+.guest-cats button.is-active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.guest-group { padding: 14px 12px 0; scroll-margin-top: 64px; }
+.guest-group h2 { font-size: 1.05rem; margin-bottom: 9px; }
+.guest-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.guest-items li { display: flex; align-items: center; gap: 11px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px; }
+.guest-items li.is-out { opacity: .5; }
+.guest-items img { width: 62px; height: 62px; object-fit: cover; border-radius: var(--r-sm); flex: none; }
+.guest-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.guest-item-text strong { font-size: .93rem; display: flex; align-items: center; gap: 7px; }
+.guest-item-sub { font-size: .76rem; color: var(--text-faint); }
+.guest-item-price { font-weight: 700; color: var(--accent); font-size: .95rem; }
+
+/* the veg / non-veg mark Indian diners look for first */
+.guest-dot { width: 13px; height: 13px; border: 2px solid; display: inline-grid; place-items: center; flex: none; }
+.guest-dot::after { content: ""; width: 6px; height: 6px; border-radius: 50%; }
+.guest-dot.is-veg { border-color: #138808; }
+.guest-dot.is-veg::after { background: #138808; }
+.guest-dot.is-bar { border-color: var(--accent); }
+.guest-dot.is-bar::after { background: var(--accent); }
+
+.guest-out { font-size: .78rem; font-weight: 700; color: var(--accent); }
+
+.guest-fab {
+  position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 30; min-height: var(--tap-lg); display: flex; align-items: center; gap: 11px;
+  padding: 0 18px; border: 0; border-radius: var(--r-pill); cursor: pointer;
+  background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 1rem;
+  box-shadow: var(--shadow-md);
+}
+.guest-fab > span:first-child { background: rgba(255,255,255,.24); border-radius: var(--r-pill); padding: 2px 10px; }
+.guest-fab strong { margin-left: auto; font-family: var(--font-display); font-size: 1.1rem; }
+
+.guest-cart { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.guest-cart li { display: flex; align-items: center; gap: 9px; font-size: .9rem; }
+.guest-cart li > span { flex: 1; }
+.guest-cart strong { min-width: 70px; text-align: right; }
+.guest-error { margin: 0; background: var(--warn); border-left: 4px solid var(--accent);
+  border-radius: var(--r-sm); padding: 10px 12px; font-size: .86rem; }
+.guest-paylater { margin: 0; font-size: .8rem; color: var(--text-faint); text-align: center; }
+
+/* placed + tracking */
+.guest-placed { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 30px 20px; text-align: center; }
+.guest-placed-tick { width: 62px; height: 62px; border-radius: 50%; background: var(--ok); color: #fff;
+  display: grid; place-items: center; font-size: 1.9rem; }
+.guest-placed h2 { font-size: 1.35rem; }
+.guest-placed-no { margin: 0; font-family: var(--font-mono); font-size: 1.05rem; color: var(--accent); font-weight: 600; }
+.guest-steps { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column;
+  gap: 12px; width: 100%; max-width: 260px; text-align: left; }
+.guest-steps li { display: flex; align-items: center; gap: 12px; font-size: .92rem; color: var(--text-faint); }
+.guest-steps li span { width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--border); flex: none; }
+.guest-steps li.is-done { color: var(--text); font-weight: 600; }
+.guest-steps li.is-done span { background: var(--ok); border-color: var(--ok); }
+.guest-hint { margin: 0; font-size: .87rem; color: var(--text-soft); max-width: 32ch; }
+.guest-cancelled { margin: 0; font-size: .88rem; color: var(--accent); font-weight: 600; }
+
+/* Photo credits: a quiet link under the menu, and the credits page itself. */
+.guest-credits-link { display: block; margin: 22px auto 0; padding: 8px; text-align: center;
+  font-size: .78rem; color: var(--text-faint); text-decoration: underline; }
+.guest-credits-notice { margin: 0 0 12px; font-size: .84rem; color: var(--text-soft); }
+.guest-credits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.guest-credits li { display: flex; flex-direction: column; gap: 3px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px; font-size: .82rem; }
+.guest-credits li strong { font-size: .9rem; }
+.guest-credits a { color: var(--accent); }

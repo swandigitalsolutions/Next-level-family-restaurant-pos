@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- viewport-fit=cover so the bottom tab bar can sit inside the home-bar
+         safe area on a phone; user-scalable stays on — staff squint at these
+         screens and pinch-zooming a bill is a legitimate thing to want. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#a31621" />
+    <!-- The two faces the first paint needs. Self-hosted (src/styles/fonts.css)
+         so the till keeps its typography with the internet down. -->
+    <link rel="preload" href="/fonts/inter-400-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plus-jakarta-sans-700-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Added to the home screen on a till tablet, this is what it is called. -->
+    <meta name="apple-mobile-web-app-title" content="NLFR POS" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="description" content="Point of sale for Next Level Family Restaurant." />
+    <title>Next Level POS</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>This point-of-sale needs JavaScript. Please enable it, or ask your manager.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

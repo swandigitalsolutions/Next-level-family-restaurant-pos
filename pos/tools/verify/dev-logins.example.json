@@ -1,0 +1,8 @@
+{
+  "admin": "<admin test password>",
+  "manager": "<manager test password>",
+  "owner": "<owner test password>",
+  "cashier": "<cashier test password>",
+  "cook": "<kitchen test password>",
+  "cafe": "<cafe test password>"
+}

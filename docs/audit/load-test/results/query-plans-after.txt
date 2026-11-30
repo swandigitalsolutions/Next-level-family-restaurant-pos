@@ -1,0 +1,129 @@
+## Table release FK check: bills
+Limit (actual rows=1 loops=1)
+  Buffers: shared hit=1 read=3
+  InitPlan 1 (returns $0)
+    ->  Limit (actual rows=1 loops=1)
+          Buffers: shared read=1
+          ->  Seq Scan on table_sessions (actual rows=1 loops=1)
+                Buffers: shared read=1
+  ->  Index Only Scan using bills_table_session_idx on bills (actual rows=1 loops=1)
+        Index Cond: (table_session_id = $0)
+        Heap Fetches: 0
+        Buffers: shared hit=1 read=3
+Planning:
+  Buffers: shared hit=70 read=5
+Planning Time: 4.302 ms
+Execution Time: 1.091 ms
+
+## Table release FK check: qr_orders
+Limit (actual rows=0 loops=1)
+  Buffers: shared hit=3
+  InitPlan 1 (returns $0)
+    ->  Limit (actual rows=1 loops=1)
+          Buffers: shared hit=1
+          ->  Seq Scan on table_sessions (actual rows=1 loops=1)
+                Buffers: shared hit=1
+  ->  Index Only Scan using qr_orders_table_session_idx on qr_orders (actual rows=0 loops=1)
+        Index Cond: (table_session_id = $0)
+        Heap Fetches: 0
+        Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=93 read=8
+Planning Time: 11.237 ms
+Execution Time: 0.049 ms
+
+## Phone search (digits 98765), 7-day window
+Nested Loop (actual rows=2 loops=1)
+  Buffers: shared hit=39562 read=43
+  CTE m
+    ->  Index Scan using bills_created_idx on bills b_1 (actual rows=2 loops=1)
+          Index Cond: (created_at >= (now() - '7 days'::interval))
+          Filter: ((search_tokens @> '{98765}'::text[]) OR ((customer_phone <> '-'::text) AND (regexp_replace(COALESCE(customer_phone, ''::text), 'D'::text, ''::text, 'g'::text) ~~ '%98765%'::text)))
+          Rows Removed by Filter: 41846
+          Buffers: shared hit=39551 read=42
+  ->  Limit (actual rows=2 loops=1)
+        Buffers: shared hit=39554 read=42
+        ->  Sort (actual rows=2 loops=1)
+              Sort Key: m.created_at DESC, m.id DESC
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=39554 read=42
+              ->  CTE Scan on m (actual rows=2 loops=1)
+                    Buffers: shared hit=39551 read=42
+  ->  Index Only Scan using bills_pkey on bills b (actual rows=1 loops=2)
+        Index Cond: (id = m.id)
+        Heap Fetches: 0
+        Buffers: shared hit=8 read=1
+Planning:
+  Buffers: shared hit=55 read=9
+Planning Time: 2.356 ms
+Execution Time: 80.691 ms
+
+## Phone search, all history
+Nested Loop (actual rows=26 loops=1)
+  Buffers: shared hit=97840 read=237805
+  CTE m
+    ->  Gather (actual rows=212 loops=1)
+          Workers Planned: 2
+          Workers Launched: 2
+          Buffers: shared hit=97748 read=237790
+          ->  Parallel Seq Scan on bills b_1 (actual rows=71 loops=3)
+                Filter: ((search_tokens @> '{98765}'::text[]) OR ((customer_phone <> '-'::text) AND (regexp_replace(COALESCE(customer_phone, ''::text), 'D'::text, ''::text, 'g'::text) ~~ '%98765%'::text)))
+                Rows Removed by Filter: 1222244
+                Buffers: shared hit=97748 read=237790
+  ->  Limit (actual rows=26 loops=1)
+        Buffers: shared hit=97748 read=237790
+        ->  Sort (actual rows=26 loops=1)
+              Sort Key: m.created_at DESC, m.id DESC
+              Sort Method: top-N heapsort  Memory: 28kB
+              Buffers: shared hit=97748 read=237790
+              ->  CTE Scan on m (actual rows=212 loops=1)
+                    Buffers: shared hit=97748 read=237790
+  ->  Index Only Scan using bills_pkey on bills b (actual rows=1 loops=26)
+        Index Cond: (id = m.id)
+        Heap Fetches: 0
+        Buffers: shared hit=92 read=15
+Planning:
+  Buffers: shared hit=2
+Planning Time: 0.269 ms
+Execution Time: 1813.230 ms
+
+## Rare-term search, all history
+Nested Loop (actual rows=0 loops=1)
+  Buffers: shared hit=8 read=5
+  CTE m
+    ->  Bitmap Heap Scan on bills b_1 (actual rows=0 loops=1)
+          Recheck Cond: (search_tokens @> '{meera,iyer}'::text[])
+          Buffers: shared hit=8 read=5
+          ->  Bitmap Index Scan on bills_search_tokens_gin_idx (actual rows=0 loops=1)
+                Index Cond: (search_tokens @> '{meera,iyer}'::text[])
+                Buffers: shared hit=8 read=5
+  ->  Limit (actual rows=0 loops=1)
+        Buffers: shared hit=8 read=5
+        ->  Sort (actual rows=0 loops=1)
+              Sort Key: m.created_at DESC, m.id DESC
+              Sort Method: quicksort  Memory: 25kB
+              Buffers: shared hit=8 read=5
+              ->  CTE Scan on m (actual rows=0 loops=1)
+                    Buffers: shared hit=8 read=5
+  ->  Index Only Scan using bills_pkey on bills b (never executed)
+        Index Cond: (id = m.id)
+        Heap Fetches: 0
+Planning:
+  Buffers: shared hit=1
+Planning Time: 0.224 ms
+Execution Time: 3.766 ms
+
+## History page 1 (no count)
+Limit (actual rows=26 loops=1)
+  Buffers: shared hit=21
+  ->  Incremental Sort (actual rows=26 loops=1)
+        Sort Key: b.created_at DESC, b.id DESC
+        Presorted Key: b.created_at
+        Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 28kB  Peak Memory: 28kB
+        Buffers: shared hit=21
+        ->  Index Scan using bills_created_idx on bills b (actual rows=28 loops=1)
+              Buffers: shared hit=18
+Planning:
+  Buffers: shared hit=30 read=4
+Planning Time: 2.876 ms
+Execution Time: 0.068 ms

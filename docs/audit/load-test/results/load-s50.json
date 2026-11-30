@@ -1,0 +1,208 @@
+{
+  "label": "s50",
+  "sessions": 50,
+  "seconds": 330,
+  "thinkScale": 1,
+  "mix": {
+    "counterCashier": 10,
+    "waiter": 15,
+    "qrGuest": 15,
+    "cafeCashier": 3,
+    "reception": 2,
+    "kitchenCook": 2,
+    "managerUser": 3
+  },
+  "requests": 1451,
+  "rps": 4.4,
+  "errors": 0,
+  "errorRate": 0,
+  "ordersCompleted": 347,
+  "ordersPerMin": 63.1,
+  "wsMessages": 2787,
+  "wsSockets": 35,
+  "ops": [
+    {
+      "op": "bill.create.ALCOHOL",
+      "n": 50,
+      "rps": 0.15,
+      "p50": 14,
+      "p95": 89,
+      "p99": 1039,
+      "max": 1039
+    },
+    {
+      "op": "bill.create.CAFE",
+      "n": 52,
+      "rps": 0.16,
+      "p50": 14,
+      "p95": 252,
+      "p99": 474,
+      "max": 474
+    },
+    {
+      "op": "bill.create.FOOD",
+      "n": 171,
+      "rps": 0.52,
+      "p50": 15,
+      "p95": 46,
+      "p99": 98,
+      "max": 602
+    },
+    {
+      "op": "dashboard.get",
+      "n": 48,
+      "rps": 0.15,
+      "p50": 8,
+      "p95": 23,
+      "p99": 45,
+      "max": 45
+    },
+    {
+      "op": "history.page",
+      "n": 48,
+      "rps": 0.15,
+      "p50": 261,
+      "p95": 581,
+      "p99": 748,
+      "max": 748
+    },
+    {
+      "op": "history.search",
+      "n": 48,
+      "rps": 0.15,
+      "p50": 3625,
+      "p95": 10665,
+      "p99": 11374,
+      "max": 11374
+    },
+    {
+      "op": "kitchen.advance",
+      "n": 172,
+      "rps": 0.52,
+      "p50": 10,
+      "p95": 32,
+      "p99": 211,
+      "max": 1365
+    },
+    {
+      "op": "kitchen.list",
+      "n": 115,
+      "rps": 0.35,
+      "p50": 6,
+      "p95": 28,
+      "p99": 48,
+      "max": 376
+    },
+    {
+      "op": "qr.accept",
+      "n": 58,
+      "rps": 0.18,
+      "p50": 13,
+      "p95": 63,
+      "p99": 134,
+      "max": 134
+    },
+    {
+      "op": "qr.board",
+      "n": 119,
+      "rps": 0.36,
+      "p50": 9,
+      "p95": 24,
+      "p99": 32,
+      "max": 184
+    },
+    {
+      "op": "qr.menu",
+      "n": 61,
+      "rps": 0.18,
+      "p50": 12,
+      "p95": 30,
+      "p99": 112,
+      "max": 112
+    },
+    {
+      "op": "qr.order",
+      "n": 60,
+      "rps": 0.18,
+      "p50": 15,
+      "p95": 32,
+      "p99": 117,
+      "max": 117
+    },
+    {
+      "op": "qr.poll",
+      "n": 171,
+      "rps": 0.52,
+      "p50": 4,
+      "p95": 10,
+      "p99": 473,
+      "max": 584
+    },
+    {
+      "op": "report.export2days",
+      "n": 2,
+      "rps": 0.01,
+      "p50": 1554,
+      "p95": 1554,
+      "p99": 1554,
+      "max": 1554
+    },
+    {
+      "op": "table.open",
+      "n": 59,
+      "rps": 0.18,
+      "p50": 17,
+      "p95": 46,
+      "p99": 663,
+      "max": 663
+    },
+    {
+      "op": "table.save",
+      "n": 107,
+      "rps": 0.32,
+      "p50": 11,
+      "p95": 26,
+      "p99": 28,
+      "max": 30
+    },
+    {
+      "op": "table.settle",
+      "n": 53,
+      "rps": 0.16,
+      "p50": 16,
+      "p95": 42,
+      "p99": 334,
+      "max": 334
+    },
+    {
+      "op": "tables.list",
+      "n": 57,
+      "rps": 0.17,
+      "p50": 10,
+      "p95": 20,
+      "p99": 25,
+      "max": 25
+    }
+  ],
+  "errorSamples": {},
+  "resources": {
+    "note": "CPU % of ONE core (100 = one full core); machine has 20 logical cores",
+    "server_cpu_avg": 4.8,
+    "server_cpu_peak": 92.6,
+    "server_ram_peak_mb": 181.6,
+    "pg_cpu_avg": 135.8,
+    "pg_cpu_peak": 792.1,
+    "pg_ram_peak_mb": 2499.3,
+    "pg_procs_peak": 27
+  },
+  "db": {
+    "xact_commit": 7566,
+    "xact_rollback": 2,
+    "blks_read": 81649889,
+    "blks_hit": 56765340,
+    "deadlocks": 0,
+    "tup_inserted": 946,
+    "tps": 22.9,
+    "cache_hit_pct": 41.01
+  }
+}

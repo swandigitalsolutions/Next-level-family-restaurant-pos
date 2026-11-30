@@ -1,0 +1,533 @@
+/* Shared primitives. Sized for thumbs and wet hands. */
+
+/* buttons */
+.ui-btn {
+  position: relative;
+  min-height: var(--tap);
+  padding: 0 18px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  font-weight: 650;
+  font-size: 0.93rem;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  isolation: isolate;
+  transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out), box-shadow var(--t-base) var(--ease-out),
+    transform var(--t-fast) var(--ease-out);
+}
+/* Every button answers the finger immediately — see motion.css rule 3. */
+.ui-btn:not(:disabled):active {
+  transform: translateY(1px) scale(0.985);
+}
+.ui-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ui-btn.is-block {
+  width: 100%;
+}
+.ui-btn.is-large {
+  min-height: var(--tap-lg);
+  font-size: 1rem;
+  border-radius: var(--r-lg);
+}
+.ui-btn-primary {
+  background: var(--wash-accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+/* The sheen sits above the gradient and fades in on hover, so the gradient
+   itself never has to be re-declared per state. */
+.ui-btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0));
+  opacity: 0;
+  transition: opacity var(--t-base) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ui-btn-primary:not(:disabled):hover {
+    box-shadow: var(--glow-accent);
+    transform: translateY(-1px);
+  }
+  .ui-btn-primary:not(:disabled):hover::after {
+    opacity: 1;
+  }
+  .ui-btn-secondary:not(:disabled):hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .ui-btn-danger:not(:disabled):hover {
+    background: var(--danger);
+    color: var(--on-accent);
+  }
+  .ui-btn-ghost:not(:disabled):hover {
+    background: var(--surface-dim);
+    color: var(--text);
+  }
+}
+.ui-btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: var(--shadow-xs);
+}
+.ui-btn-danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.ui-btn-ghost {
+  background: transparent;
+  color: var(--text-soft);
+  border-color: transparent;
+}
+
+/* card */
+.ui-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out),
+    transform var(--t-base) var(--ease-out);
+}
+/* A one-pixel highlight along the top edge. Reads as a lit surface in light
+   mode and as a raised bevel in dark, which is what stops dark cards looking
+   like flat holes. */
+.ui-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+/* Read by screen readers, not drawn: a page heading for screens whose design
+   has no visible title (dashboard, kitchen display). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* sheet */
+.ui-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(9, 13, 18, 0.62);
+  backdrop-filter: blur(6px) saturate(120%);
+  -webkit-backdrop-filter: blur(6px) saturate(120%);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: m-fade var(--t-base) var(--ease-out);
+}
+.ui-sheet {
+  position: relative;
+  width: 100%;
+  max-width: 600px;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--shadow-xl);
+  animation: ui-up 320ms var(--ease-out);
+}
+/* The grab handle. Purely an affordance — the sheet is closed by the X or the
+   backdrop, but without it a bottom sheet reads as a stuck panel. */
+.ui-sheet::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 38px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--border);
+}
+@keyframes ui-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (min-width: 720px) {
+  .ui-backdrop {
+    align-items: center;
+  }
+  .ui-sheet {
+    border: 1px solid var(--border);
+    border-radius: var(--r-xl);
+    animation-name: ui-zoom;
+  }
+  /* No grab handle once it is a centred dialog rather than a bottom sheet. */
+  .ui-sheet::before {
+    display: none;
+  }
+  @keyframes ui-zoom {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.985);
+    }
+  }
+}
+.ui-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 18px 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.ui-sheet-head h2 {
+  font-size: 1.2rem;
+}
+.ui-sheet-head p {
+  margin: 3px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-soft);
+}
+.ui-sheet-close {
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--surface-dim);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out),
+    transform var(--t-fast) var(--ease-out);
+}
+.ui-sheet-close:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+  transform: rotate(90deg);
+}
+.ui-sheet-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ui-sheet-foot {
+  padding: 14px 18px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface-dim);
+  display: flex;
+  gap: 10px;
+}
+.ui-sheet-foot .ui-btn {
+  flex: 1;
+}
+
+/* fields */
+.ui-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ui-field-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.ui-field-hint {
+  font-size: 0.78rem;
+  color: var(--text-faint);
+}
+.ui-field-error {
+  font-size: 0.78rem;
+  color: var(--danger);
+  font-weight: 600;
+}
+.ui-input {
+  min-height: var(--tap-lg);
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-dim);
+  color: var(--text);
+  padding: 0 14px;
+  font: inherit;
+  font-size: 1rem;
+  transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out),
+    box-shadow var(--t-fast) var(--ease-out);
+}
+.ui-input::placeholder {
+  color: var(--text-faint);
+}
+/* :focus, not :focus-within/:focus-visible — a text field should show focus
+   when tapped, and a tap does not raise :focus-visible on every browser. */
+.ui-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+textarea.ui-input {
+  min-height: 84px;
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+/* stepper */
+.ui-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+.ui-stepper button {
+  width: var(--tap);
+  height: var(--tap);
+  border: 0;
+  background: transparent;
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--text);
+  transition: background var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.ui-stepper button:not(:disabled):active {
+  transform: scale(0.88);
+  background: var(--accent-soft);
+}
+.ui-stepper button:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+.ui-stepper button:not(:disabled):hover {
+  background: var(--surface-dim);
+}
+.ui-stepper span {
+  min-width: 2.4ch;
+  text-align: center;
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+/* pills */
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ui-pill-neutral {
+  background: var(--surface-dim);
+  color: var(--text-soft);
+}
+.ui-pill-new {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.ui-pill-working {
+  background: var(--warn);
+  color: var(--text);
+}
+.ui-pill-ready {
+  background: var(--ok);
+  color: #fff;
+}
+.ui-pill-done {
+  background: var(--surface-dim);
+  color: var(--text-faint);
+}
+.ui-pill-danger {
+  background: var(--accent-press);
+  color: var(--on-accent);
+}
+.ui-pill-warn {
+  background: var(--warn);
+  color: var(--text);
+}
+
+/* states */
+.ui-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 44px 20px;
+  text-align: center;
+  color: var(--text-soft);
+}
+.ui-empty-icon {
+  font-size: 2rem;
+  opacity: 0.55;
+}
+.ui-empty strong {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  color: var(--text);
+}
+.ui-empty span {
+  font-size: 0.86rem;
+  max-width: 34ch;
+}
+
+.ui-spinner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 30px;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+}
+.ui-spinner-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: ui-spin 0.7s linear infinite;
+}
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Themed, not hardcoded: a sunflower banner with near-black text is unreadable
+   on a dark surface. */
+.ui-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--warn-soft);
+  color: var(--text);
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  font-size: 0.88rem;
+  animation: m-rise var(--t-base) var(--ease-out);
+}
+
+.ui-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 80;
+  padding: 13px 20px;
+  border-radius: var(--r-pill);
+  font-size: 0.9rem;
+  font-weight: 650;
+  box-shadow: var(--shadow-lg);
+  animation: ui-toast-in 300ms var(--ease-spring);
+  max-width: calc(100vw - 32px);
+}
+.ui-toast-ok {
+  background: var(--ok);
+  color: #fff;
+}
+.ui-toast-error {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+@keyframes ui-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px) scale(0.94);
+  }
+}
+
+/* segmented filter */
+.ui-seg {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.ui-seg::-webkit-scrollbar {
+  display: none;
+}
+.ui-seg button {
+  flex: none;
+  min-height: var(--tap);
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-weight: 650;
+  font-size: 0.86rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  scroll-snap-align: start;
+  transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out),
+    color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out),
+    box-shadow var(--t-base) var(--ease-out);
+}
+.ui-seg button:active {
+  transform: scale(0.96);
+}
+.ui-seg button.is-active {
+  background: var(--wash-accent);
+  border-color: transparent;
+  color: var(--on-accent);
+  box-shadow: var(--glow-accent);
+}
+.ui-seg em {
+  font-style: normal;
+  font-size: 0.76rem;
+  background: rgba(0, 0, 0, 0.14);
+  border-radius: var(--r-pill);
+  padding: 1px 6px;
+}
+.ui-seg button.is-active em {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* QR */
+.qr-code svg { width: 100%; height: 100%; display: block; }
+.qr-placeholder { background: var(--surface-dim); border-radius: var(--r-sm); }
+.qr-fallback { font-size: .78rem; color: var(--text-soft); word-break: break-all; }

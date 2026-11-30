@@ -1,0 +1,174 @@
+/*
+ * The printed bill.
+ *
+ * Deliberately theme-independent: black on white, always. Thermal paper has no
+ * dark mode, and a receipt rendered in dark-theme colours prints as a solid
+ * black rectangle that empties the printer.
+ *
+ * The receipt is hidden on screen and only exists on paper — the on-screen
+ * bill sheet is a separate, themed thing.
+ */
+
+/* Laid out but invisible on screen, not display:none — PrintArea measures each
+   receipt to size its printed page. Fixed and hidden, so it never adds scroll
+   or catches a tap. */
+.print-area {
+  position: fixed;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.receipt {
+  /* 80mm roll minus the printer's own margins. */
+  width: 72mm;
+  margin: 0 auto;
+  padding: 2mm 0 6mm;
+  color: #000;
+  background: #fff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  break-inside: avoid;
+}
+/* Each bill starts a new page — a settled mixed table prints FOOD and ALC as
+   two separate receipts, not one continuous strip. */
+.receipt + .receipt {
+  break-before: page;
+}
+
+.receipt-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed #000;
+}
+.receipt-name {
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.receipt-gstin {
+  font-size: 9px;
+}
+.receipt-kind {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.receipt-no {
+  font-size: 12px;
+  font-weight: 700;
+}
+.receipt-when {
+  font-size: 10px;
+}
+
+.receipt-mark {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+/* Solid black-bordered box: survives a faded roll and a quick glance. */
+.receipt-cancelled {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 5px 4px;
+  border: 2px solid #000;
+  font-size: 10.5px;
+}
+.receipt-cancelled strong {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.receipt-meta {
+  padding: 6px 0;
+  font-size: 10.5px;
+  border-bottom: 1px dashed #000;
+}
+
+.receipt-items {
+  padding: 6px 0;
+}
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.receipt-item {
+  /* The dish name wraps; the amount never does. */
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.receipt-qty {
+  white-space: nowrap;
+}
+
+.receipt-totals {
+  padding-top: 6px;
+  border-top: 1px dashed #000;
+}
+.receipt-grand {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #000;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.receipt-foot {
+  margin-top: 10px;
+  text-align: center;
+  font-size: 10px;
+}
+
+/*
+ * Printing.
+ *
+ * Everything in the app is hidden and the receipt alone is shown. Without
+ * this, window.print() prints a screenshot of the till — navigation, buttons
+ * and all — which is what the React rewrite was doing before.
+ */
+@media print {
+  /* Page size is set per receipt by PrintArea (a named page exactly as long as
+     the bill). No global `size` here: this stylesheet is in the one bundle, and
+     the Tables screen's QR cards print on ordinary A4. */
+
+  /* Hide the app without unmounting it: display:none on #root would tear down
+     React state mid-print on some browsers.
+     Scoped to "a receipt is actually mounted": this stylesheet is part of the
+     one global bundle, so an unscoped rule also hid the app for every OTHER
+     window.print() in the POS — the Tables screen's QR-code sheet printed a
+     blank page, because it has no .print-area to fall back on. */
+  body:has(> .print-area) > *:not(.print-area) {
+    display: none !important;
+  }
+
+  .print-area {
+    display: block !important;
+    position: static;
+    visibility: visible;
+    z-index: auto;
+  }
+
+  body {
+    background: #fff !important;
+    /* Colour management off — a thermal printer is monochrome and dithering a
+       tinted background wastes the roll. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

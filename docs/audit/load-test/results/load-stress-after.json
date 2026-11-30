@@ -1,0 +1,297 @@
+{
+  "label": "stressfinal",
+  "sessions": 100,
+  "seconds": 128,
+  "thinkScale": 0.1,
+  "mix": {
+    "counterCashier": 20,
+    "waiter": 30,
+    "qrGuest": 30,
+    "cafeCashier": 6,
+    "reception": 4,
+    "kitchenCook": 4,
+    "managerUser": 6
+  },
+  "requests": 11240,
+  "rps": 87.9,
+  "errors": 13,
+  "errorRate": 0.12,
+  "ordersCompleted": 2432,
+  "ordersPerMin": 1141.5,
+  "wsMessages": 39729,
+  "wsSockets": 70,
+  "ops": [
+    {
+      "op": "bill.create.ALCOHOL",
+      "n": 377,
+      "rps": 2.95,
+      "p50": 45,
+      "p95": 513,
+      "p99": 756,
+      "max": 920
+    },
+    {
+      "op": "bill.create.CAFE",
+      "n": 377,
+      "rps": 2.95,
+      "p50": 30,
+      "p95": 389,
+      "p99": 654,
+      "max": 1022
+    },
+    {
+      "op": "bill.create.FOOD",
+      "n": 1126,
+      "rps": 8.81,
+      "p50": 39,
+      "p95": 601,
+      "p99": 823,
+      "max": 1076
+    },
+    {
+      "op": "dashboard.get",
+      "n": 373,
+      "rps": 2.92,
+      "p50": 14,
+      "p95": 141,
+      "p99": 199,
+      "max": 299
+    },
+    {
+      "op": "history.page",
+      "n": 373,
+      "rps": 2.92,
+      "p50": 14,
+      "p95": 144,
+      "p99": 223,
+      "max": 239
+    },
+    {
+      "op": "history.search",
+      "n": 373,
+      "rps": 2.92,
+      "p50": 90,
+      "p95": 790,
+      "p99": 921,
+      "max": 1135
+    },
+    {
+      "op": "kitchen.advance",
+      "n": 1993,
+      "rps": 15.59,
+      "p50": 14,
+      "p95": 177,
+      "p99": 358,
+      "max": 503
+    },
+    {
+      "op": "kitchen.list",
+      "n": 697,
+      "rps": 5.45,
+      "p50": 12,
+      "p95": 161,
+      "p99": 223,
+      "max": 305
+    },
+    {
+      "op": "qr.accept",
+      "n": 835,
+      "rps": 6.53,
+      "p50": 42,
+      "p95": 279,
+      "p99": 452,
+      "max": 717
+    },
+    {
+      "op": "qr.board",
+      "n": 710,
+      "rps": 5.55,
+      "p50": 45,
+      "p95": 165,
+      "p99": 240,
+      "max": 318
+    },
+    {
+      "op": "qr.menu",
+      "n": 415,
+      "rps": 3.25,
+      "p50": 17,
+      "p95": 132,
+      "p99": 203,
+      "max": 292
+    },
+    {
+      "op": "qr.order",
+      "n": 415,
+      "rps": 3.25,
+      "p50": 37,
+      "p95": 445,
+      "p99": 623,
+      "max": 897
+    },
+    {
+      "op": "qr.poll",
+      "n": 1212,
+      "rps": 9.48,
+      "p50": 8,
+      "p95": 87,
+      "p99": 138,
+      "max": 209
+    },
+    {
+      "op": "report.export2days",
+      "n": 28,
+      "rps": 0.22,
+      "p50": 853,
+      "p95": 999,
+      "p99": 1144,
+      "max": 1144
+    },
+    {
+      "op": "table.open",
+      "n": 378,
+      "rps": 2.96,
+      "p50": 29,
+      "p95": 325,
+      "p99": 472,
+      "max": 556
+    },
+    {
+      "op": "table.save",
+      "n": 745,
+      "rps": 5.83,
+      "p50": 20,
+      "p95": 273,
+      "p99": 425,
+      "max": 711
+    },
+    {
+      "op": "table.settle",
+      "n": 378,
+      "rps": 2.96,
+      "p50": 43,
+      "p95": 637,
+      "p99": 894,
+      "max": 1136
+    },
+    {
+      "op": "tables.list",
+      "n": 435,
+      "rps": 3.4,
+      "p50": 10,
+      "p95": 96,
+      "p99": 189,
+      "max": 272
+    }
+  ],
+  "errorSamples": {
+    "kitchen.advance: 409 Cannot move a ticket from DONE to READY": 4,
+    "kitchen.advance: 409 Cannot move a ticket from READY to PREPARING": 9
+  },
+  "resources": {
+    "note": "CPU % of ONE core (100 = one full core); machine has 20 logical cores",
+    "server_cpu_avg": 67.9,
+    "server_cpu_peak": 93.5,
+    "server_ram_peak_mb": 253.5,
+    "pg_cpu_avg": 141,
+    "pg_cpu_peak": 218.7,
+    "pg_ram_peak_mb": 8128.3,
+    "pg_procs_peak": 26
+  },
+  "db": {
+    "xact_commit": 32554,
+    "xact_rollback": 441,
+    "blks_read": 1880,
+    "blks_hit": 28349920,
+    "deadlocks": 0,
+    "tup_inserted": 6384,
+    "tps": 254.3,
+    "cache_hit_pct": 99.99
+  },
+  "topQueries": [
+    {
+      "calls": "2848",
+      "total_ms": "62608",
+      "mean_ms": "21.98",
+      "max_ms": "1072.0",
+      "q": "SELECT value FROM counters WHERE name = $1 FOR UPDATE"
+    },
+    {
+      "calls": "483",
+      "total_ms": "49169",
+      "mean_ms": "101.80",
+      "max_ms": "185.1",
+      "q": "SELECT date_key, item->>$2 AS name, coalesce(sum((item->>$3)::numeric), $4) AS qty, coalesce(sum(round((item->"
+    },
+    {
+      "calls": "166",
+      "total_ms": "23026",
+      "mean_ms": "138.71",
+      "max_ms": "484.6",
+      "q": "WITH m AS MATERIALIZED (SELECT b.id, b.created_at FROM bills b WHERE b.search_tokens @> $1::text[] AND b.creat"
+    },
+    {
+      "calls": "498",
+      "total_ms": "22175",
+      "mean_ms": "44.53",
+      "max_ms": "230.7",
+      "q": "WITH m AS MATERIALIZED (SELECT b.id, b.created_at FROM bills b WHERE b.search_tokens @> $1::text[] AND b.creat"
+    },
+    {
+      "calls": "2258",
+      "total_ms": "19468",
+      "mean_ms": "8.62",
+      "max_ms": "891.8",
+      "q": "SELECT id, stock_qty FROM catalog WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE"
+    },
+    {
+      "calls": "373",
+      "total_ms": "15651",
+      "mean_ms": "41.96",
+      "max_ms": "110.0",
+      "q": "WITH m AS MATERIALIZED (SELECT b.id, b.created_at FROM bills b WHERE b.search_tokens @> $1::text[] AND b.creat"
+    },
+    {
+      "calls": "483",
+      "total_ms": "11998",
+      "mean_ms": "24.84",
+      "max_ms": "45.8",
+      "q": "SELECT date_key, type AS k, count(*)::int AS n, coalesce(sum(round(grand_total * $2)), $3)::bigint AS paise FR"
+    },
+    {
+      "calls": "483",
+      "total_ms": "11205",
+      "mean_ms": "23.20",
+      "max_ms": "40.8",
+      "q": "SELECT date_key, payment_method AS k, count(*)::int AS n, coalesce(sum(round(grand_total * $2)), $3)::bigint A"
+    },
+    {
+      "calls": "483",
+      "total_ms": "10771",
+      "mean_ms": "22.30",
+      "max_ms": "41.9",
+      "q": "SELECT date_key, hour AS k, count(*)::int AS n, coalesce(sum(round(grand_total * $2)), $3)::bigint AS paise FR"
+    },
+    {
+      "calls": "710",
+      "total_ms": "8350",
+      "mean_ms": "11.76",
+      "max_ms": "93.0",
+      "q": "SELECT * FROM qr_orders WHERE date_key = $1 ORDER BY created_at DESC LIMIT $2"
+    },
+    {
+      "calls": "483",
+      "total_ms": "5546",
+      "mean_ms": "11.48",
+      "max_ms": "147.4",
+      "q": "SELECT date_key, by_type, by_payment, by_hour, items, voids FROM stats_day_cache WHERE date_key = ANY($1::text"
+    },
+    {
+      "calls": "411",
+      "total_ms": "2858",
+      "mean_ms": "6.95",
+      "max_ms": "15.7",
+      "q": "SELECT b.type, b.bill_no, b.created_at, b.created_at::text AS cursor_ts, b.id, b.customer_name, b.customer_pho"
+    }
+  ]
+}
