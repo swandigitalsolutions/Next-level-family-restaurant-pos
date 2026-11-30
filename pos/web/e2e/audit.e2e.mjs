@@ -33,7 +33,7 @@ const OUT = process.env.OUT || "e2e-out";
 const FILTER = process.argv[2] || "";
 mkdirSync(OUT, { recursive: true });
 
-const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook123", cafe: "cafe123", owner: "owner123" };
+const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234", owner: "owner123" };
 const DESKTOP = { width: 1366, height: 768 };
 
 /* ── API helpers ─────────────────────────────────────────────────────── */
