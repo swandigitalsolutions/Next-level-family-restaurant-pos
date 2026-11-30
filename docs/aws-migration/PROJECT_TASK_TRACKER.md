@@ -31,7 +31,7 @@ Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migr
 | M-04 | Review + merge branches, resolve conflicts | MGR | P0 | agents | NOT STARTED | 0 | | — | |
 | M-05 | Full regression on integrated main | MGR+QA | P0 | M-04 | NOT STARTED | 0 | | — | |
 | M-06 | FEATURE_MIGRATION_REPORT, FINAL_PROJECT_REPORT, release decision | MGR | P0 | all | NOT STARTED | 0 | n/a | — | |
-| TST-01 | Exploratory browser pass of staff and guest flows at 360/768/1024/1440 px (separate tester session, read-only, reports to the Manager) | Tester | P1 | — | IN PROGRESS | 50 | | — | |
+| TST-01 | Exploratory browser pass of staff and guest flows at 360/768/1024/1440 px (separate tester session, read-only, reports to the Manager) | Tester | P1 | — | COMPLETED | 100 | | — | |
 
 ## Log
 - 30 Nov: baseline commit; plan D1–D16 decided; worktrees `wt/mig`, `wt/qa`, `wt/sec` created; the MIG, QA and SEC agents launched in parallel; an external tester session assigned TST-01.
@@ -53,3 +53,11 @@ Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migr
 | T-08 | Low | Table/category creation not audited | Audit create/update/delete | SEC | IN PROGRESS |
 | T-09 | Low | Admin nav unusable at 360 px | Scroll affordance or "More" menu, ≥ 44 px targets | QA | IN PROGRESS |
 | T-10 | Nit | Password field accessible name includes the toggle | Move the toggle out of the label | QA | IN PROGRESS |
+| T-11 | Medium | The reception (billing) QR board doesn't update live after accept/kitchen status changes (broadcast on `kitchen` only) | Also broadcast the status update on `live_orders`/`website_orders`, without a ring | MIG | IN PROGRESS |
+| T-12 | Medium | The guest cart total omits the 18% alcohol tax (₹730 shown, ₹775 stored) | Show the tax line; the total equals the server's, via a shared helper | QA | IN PROGRESS |
+| T-13 | — | Alcohol ordered by QR lands on the cook's kitchen ticket | Keep the existing behaviour; backlog: label as BAR or route to the bar; owner decision | — | BACKLOG |
+| T-14 | Low | The kitchen role receives catalog prices via `queries.listCatalogItems` | 403, or strip money fields for kitchen; check the other queries | SEC | IN PROGRESS |
+| T-15 | — | Table orders entered on the food till create no kitchen ticket | Existing design (the kitchen display is for QR/website orders); backlog; owner to confirm | — | BACKLOG |
+| T-16 | Low | The dashboard shows junk payment methods from T-03 | Closed by the T-03 fix; no production data to clean | SEC | COMPLETED (via T-03) |
+
+TST-01 passed areas (report 2/2): QR guest→reception ring→kitchen ring→status back to the guest; kitchen never shows money on screen; cafe till; manager void (audit, 409 on repeat, 403 for others); dashboard equals the DB exactly after voids; owner read-only (7 write calls → 403).
