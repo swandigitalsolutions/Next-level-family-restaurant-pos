@@ -55,7 +55,7 @@ SQL
 log "pg_restore $(pg_restore --version | awk '{print $3}')"
 # Extensions first, as their own statements, so a managed server's
 # allow-listed extensions are created by the master user before the data.
-pg_restore --list "$DUMP" | awk '/ EXTENSION / {print $6}' | sort -u | while read -r ext; do
+pg_restore --list "$DUMP" | awk '$4 == "EXTENSION" {print $6}' | sort -u | while read -r ext; do
   [ -n "$ext" ] && psql "$TARGET_URL" -X -q -c "CREATE EXTENSION IF NOT EXISTS \"$ext\"" || true
 done
 pg_restore --dbname="$TARGET_URL" --no-owner --single-transaction --exit-on-error \
