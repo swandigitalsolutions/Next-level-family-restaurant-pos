@@ -143,6 +143,54 @@ describe("guest QR menu", () => {
     expect(screen.getAllByRole("button", { name: /^add$/i })).toHaveLength(1);
   });
 
+  /* T-12: the guest is shown exactly what the server stores. The tester's
+     cart: 2 × Achari Chicken Tikka (200) + Veg Roll (80) + Kingfisher Premium
+     (250, 18% tax) = 730.00 before tax, 45.00 tax on the beer, 775.00 total —
+     the amount on QR-000003 and on reception's card. */
+  test("T-12 the guest cart shows the subtotal, the alcohol tax and the total the server will store", async () => {
+    const barMenu = {
+      ...menu,
+      categories: [
+        {
+          category: "Starters",
+          items: [
+            { id: "f1", kind: "food", name: "Achari Chicken Tikka", price: 200, tax_rate: 0, brand: null, bottle_size: null, image_url: null, available: true },
+            { id: "f2", kind: "food", name: "Veg Roll", price: 80, tax_rate: 0, brand: null, bottle_size: null, image_url: null, available: true },
+          ],
+        },
+        {
+          category: "Beer",
+          items: [{ id: "a1", kind: "alcohol", name: "Kingfisher Premium", price: 250, tax_rate: 18, brand: null, bottle_size: "650ml", image_url: null, available: true }],
+        },
+      ],
+    };
+    mockFetch(() => ({ ok: true, body: { data: barMenu } }));
+    renderScreen(<GuestMenuScreen />, "/menu/tok");
+    await screen.findByText("Achari Chicken Tikka");
+    // Each Add turns into a stepper once used, so always take the first one left.
+    for (let i = 0; i < 3; i++) await userEvent.click(screen.getAllByRole("button", { name: /^add$/i })[0]);
+    const tikka = screen.getByRole("group", { name: /quantity of achari chicken tikka/i });
+    await userEvent.click(within(tikka).getByRole("button", { name: /one more/i }));
+
+    await userEvent.click(screen.getByRole("button", { name: /view order/i }));
+    const totals = await screen.findByRole("list", { name: /order total/i });
+    expect(within(totals).getByText("₹730.00")).toBeInTheDocument();
+    expect(within(totals).getByText(/tax on alcohol/i)).toBeInTheDocument();
+    expect(within(totals).getByText("₹45.00")).toBeInTheDocument();
+    expect(within(totals).getByText("₹775.00")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /place order · ₹775\.00/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /view order/i })).toHaveTextContent("₹775.00");
+  });
+
+  test("a food-only guest cart shows no tax line", async () => {
+    mockFetch(() => ({ ok: true, body: { data: menu } }));
+    renderScreen(<GuestMenuScreen />, "/menu/tok");
+    await userEvent.click(await screen.findByRole("button", { name: /^add$/i }));
+    await userEvent.click(screen.getByRole("button", { name: /view order/i }));
+    expect(screen.queryByText(/tax on alcohol/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /place order · ₹120\.00/i })).toBeInTheDocument();
+  });
+
   test("placing an order posts the cart and then tracks it", async () => {
     const calls: string[] = [];
     mockFetch((url) => {

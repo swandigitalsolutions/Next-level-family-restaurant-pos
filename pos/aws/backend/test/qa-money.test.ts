@@ -48,13 +48,26 @@ async function tableWith(cashier: Awaited<ReturnType<typeof as>>, tableNo: strin
   return sessionId;
 }
 
-/** The integrity tool's rule, applied to a stored bill row. */
+/** Half-up tax on an integer paise amount, exact (no binary-float drift at .005). */
+const taxPaise = (taxable: number, rate: number) => Math.round((taxable * Math.round(rate * 1000)) / 100000);
+
+/**
+ * The integrity rule for a stored bill row (T-06, CGST Act s.15(3)(a)):
+ * an ALC bill's discount is spread over its lines, each line is taxed on
+ * (line total − its share of the discount), rounded per line, and the
+ * shares add up to exactly the bill's discount.
+ */
 function assertBillInvariants(b: any) {
   const items: any[] = b.items;
   const lineSum = items.reduce((s, i) => s + paise(i.lineTotal), 0);
-  const lineTax = items.reduce((s, i) => s + Math.round(paise(i.lineTotal) * Number(i.taxRate || 0) / 100), 0);
   assert.equal(paise(b.subtotal), lineSum, `${b.bill_no}: subtotal = Σ lines`);
-  assert.equal(paise(b.tax), lineTax, `${b.bill_no}: tax = Σ per-line tax (db-integrity rule)`);
+  if (b.type === "ALCOHOL") {
+    const shares = items.map((i) => paise(i.discount ?? 0));
+    assert.equal(shares.reduce((s, x) => s + x, 0), paise(b.discount), `${b.bill_no}: line discounts add up to the bill discount`);
+    items.forEach((i, k) => assert.ok(shares[k] >= 0 && shares[k] <= paise(i.lineTotal), `${b.bill_no}: line ${k} share within its line`));
+    const lineTax = items.reduce((s, i, k) => s + taxPaise(paise(i.lineTotal) - shares[k], Number(i.taxRate || 0)), 0);
+    assert.equal(paise(b.tax), lineTax, `${b.bill_no}: tax = Σ per-line tax on the discounted value`);
+  }
   assert.equal(paise(b.grand_total), paise(b.subtotal) + paise(b.tax) - paise(b.discount), `${b.bill_no}: grand = sub + tax − discount`);
   assert.ok(paise(b.grand_total) >= 0, `${b.bill_no}: never negative`);
   if (b.type !== "ALCOHOL") assert.equal(paise(b.tax), 0, `${b.bill_no}: only alcohol is taxed`);
@@ -118,7 +131,7 @@ test("QA-M2 a mixed table's discount splits pro-rata and the parts add up to the
   }
 });
 
-test("QA-M3 a 100% discount on a mixed table leaves exactly the bar tax to pay, never a negative bill", async () => {
+test("QA-M3 (T-06) a 100% discount on a mixed table leaves nothing to pay: no taxable value, no tax", async () => {
   const pool = await getPool();
   const food = await seedCategory(pool, "food");
   const bar = await seedCategory(pool, "alcohol", "Bar");
@@ -132,8 +145,9 @@ test("QA-M3 a 100% discount on a mixed table leaves exactly the bar tax to pay, 
   const bills = (await pool.query("SELECT * FROM bills WHERE table_session_id=$1 ORDER BY type DESC", [sessionId])).rows;
   for (const b of bills) assertBillInvariants(b);
   assert.equal(paise(bills[0].grand_total), 0, "FOOD bill fully discounted");
-  assert.equal(paise(bills[1].grand_total), 9000, "ALC bill: only the 18% tax on 500 remains");
-  assert.equal(paise(res.body.grand_total), 9000);
+  assert.equal(paise(bills[1].tax), 0, "ALC bill: the taxable value is 0, so is the tax");
+  assert.equal(paise(bills[1].grand_total), 0);
+  assert.equal(paise(res.body.grand_total), 0);
 });
 
 test("QA-M4 a discount one paisa above the subtotal is refused: nothing billed, no number used, table still open", async () => {
@@ -178,10 +192,13 @@ test("QA-M5 counter bills: alcohol taxed per line at the menu rate, food and caf
   for (const b of rows) assertBillInvariants(b);
   const byType = Object.fromEntries(rows.map((b) => [b.type, b]));
   assert.equal(paise(byType.FOOD.grand_total), 29800, "3 × 99.50 − 0.50");
-  // wine 999.99 → tax 179.9982 → 180.00; whisky 892.15 → tax 200.73375 → 200.73
+  // T-06: the 10.10 discount is spread over the two lines by value (largest
+  // remainder): wine 99999 × 1010 / 189214 = 533.79 → 534, whisky 476.20 → 476.
+  // wine taxable 994.65 × 18% = 179.037 → 179.04; whisky 887.39 × 22.5% = 199.66275 → 199.66
   assert.equal(paise(byType.ALCOHOL.subtotal), 189214);
-  assert.equal(paise(byType.ALCOHOL.tax), 18000 + 20073);
-  assert.equal(paise(byType.ALCOHOL.grand_total), 189214 + 38073 - 1010);
+  assert.deepEqual(byType.ALCOHOL.items.map((i: any) => paise(i.discount)), [534, 476]);
+  assert.equal(paise(byType.ALCOHOL.tax), 17904 + 19966);
+  assert.equal(paise(byType.ALCOHOL.grand_total), 189214 + 37870 - 1010);
   assert.equal(paise(byType.CAFE.grand_total), 8750, "cafe ignores a client tax_percent");
 });
 
@@ -206,4 +223,115 @@ test("QA-M6 the payment method is one of Cash, Card or UPI; anything else is ref
   }
   const methods = (await pool.query("SELECT DISTINCT payment_method FROM bills ORDER BY 1")).rows.map((r) => r.payment_method);
   assert.deepEqual(methods, ["Card", "Cash", "UPI"]);
+});
+
+/* ── T-06: GST on the post-discount value (CGST Act s.15(3)(a)) ─────────── */
+
+async function barAndKitchen(foodPrice: number, barPrice: number) {
+  const pool = await getPool();
+  const food = await seedCategory(pool, "food");
+  const bar = await seedCategory(pool, "alcohol", "Bar");
+  return {
+    pool,
+    dish: await seedItem(pool, { kind: "food", categoryId: food, name: "Dish", price: foodPrice }),
+    drink: await seedItem(pool, { kind: "alcohol", categoryId: bar, name: "Drink", price: barPrice, taxRate: 18 }),
+  };
+}
+
+test("T-06a the tester's table: ₹100 off food 280 + drinks 500 taxes the drinks on 435.90, i.e. ₹78.46", async () => {
+  const { pool, dish, drink } = await barAndKitchen(280, 250);
+  const cashier = await as("billing");
+  const sessionId = await tableWith(cashier, "T6", [{ item_id: dish, qty: 1 }, { item_id: drink, qty: 2 }]);
+  const res = await cashier.billing("settleTable", { session_id: sessionId, discount: 100 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const [f, a] = (await pool.query("SELECT * FROM bills WHERE table_session_id=$1 ORDER BY type DESC", [sessionId])).rows;
+  for (const b of [f, a]) assertBillInvariants(b);
+  assert.equal(paise(f.discount), 3590);
+  assert.equal(paise(f.grand_total), 24410);
+  assert.equal(paise(a.discount), 6410, "₹64.10 of the discount is the drinks'");
+  assert.equal(paise(a.tax), 7846, "18% of (500 − 64.10) = 78.462 → 78.46, not 90.00");
+  assert.equal(paise(a.grand_total), 50000 - 6410 + 7846);
+  assert.equal(paise(res.body.tax), 7846);
+  assert.equal(paise(res.body.grand_total), 24410 + 51436, "the reply matches the two stored bills");
+});
+
+test("T-06b a counter bar bill with a discount is taxed on the discounted value; without one, nothing changes", async () => {
+  const { pool, drink } = await barAndKitchen(100, 250);
+  const cashier = await as("billing");
+  const plain = await cashier.billing("createBill", { type: "ALCOHOL", items: [{ item_id: drink, qty: 2 }] });
+  const off = await cashier.billing("createBill", { type: "ALCOHOL", items: [{ item_id: drink, qty: 2 }], discount: 64.1 });
+  for (const r of [plain, off]) assert.equal(r.status, 200, JSON.stringify(r.body));
+  const rows = (await pool.query("SELECT * FROM bills ORDER BY bill_no")).rows;
+  for (const b of rows) assertBillInvariants(b);
+  assert.deepEqual(rows.map((b) => paise(b.tax)), [9000, 7846]);
+  assert.deepEqual(rows.map((b) => paise(b.grand_total)), [59000, 51436]);
+});
+
+test("T-06c a discount that lands wholly on the food bill leaves the drinks taxed in full", async () => {
+  const { pool, dish, drink } = await barAndKitchen(600, 250);
+  const cashier = await as("billing");
+  const sessionId = await tableWith(cashier, "T7", [{ item_id: dish, qty: 1 }, { item_id: drink, qty: 1 }]);
+  // 0.01 × 600/850 = 0.0071 → the one paisa goes to FOOD; the ALC share is 0.
+  const res = await cashier.billing("settleTable", { session_id: sessionId, discount: 0.01 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const [f, a] = (await pool.query("SELECT * FROM bills WHERE table_session_id=$1 ORDER BY type DESC", [sessionId])).rows;
+  for (const b of [f, a]) assertBillInvariants(b);
+  assert.equal(paise(f.discount), 1);
+  assert.equal(paise(a.discount), 0);
+  assert.equal(paise(a.tax), 4500, "18% of the full 250");
+
+  // A food-only counter bill with a discount: still no tax at all.
+  const food = await cashier.billing("createBill", { type: "FOOD", items: [{ item_id: dish, qty: 1 }], discount: 50 });
+  assert.equal(food.status, 200);
+  assert.equal(paise((await pool.query("SELECT tax FROM bills WHERE id=$1", [food.body.id])).rows[0].tax), 0);
+});
+
+test("T-06d rounding at exactly half a paisa goes up, on the counter and at a table alike", async () => {
+  // 300 − 24.75 = 275.25 taxable; 275.25 × 18% = 49.545 exactly → 49.55 (half-up).
+  const { pool, drink } = await barAndKitchen(100, 300);
+  const cashier = await as("billing");
+  const counter = await cashier.billing("createBill", { type: "ALCOHOL", items: [{ item_id: drink, qty: 1 }], discount: 24.75 });
+  assert.equal(counter.status, 200, JSON.stringify(counter.body));
+  const sessionId = await tableWith(cashier, "T8", [{ item_id: drink, qty: 1 }]);
+  const settled = await cashier.billing("settleTable", { session_id: sessionId, discount: 24.75 });
+  assert.equal(settled.status, 200, JSON.stringify(settled.body));
+  const rows = (await pool.query("SELECT * FROM bills ORDER BY bill_no")).rows;
+  for (const b of rows) assertBillInvariants(b);
+  assert.deepEqual(rows.map((b) => paise(b.tax)), [4955, 4955]);
+  assert.deepEqual(rows.map((b) => paise(b.grand_total)), [32480, 32480]);
+});
+
+test("T-06e each ALC line records its share of the discount, its taxable value and its tax", async () => {
+  const { pool, drink } = await barAndKitchen(100, 250);
+  const cashier = await as("billing");
+  const r = await cashier.billing("createBill", { type: "ALCOHOL", items: [{ item_id: drink, qty: 2 }], discount: 64.1 });
+  assert.equal(r.status, 200);
+  const [line] = (await pool.query("SELECT items FROM bills WHERE id=$1", [r.body.id])).rows[0].items;
+  assert.equal(paise(line.discount), 6410);
+  assert.equal(paise(line.taxableValue), 43590);
+  assert.equal(paise(line.taxAmount), 7846);
+});
+
+/* ── T-12: the QR order is stored at exactly what the guest's cart shows ── */
+test("T-12 a QR order of 2 × Achari Chicken Tikka + Veg Roll + Kingfisher is stored at 730 + 45 tax = 775", async () => {
+  const { handler: qrApi } = await import("../src/handlers/http/qrApi");
+  const pool = await getPool();
+  const food = await seedCategory(pool, "food");
+  const bar = await seedCategory(pool, "alcohol", "Beer");
+  const tikka = await seedItem(pool, { kind: "food", categoryId: food, name: "Achari Chicken Tikka", price: 200 });
+  const roll = await seedItem(pool, { kind: "food", categoryId: food, name: "Veg Roll", price: 80 });
+  const kf = await seedItem(pool, { kind: "alcohol", categoryId: bar, name: "Kingfisher Premium", price: 250, taxRate: 18 });
+  const tableId = await seedTable(pool, "Q12");
+  const token = (await pool.query("SELECT qr_token FROM restaurant_tables WHERE id=$1", [tableId])).rows[0].qr_token;
+  const items = [{ id: tikka, kind: "food", qty: 2 }, { id: roll, kind: "food", qty: 1 }, { id: kf, kind: "alcohol", qty: 1 }];
+  const res: any = await qrApi({
+    rawPath: "/api/qr/orders", body: JSON.stringify({ token, items }), isBase64Encoded: false, headers: {}, queryStringParameters: {},
+    requestContext: { http: { method: "POST", sourceIp: "10.9.9.9" } },
+  } as any);
+  assert.equal(res.statusCode, 201, res.body);
+  const row = (await pool.query("SELECT subtotal, tax, grand_total, items FROM qr_orders")).rows[0];
+  assert.deepEqual([paise(row.subtotal), paise(row.tax), paise(row.grand_total)], [73000, 4500, 77500]);
+  // The displayed formula (web lib/billMath): Σ line + Σ per-line half-up tax on alcohol.
+  const shown = row.items.reduce((s: number, l: any) => s + paise(l.lineTotal) + (l.kind === "alcohol" ? taxPaise(paise(l.lineTotal), l.taxRate) : 0), 0);
+  assert.equal(paise(row.grand_total), shown);
 });

@@ -296,6 +296,58 @@ describe("the food + alcohol split", () => {
     expect(within(barCard).getByText("−₹30.00")).toBeInTheDocument();
   });
 
+  /* T-06: GST is on the value after the discount (CGST Act s.15(3)(a)), and
+     the preview must show what the server will bill. 50 off a 120 + 180 cart:
+     30.00 of it is the bar bill's, so the bar is taxed on 150.00 = 27.00, not
+     32.40, and the whole sale is 300 − 50 + 27 = 277.00. */
+  test("T-06 the bar bill is previewed taxed on its discounted value, and the total follows", async () => {
+    callable.fn = makeCallable(mixed);
+    renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    await userEvent.click(screen.getByText("Kingfisher"));
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    const discountField = screen.getByLabelText(/discount in rupees/i);
+    await userEvent.clear(discountField);
+    await userEvent.type(discountField, "50");
+    await userEvent.click(await screen.findByRole("button", { name: /^settle/i }));
+
+    const barCard = (await screen.findByText("Alcohol bill")).closest("div")!;
+    expect(within(barCard).getByText("₹27.00")).toBeInTheDocument();
+    expect(within(barCard).queryByText("₹32.40")).toBeNull();
+    expect(screen.getByRole("button", { name: /save & print ₹277\.00/i })).toBeInTheDocument();
+  });
+
+  /* T-05: with Cash, a received amount below the total is a shortfall the
+     cashier must resolve before saving; blank still means "exact". */
+  test("T-05 Cash received below the total keeps Save and Save & print disabled until it covers the bill", async () => {
+    callable.fn = makeCallable(mixed);
+    renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByText("Masala Dosa")); // 120
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /^settle/i }));
+
+    const save = () => screen.getByRole("button", { name: /^save$/i });
+    const print = () => screen.getByRole("button", { name: /save & print/i });
+    expect(print()).toBeEnabled(); // blank = exact
+    const received = screen.getByLabelText(/cash received/i);
+    await userEvent.type(received, "88");
+    expect(await screen.findByText(/short by/i)).toBeInTheDocument();
+    expect(print()).toBeDisabled();
+    expect(save()).toBeDisabled();
+
+    await userEvent.clear(received);
+    await userEvent.type(received, "120");
+    expect(print()).toBeEnabled();
+    expect(save()).toBeEnabled();
+
+    await userEvent.clear(received);
+    await userEvent.type(received, "50");
+    expect(print()).toBeDisabled();
+    // Card and UPI are always exact: the cash check does not apply.
+    await userEvent.selectOptions(screen.getByRole("combobox"), "UPI");
+    expect(print()).toBeEnabled();
+  });
+
   /* A percentage is resolved on the client — the server only ever accepts
      rupees — so the conversion is the thing that can silently charge the wrong
      amount. Masala Dosa 120 + Kingfisher 180 + 18% tax on the bar line = 32.40,

@@ -165,7 +165,9 @@ export const handler = dispatch({
       return { kind, itemId: it.item_id != null ? String(it.item_id) : null, itemName: String(it.name || it.item_name || "").trim(), brand: String(it.brand || "").trim(), bottleSize: String(it.bottle_size || "").trim(), price, qty, taxRate, lineTotal: round2(price * qty) };
     });
     const subtotal = round2(clean.reduce((a: number, i: any) => a + i.lineTotal, 0));
-    const tax = round2(clean.reduce((a: number, i: any) => a + (i.lineTotal * i.taxRate) / 100, 0));
+    // Per line, as the settled bill is taxed (lib/money taxAfterDiscount). No
+    // discount exists yet while a table is open, so this is the full-value tax.
+    const tax = round2(clean.reduce((a: number, i: any) => a + round2((i.lineTotal * i.taxRate) / 100), 0));
     if (subtotal + tax > MAX_BILL_AMOUNT) throw new ValidationError("This table's bill is too large — please check the prices and quantities");
 
     /* Locked, and only while the table is still open. Without the lock a save
