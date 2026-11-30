@@ -19,8 +19,16 @@ export class NetworkStack extends Stack {
   readonly dbSg: ec2.SecurityGroup;
   readonly efsSg: ec2.SecurityGroup;
 
+  private readonly fixedAzs: string[];
+
+  /** Fixed AZs: with a concrete account CDK would otherwise look them up (needs credentials at synth). */
+  override get availabilityZones(): string[] {
+    return this.fixedAzs;
+  }
+
   constructor(scope: Construct, id: string, cfg: EnvConfig, props?: StackProps) {
     super(scope, id, props);
+    this.fixedAzs = cfg.azs;
 
     this.vpc = new ec2.Vpc(this, "Vpc", {
       ipAddresses: ec2.IpAddresses.cidr(cfg.vpcCidr),
