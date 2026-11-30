@@ -119,6 +119,24 @@ describe("catalog editor", () => {
     );
   });
 
+  /* T-01 / T-02 (browser tester, 30 Nov 2026): ₹0 dishes and prices such as
+     "123.456" or "1e3" are refused in the editor, as on the server. */
+  test.each([["0", /more than ₹0/i], ["0.00", /more than ₹0/i], ["123.456", /at most 2 decimals/i], ["1e3", /at most 2 decimals/i], ["250000", /at most 2 decimals/i]])(
+    "a price of %s is refused before saving",
+    async (price, message) => {
+      const spy = makeCallable({ "queries.listCategories": [cat], "queries.listCatalogItems": [item] });
+      callable.fn = spy;
+      renderScreen(<CatalogScreen />);
+      await userEvent.click(await screen.findByRole("button", { name: "+ Item" }));
+      const dialog = screen.getByRole("dialog");
+      await userEvent.type(within(dialog).getByLabelText(/^name/i), "Free lunch");
+      await userEvent.type(within(dialog).getByLabelText(/price/i), price);
+      await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(spy).not.toHaveBeenCalledWith("catalogAdmin", "upsertCatalogItem", expect.anything());
+    },
+  );
+
   test("a failed availability toggle does not announce success", async () => {
     callable.fn = makeCallable({ "queries.listCategories": [cat], "queries.listCatalogItems": [item], "catalogAdmin.upsertCatalogItem": fail });
     renderScreen(<CatalogScreen />);
