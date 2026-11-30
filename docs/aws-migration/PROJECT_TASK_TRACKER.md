@@ -31,7 +31,25 @@ Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migr
 | M-04 | Review + merge branches, resolve conflicts | MGR | P0 | agents | NOT STARTED | 0 | | — | |
 | M-05 | Full regression on integrated main | MGR+QA | P0 | M-04 | NOT STARTED | 0 | | — | |
 | M-06 | FEATURE_MIGRATION_REPORT, FINAL_PROJECT_REPORT, release decision | MGR | P0 | all | NOT STARTED | 0 | n/a | — | |
-| T-01 | Exploratory browser pass of staff and guest flows at 360/768/1024/1440 px (separate tester session, read-only, reports to the Manager) | Tester | P1 | — | IN PROGRESS | 5 | | — | |
+| TST-01 | Exploratory browser pass of staff and guest flows at 360/768/1024/1440 px (separate tester session, read-only, reports to the Manager) | Tester | P1 | — | IN PROGRESS | 50 | | — | |
 
 ## Log
-- 30 Nov: baseline commit; plan D1–D16 decided; worktrees `wt/mig`, `wt/qa`, `wt/sec` created; the MIG, QA and SEC agents launched in parallel; an external tester session assigned T-01.
+- 30 Nov: baseline commit; plan D1–D16 decided; worktrees `wt/mig`, `wt/qa`, `wt/sec` created; the MIG, QA and SEC agents launched in parallel; an external tester session assigned TST-01.
+- 30 Nov ~15:40: all 3 agents stopped on the account usage limit; resumed at 16:06 after the reset.
+- 30 Nov 16:06: **conflict resolved.** MIG (`ad0edf4`) and SEC (`3958c6b`) both changed the trusted-proxy handling. SEC's version is kept (owner of security code, superset behaviour); MIG reverts its own and configures `TRUST_PROXY=<VPC CIDR>`, `TRUST_PROXY_HOPS=2`, with the ALB locked to CloudFront.
+- 30 Nov: TST-01 report 1/2 received; findings are routed below.
+
+## Defects from the browser tester (TST-01)
+
+| ID | Sev | Finding | Decision | Owner | Status |
+|---|---|---|---|---|---|
+| T-01 | Medium | Dish price 0 is accepted and sells at ₹0.00 | Prices must be > 0; complimentary items use a discount | SEC | IN PROGRESS |
+| T-02 | Low | Price "123.456" silently rounded; "1e3" accepted | Plain decimal, ≤ 2 dp, sane max, 422 otherwise | SEC | IN PROGRESS |
+| T-03 | Medium | Any `payment_method` string stored on immutable bills | Server allow-list, 422 | SEC | IN PROGRESS |
+| T-04 | — | No split/mixed payment | The feature never existed, so not a regression. Backlog enhancement | — | BACKLOG |
+| T-05 | Low–Med | Cash short of the total can still be saved | Disable save until received ≥ total (Cash) | QA | IN PROGRESS |
+| T-06 | **High** | Alcohol GST charged on the pre-discount value | GST on post-discount value (CGST Act s.15(3)(a)) for new bills; flag for the accountant | QA | IN PROGRESS |
+| T-07 | Low | README dev passwords shorter than the 8-char rule | Fixed in `e15e260` (README, load-test); e2e by QA | MGR/QA | COMPLETED (MGR part) |
+| T-08 | Low | Table/category creation not audited | Audit create/update/delete | SEC | IN PROGRESS |
+| T-09 | Low | Admin nav unusable at 360 px | Scroll affordance or "More" menu, ≥ 44 px targets | QA | IN PROGRESS |
+| T-10 | Nit | Password field accessible name includes the toggle | Move the toggle out of the label | QA | IN PROGRESS |
