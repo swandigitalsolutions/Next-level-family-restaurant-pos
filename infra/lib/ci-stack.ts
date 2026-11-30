@@ -106,13 +106,14 @@ export class CiStack extends Stack {
       actions: ["cloudformation:DescribeStacks"],
       resources: [arn("cloudformation", `stack/Pos*-${cfg.envName}/*`)],
     }));
+    const acct = cfg.account ?? "<AWS::AccountId>"; // how cdk-nag renders the ARN
     NagSuppressions.addResourceSuppressions(this.deployRole, [
       { id: "AwsSolutions-IAM5", appliesTo: [
         "Resource::*",
-        `Resource::arn:<AWS::Partition>:ecs:${cfg.region}:<AWS::AccountId>:task-definition/${n.migrateFamily}:*`,
-        `Resource::arn:<AWS::Partition>:ecs:${cfg.region}:<AWS::AccountId>:task/${n.cluster}/*`,
-        `Resource::arn:<AWS::Partition>:logs:${cfg.region}:<AWS::AccountId>:log-group:${n.migrateLogGroup}:*`,
-        `Resource::arn:<AWS::Partition>:cloudformation:${cfg.region}:<AWS::AccountId>:stack/Pos*-${cfg.envName}/*`,
+        `Resource::arn:<AWS::Partition>:ecs:${cfg.region}:${acct}:task-definition/${n.migrateFamily}:*`,
+        `Resource::arn:<AWS::Partition>:ecs:${cfg.region}:${acct}:task/${n.cluster}/*`,
+        `Resource::arn:<AWS::Partition>:logs:${cfg.region}:${acct}:log-group:${n.migrateLogGroup}:*`,
+        `Resource::arn:<AWS::Partition>:cloudformation:${cfg.region}:${acct}:stack/Pos*-${cfg.envName}/*`,
       ], reason: "Wildcards are bounded: ecs:RegisterTaskDefinition/DescribeTaskDefinition and ecr:GetAuthorizationToken have no resource-level permissions; task-definition revisions (:*), the cluster's task ids and the log streams are not known in advance. Everything else is a named ARN." },
     ], true);
 
