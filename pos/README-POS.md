@@ -150,14 +150,15 @@ them: make the first admin as in `DEPLOYMENT_GUIDE.md` §7.1, then add the rest
 from the Staff screen. The browser tests and `pos/tools/verify` expect one
 local account per role, named as below (the verification tools read their
 passwords from the git-ignored `pos/tools/verify/dev-logins.json`):
+(Staff passwords must be at least 8 characters, so `cook` and `cafe` use 4 digits.)
 
 | Username | Password | Role | Lands on |
 |---|---|---|---|
 | `admin` | `admin123` | admin | Dashboard — everything |
 | `manager` | `manager123` | manager | Dashboard — no staff, no audit log |
 | `cashier` | `cashier123` | billing | Dashboard — tills and boards |
-| `cook` | `cook123` | kitchen | Kitchen screen only, never sees money |
-| `cafe` | `cafe123` | cafe_billing | Cafe till only |
+| `cook` | `cook1234` | kitchen | Kitchen screen only, never sees money |
+| `cafe` | `cafe1234` | cafe_billing | Cafe till only |
 | `owner` | `owner123` | owner | Dashboard, bills and audit — read-only |
 
 > **These are development passwords and must not reach the restaurant.**

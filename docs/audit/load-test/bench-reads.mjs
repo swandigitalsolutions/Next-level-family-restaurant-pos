@@ -3,7 +3,7 @@ import { writeFileSync } from "fs";
 const BASE = process.env.BASE_URL || "http://127.0.0.1:8081";
 const label = process.argv[2];
 const login = async (u, p) => (await (await fetch(BASE + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: u, password: p }) })).json()).token;
-const admin = await login("admin", "admin123"), cashier = await login("cashier", "cashier123"), cook = await login("cook", "cook123");
+const admin = await login("admin", "admin123"), cashier = await login("cashier", "cashier123"), cook = await login("cook", "cook1234");
 const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const day = (n) => new Date(Date.now() + 5.5 * 3600e3 - n * 86400e3).toISOString().slice(0, 10);
 async function time(fn, runs = 5) {
