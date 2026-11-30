@@ -32,7 +32,8 @@ test("the menu editor sees switched-off dishes; the tills never do", async () =>
   assert.deepEqual(await list("manager", { kind: "food", include_inactive: true }), ["Dosa", "Idli"]);
   assert.deepEqual(await list("admin", { kind: "food", include_inactive: true }), ["Dosa", "Idli"]);
   assert.deepEqual(await list("manager", { kind: "food" }), ["Dosa"], "not asked for, not sent");
-  for (const role of ["billing", "kitchen", "cafe_billing"]) {
+  // The kitchen is refused catalog items altogether (T-14: they carry prices).
+  for (const role of ["billing", "cafe_billing"]) {
     assert.deepEqual(await list(role, { kind: "food", include_inactive: true }), ["Dosa"], `${role} cannot ask for unsellable dishes`);
   }
 });

@@ -12,7 +12,7 @@
  */
 import { dispatch } from "../../lib/callable";
 import { assertRole, HttpError } from "../../lib/authz";
-import { OPS_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
+import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
 import { dateKey, round2, toFloat, toPositiveInt, ValidationError, MAX_BILL_AMOUNT } from "../../lib/money";
 import { getPool, withTransaction } from "../../lib/db";
 import { computeRolling } from "../../lib/statsService";
@@ -99,7 +99,7 @@ export const handler = dispatch({
   },
 
   async listCatalogItems(body, event) {
-    const caller = assertRole(event as any, OPS_ROLES as any);
+    const caller = assertRole(event as any, CATALOG_READ_ROLES as any);
     const pool = await getPool();
     const kind = body?.kind === "alcohol" ? "alcohol" : body?.kind === "cafe" ? "cafe" : "food";
     /* The menu editor needs the dishes that are switched OFF too — it has an
