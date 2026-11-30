@@ -1210,6 +1210,38 @@ spec("responsive: no horizontal overflow, nav reachable", async ({ page }) => {
   }
 });
 
+/* T-09: at 360px the admin's 11 tabs were a 748px strip, most of it off-screen
+   with no sign that it scrolled. Now the bar fits and the rest sit behind More. */
+spec("responsive: T-09 admin phone nav at 360px fits, 44px targets, More reaches every section", async ({ page }) => {
+  const W = 360;
+  const p = await page({ user: "admin", viewport: { width: W, height: 740 } });
+  await p.goto(`${BASE}/dashboard`);
+  const nav = p.locator("nav.shell-tabs");
+  await nav.waitFor();
+  const fit = await nav.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  check(fit.scroll <= fit.client + 1, `tab bar fits 360px (${fit.scroll} > ${fit.client})`);
+  const tabs = nav.locator(":scope > a, :scope > button");
+  const n = await tabs.count();
+  check(n <= 5, `at most 5 tabs on the bar, got ${n}`);
+  for (let i = 0; i < n; i++) {
+    const b = await tabs.nth(i).boundingBox();
+    check(b && b.x >= -1 && b.x + b.width <= W + 1, `tab ${i} on screen: ${JSON.stringify(b)}`);
+    check(b && b.width >= 44 && b.height >= 44, `tab ${i} is at least 44×44: ${JSON.stringify(b)}`);
+  }
+  const onBar = await nav.locator(":scope > a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  await nav.getByRole("button", { name: "More" }).click();
+  const sheet = p.getByRole("dialog", { name: "More sections" });
+  await sheet.waitFor();
+  const inMore = await sheet.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  for (const path of ["/dashboard", "/billing", "/alcohol", "/cafe", "/qr-orders", "/kitchen", "/orders", "/menu", "/tables", "/staff", "/audit"]) {
+    check(onBar.includes(path) || inMore.includes(path), `${path} reachable from the phone nav`);
+  }
+  await sheet.getByRole("link", { name: /audit log/i }).click();
+  await p.waitForURL(/\/audit$/);
+  check(!(await sheet.isVisible().catch(() => false)), "the sheet closes after choosing a section");
+  check((await nav.getByRole("button", { name: "More" }).getAttribute("aria-current")) === "page", "More marks the current section");
+});
+
 spec("responsive: phone till — bill sheet and settle reachable at 375px", async ({ page }) => {
   const food = await sellable("food");
   const p = await page({ user: "cashier", viewport: { width: 375, height: 812 } });
