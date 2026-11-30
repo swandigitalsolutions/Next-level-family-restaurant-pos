@@ -301,6 +301,14 @@ describe("two server processes with REALTIME_FANOUT=pg", () => {
       assert.equal(created(kitchenOnA.frames).length, 1, `kitchen on A (local delivery, no echo): ${JSON.stringify(kitchenOnA.frames)}`);
       assert.equal(kitchenOnB.frames[0].channel, "kitchen");
       assert.ok(!JSON.stringify(kitchenOnB.frames[0]).match(/"price"|"total"/), "the kitchen alert still carries no money");
+
+      // T-11: reception's board on B also learns the order left NEW — quietly.
+      await until(() => receptionOnB.frames.some((f) => f.type === "qr_order.status"), 10_000, "board update on B");
+      const updates = receptionOnB.frames.filter((f) => f.type === "qr_order.status" && f.ref === ref);
+      assert.equal(updates.length, 1, JSON.stringify(receptionOnB.frames));
+      assert.equal(updates[0].status, "ACCEPTED");
+      assert.equal(receptionOnB.frames.filter((f) => f.type === "qr_order.created").length, 1, "no second ring");
+      assert.ok(kitchenOnB.frames.every((f) => f.channel === "kitchen"));
     } finally {
       for (const s of [receptionOnB, kitchenOnB, kitchenOnA]) s.ws.close();
     }
