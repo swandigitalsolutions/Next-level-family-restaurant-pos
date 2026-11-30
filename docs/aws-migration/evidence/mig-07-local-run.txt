@@ -1,0 +1,77 @@
+# MIG-07 local production-like run, 2026-11-30T10:40:33Z
+# image nlpos:local (amd64 153590502 bytes user=node:node)
+## docker compose -f compose.aws-local.yml ps
+nlpos-aws-local-app-a-1 Up About a minute (healthy) 127.0.0.1:18081->8080/tcp
+nlpos-aws-local-app-b-1 Up About a minute (healthy) 127.0.0.1:18082->8080/tcp
+nlpos-aws-local-db-1 Up About a minute (healthy) 5432/tcp
+## migrate job (first run)
+[ops 2026-11-30T10:38:57.762Z] target db:5432/posdb as posadmin (TLS off)
+[ops 2026-11-30T10:38:57.850Z] migration lock held
+[ops 2026-11-30T10:38:57.866Z] created role pos_app (password from its secret)
+[ops 2026-11-30T10:38:57.925Z] applying 001_init
+[ops 2026-11-30T10:38:58.608Z] applying 002_privileges
+[ops 2026-11-30T10:38:58.755Z] applying 003_signout
+[ops 2026-11-30T10:38:58.840Z] applying 004_bill_voids
+[ops 2026-11-30T10:38:58.935Z] applying 006_kitchen_ticket_cancelled
+[ops 2026-11-30T10:38:59.035Z] applying 007_qr_guest_session
+[ops 2026-11-30T10:38:59.116Z] applying 008_fk_indexes
+[ops 2026-11-30T10:38:59.216Z] applying 009_phone_search_index
+psql:/app/pos/aws/db/migrations/009_phone_search_index.sql:20: NOTICE:  extension "pg_trgm" already exists, skipping
+[ops 2026-11-30T10:38:59.291Z] applying 010_stats_day_cache
+[ops 2026-11-30T10:38:59.388Z] applying 011_qr_order_retry_key
+[ops 2026-11-30T10:38:59.505Z] migrations applied: 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key
+[ops 2026-11-30T10:38:59.507Z] PASS migrations 001-004, 006-011 recorded
+[ops 2026-11-30T10:38:59.510Z] PASS no invalid indexes
+[ops 2026-11-30T10:38:59.512Z] PASS pg_trgm installed
+[ops 2026-11-30T10:38:59.521Z] PASS 21 application tables
+[ops 2026-11-30T10:38:59.523Z] PASS pos_app cannot update or delete bills
+[ops 2026-11-30T10:38:59.525Z] PASS pos_app is not a superuser
+[ops 2026-11-30T10:38:59.550Z] PASS pos_app logs in with its secret and can read bills
+[ops 2026-11-30T10:38:59.557Z] running seed-menu.mjs
+menu plan: 26 categories, 202 items, 202 with images, 0 without
+applied: 202 items live; retired 0 old items, 0 old categories, 0 dropped card items.
+[ops 2026-11-30T10:38:59.970Z] running seed-cafe.mjs
+cafe plan: 6 categories, 55 items
+applied: 55 cafe items live; retired 0 old items, 0 old categories.
+[ops 2026-11-30T10:39:00.211Z] menu seeds loaded
+[ops 2026-11-30T10:39:00.373Z] first admin 'admin' created (password from its secret; change it after the first sign-in)
+[ops 2026-11-30T10:39:00.544Z] assets: seeded /data/assets from /app/pos/aws/hosting/assets
+[ops 2026-11-30T10:39:00.544Z] migrate: done
+## node deploy/aws/local/smoke.mjs
+PASS replica A /api/health — HTTP 200 db=up fanout.listening=true instance=e060f7eb-dbc4-494d-9e42-427d50c8e78d
+PASS replica B /api/health — HTTP 200 db=up fanout.listening=true instance=9c851c88-58f3-4279-8fc7-085629d3fb2c
+PASS web app served at / — HTTP 200, CSP set
+PASS unknown photo is a 404, not the app shell
+PASS admin signs in on replica A (bootstrap account from its secret)
+PASS admin creates billing account cashier_00d9f5 — HTTP 200
+PASS admin creates kitchen account cook_00d9f5 — HTTP 200
+PASS the new staff sign in on replica B (one JWT_SECRET across tasks)
+PASS seeded menu is readable — 202 food items, e.g. Achari Chicken Tikka @ 200
+PASS cashier makes a real bill on replica B — HTTP 200 FOOD-000002 total=(see bills table)
+PASS the same sale retried on replica A returns the same bill (idempotent across tasks)
+PASS admin creates a QR table on replica A
+PASS a guest places a QR order through replica A — HTTP 201 ref=202dadbbda784f639082d62a3b25c5d4
+PASS reception socket on replica B rings exactly once — [{"channel":"live_orders","type":"qr_order.created","ref":"202dadbbda784f639082d62a3b25c5d4","serverTime":"2026-11-30T10:40:39.507Z"}]
+PASS kitchen on replica B stays silent before acceptance
+PASS cashier accepts the order on replica A — HTTP 200
+PASS kitchen socket on replica B rings exactly once — [{"channel":"kitchen","type":"ticket.created","ticket":{"id":"kt_f317d1ba-7f04-47f6-9cae-0097e6b89b2c","source":"qr","source_id":"202dadbbda784f639082d62a3b25c5d4","ref":"QR-000002","table_label":"S00d9f5","customer_name":"Smoke guest","items":[{"name":"Achari Chicken Tikka","kind":"food","qty":1,"n
+PASS the kitchen alarm carries no money
+INFO replica A fan-out counters: published=4 received=0 ignoredOwn=4 dropped=0
+INFO replica B fan-out counters: published=0 received=4 ignoredOwn=0 dropped=0
+RESULT: PASS
+## migrate job re-run (idempotent)
+[ops 2026-11-30T10:40:46.241Z] target db:5432/posdb as posadmin (TLS off)
+[ops 2026-11-30T10:40:46.911Z] migration lock held
+[ops 2026-11-30T10:40:47.047Z] updated role pos_app (password from its secret)
+[ops 2026-11-30T10:40:47.075Z] migrations: up to date
+[ops 2026-11-30T10:40:47.080Z] PASS migrations 001-004, 006-011 recorded
+[ops 2026-11-30T10:40:47.091Z] PASS no invalid indexes
+[ops 2026-11-30T10:40:47.096Z] PASS pg_trgm installed
+[ops 2026-11-30T10:40:47.115Z] PASS 21 application tables
+[ops 2026-11-30T10:40:47.117Z] PASS pos_app cannot update or delete bills
+[ops 2026-11-30T10:40:47.124Z] PASS pos_app is not a superuser
+[ops 2026-11-30T10:40:47.216Z] PASS pos_app logs in with its secret and can read bills
+[ops 2026-11-30T10:40:47.230Z] menu seeds: already loaded once (schema_migrations 'seed:menu-card'); skipped
+[ops 2026-11-30T10:40:47.234Z] first admin: an active admin already exists; nothing created
+[ops 2026-11-30T10:40:47.254Z] assets: /data/assets already has 4 entries; left untouched
+[ops 2026-11-30T10:40:47.255Z] migrate: done
