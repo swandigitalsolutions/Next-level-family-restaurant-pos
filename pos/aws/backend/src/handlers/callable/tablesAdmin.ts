@@ -1,7 +1,7 @@
 /**
  * Dining-table management — Lambda port of
- * firebase/functions/src/callable/tablesAdmin.ts. admin/manager only. Only
- * qr.regenerate is audited (matches the Firebase version).
+ * firebase/functions/src/callable/tablesAdmin.ts. admin/manager only. Create,
+ * update (table.*) and qr.regenerate are audited.
  */
 import * as crypto from "crypto";
 import { randomUUID } from "crypto";
@@ -15,7 +15,7 @@ const qrToken = () => crypto.randomBytes(12).toString("base64url");
 
 export const handler = dispatch({
   async createTable(body, event) {
-    assertManager(event as any);
+    const caller = assertManager(event as any);
     const pool = await getPool();
     const tableNo = String(body?.table_no ?? "").trim();
     if (!tableNo) throw new HttpError(422, "invalid-argument", "Table name or number is required");
@@ -29,11 +29,12 @@ export const handler = dispatch({
        VALUES ($1,$2,$3,'available',$4,now(),now())`,
       [id, tableNo, seats, token],
     );
+    await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.create", entityType: "restaurant_table", entityId: id, details: { table_no: tableNo, seats } });
     return { id, table_no: tableNo, seats, status: "available", qr_token: token };
   },
 
   async updateTable(body, event) {
-    assertManager(event as any);
+    const caller = assertManager(event as any);
     const pool = await getPool();
     const id = String(body?.id ?? "");
     if (!id) throw new HttpError(422, "invalid-argument", "id is required");
@@ -47,6 +48,7 @@ export const handler = dispatch({
       if (dup.rowCount) throw new HttpError(409, "already-exists", "A table with this name already exists");
     }
     await pool.query("UPDATE restaurant_tables SET table_no=$2, seats=$3, updated_at=now() WHERE id=$1", [id, tableNo, seats]);
+    await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.update", entityType: "restaurant_table", entityId: id, details: { table_no: { from: c.table_no, to: tableNo }, seats: { from: c.seats, to: seats } } });
     return { id, table_no: tableNo, seats };
   },
 

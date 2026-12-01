@@ -12,6 +12,7 @@
  * counter is exactly as good as a shared store and has nothing to go down.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { BlockList, isIPv4, isIPv6 } from "node:net";
 import { dbTransportProblem } from "../lib/dbTls";
 
 /* ── which proxies to trust ──────────────────────────────────────────────── */
@@ -27,12 +28,66 @@ import { dbTransportProblem } from "../lib/dbTls";
  * TRUST_PROXY: "false", or a comma list of addresses/CIDRs/keywords
  * (loopback, linklocal, uniquelocal) for a proxy on another box. "true" is
  * deliberately not honoured — it is the spoofable setting this replaces.
+ *
+ * TRUST_PROXY_HOPS (default 1): how many proxies in a row stand in front of
+ * this process. On AWS the chain is viewer -> CloudFront -> ALB -> container:
+ * the TCP peer is the ALB (in the VPC, matched by TRUST_PROXY) and the hop
+ * before it is a CloudFront edge, which no address list can name. Trusting
+ * only the VPC made that EDGE the client address, shared by every viewer it
+ * serves, so one guesser could lock all staff out of sign-in. With hops=2 the
+ * address CloudFront appended is used. The extra hops are believed ONLY when
+ * the TCP peer itself is in TRUST_PROXY, so a caller reaching the container
+ * directly still cannot name its own address. (Fastify's own numeric hop
+ * count no longer validates the peer and is deliberately not used.)
  */
-export function trustProxySetting(raw = process.env.TRUST_PROXY): boolean | string {
+export const MAX_TRUST_PROXY_HOPS = 5;
+
+export type TrustProxy = boolean | string | ((address: string, hop: number) => boolean);
+
+export function trustProxyHops(raw = process.env.TRUST_PROXY_HOPS): number | null {
   const v = String(raw ?? "").trim();
-  if (!v || v === "true") return "loopback";
+  if (!v) return 1;
+  if (!/^\d+$/.test(v)) return null;
+  const n = Number(v);
+  return n >= 1 && n <= MAX_TRUST_PROXY_HOPS ? n : null;
+}
+
+const TRUST_KEYWORDS: Record<string, string[]> = {
+  loopback: ["127.0.0.0/8", "::1/128"],
+  linklocal: ["169.254.0.0/16", "fe80::/10"],
+  uniquelocal: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"],
+};
+
+/** The TRUST_PROXY list as a matcher for the TCP peer. Throws on a bad entry. */
+function peerMatcher(list: string): (address: string) => boolean {
+  const blocks = new BlockList();
+  for (const raw of list.split(",").map((s) => s.trim()).filter(Boolean)) {
+    for (const entry of TRUST_KEYWORDS[raw.toLowerCase()] ?? [raw]) {
+      const [addr, bits] = entry.split("/");
+      const family = isIPv6(addr) ? "ipv6" : isIPv4(addr) ? "ipv4" : null;
+      if (!family) throw new Error(`TRUST_PROXY: "${raw}" is not an address, CIDR or keyword`);
+      if (bits === undefined) blocks.addAddress(addr, family);
+      else blocks.addSubnet(addr, Number(bits), family);
+    }
+  }
+  return (address: string) => {
+    const a = String(address || "").replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, "$1");
+    if (isIPv4(a)) return blocks.check(a, "ipv4");
+    if (isIPv6(a)) return blocks.check(a, "ipv6");
+    return false;
+  };
+}
+
+export function trustProxySetting(raw = process.env.TRUST_PROXY, hopsRaw = process.env.TRUST_PROXY_HOPS): TrustProxy {
+  const v = String(raw ?? "").trim();
   if (v === "false") return false;
-  return v;
+  const list = !v || v === "true" ? "loopback" : v;
+  // An invalid hop count is reported by configProblems (the server refuses to
+  // start); until then, fail closed to the single-hop behaviour.
+  const hops = trustProxyHops(hopsRaw) ?? 1;
+  if (hops === 1) return list;
+  const peerTrusted = peerMatcher(list);
+  return (address: string, hop: number) => (hop === 0 ? peerTrusted(address) : hop < hops);
 }
 
 /* ── rate limiting ───────────────────────────────────────────────────────── */
@@ -303,6 +358,20 @@ export function configProblems(env: NodeJS.ProcessEnv = process.env): string[] {
   const keys = String(env.WEBSITE_API_KEYS || "").split(",").map((k) => k.trim()).filter(Boolean);
   if (production && keys.some((k) => k.length < 24)) {
     out.push("WEBSITE_API_KEYS: every key must be at least 24 characters in production (openssl rand -hex 32).");
+  }
+  if (trustProxyHops(env.TRUST_PROXY_HOPS) === null) {
+    out.push(`TRUST_PROXY_HOPS must be a whole number from 1 to ${MAX_TRUST_PROXY_HOPS} (2 behind CloudFront -> ALB).`);
+  }
+  try {
+    trustProxySetting(env.TRUST_PROXY, env.TRUST_PROXY_HOPS);
+  } catch (e) {
+    out.push(String((e as Error).message));
+  }
+  // On ECS the TCP peer is always a load balancer, never loopback: left at the
+  // default, every client would share the ALB's address in the rate limits and
+  // the sign-in lockout. Fargate sets ECS_CONTAINER_METADATA_URI_V4 itself.
+  if ((env.ECS_CONTAINER_METADATA_URI_V4 || env.ECS_CONTAINER_METADATA_URI) && !String(env.TRUST_PROXY ?? "").trim()) {
+    out.push("Running on ECS with TRUST_PROXY unset: set TRUST_PROXY to the VPC CIDR and TRUST_PROXY_HOPS=2 (CloudFront -> ALB).");
   }
   // A hosted database (Supabase) reached in plain TCP sends the password and
   // every bill across the internet. The Pi's loopback Postgres is unaffected.
