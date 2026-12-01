@@ -11,8 +11,8 @@ the app connected as `pos_app`. No external system was touched._
 |---|---|---|---|
 | Critical | 0 | – | – |
 | High | 1 | 1 (SEC-H1) | 0 |
-| Medium | 7 | 3 (T-03, T-01, SEC-M1) | 4 (SEC-M2 … SEC-M5: design, infra or business decisions) |
-| Low | 16 | 5 (T-02, T-08, T-14, SEC-L1, SEC-L2) | 11 (accepted or recommended, see the table) |
+| Medium | 7 | 4 (T-03, T-01, SEC-M1, SEC-M5) | 3 (SEC-M2 scheduled after the realtime merge; SEC-M3 infra; SEC-M4 business backlog) |
+| Low | 16 | 9 (T-02, T-08, T-14, SEC-L1, SEC-L2, SEC-L4, SEC-L10, SEC-L11, SEC-L13) | 7 (accepted or recommended, see the table) |
 
 **The one High finding is specific to the AWS move.** Behind
 CloudFront → ALB → container, the server could not be configured to see the
@@ -64,7 +64,7 @@ sniffing, static-file traversal, error bodies and security headers.
 Closed by T-03 for the payment method. Customer name and phone remain free
 text (see SEC-L7).
 
-### SEC-M2 (Medium, open, infra): the WebSocket session token travels in the URL
+### SEC-M2 (Medium, open, scheduled): the WebSocket session token travels in the URL
 
 `/ws?token=<12-hour bearer token>`. The server redacts it from its own logs
 (verified), but **CloudFront standard logs and ALB access logs record the
@@ -72,9 +72,10 @@ query string**, so live staff tokens would land in S3. Browsers cannot set an
 `Authorization` header on a WebSocket. Required now (section 6): do not log
 query strings for `/ws` (CloudFront logging v2 without `cs-uri-query`, or no
 access logging on that behaviour; ALB access logs either off or treated as
-secret, short retention). Recommended app change (not made, because
-`wsHub.ts` and the realtime client are being changed by the Migration agent):
-pass the token in `Sec-WebSocket-Protocol` or as the first message.
+secret, short retention). App change (pass the token in `Sec-WebSocket-Protocol` or as the first
+message): assigned to the Security agent, to start after the Migration agent's
+realtime changes are merged (Manager decision, 30 Nov). Until then the
+infrastructure keeps query strings out of the CloudFront and ALB logs.
 
 ### SEC-M3 (Medium, open, product): QR ordering becomes internet-facing on AWS (prior S-3)
 
@@ -85,7 +86,7 @@ must still accept before the kitchen sees them, so no food or money moves.
 Recommended: a WAF rate rule on `POST /api/qr/orders`, rotating codes when
 misuse is seen, and optionally a code that changes per sitting.
 
-### SEC-M4 (Medium, open, product): no limit or approval on discounts
+### SEC-M4 (Medium, open, business backlog): no limit or approval on discounts
 
 Any cashier may discount a bill up to 100 % of its pre-tax amount (validated
 server-side: no negative, NaN, Infinity, or above the subtotal; verified
@@ -93,14 +94,22 @@ live). The discount is recorded on the immutable bill but needs no manager.
 Recommended business decision: a percentage above which a manager PIN is
 required.
 
-### SEC-M5 (Medium, open, process): website order lookup by sequential reference
+### SEC-M5 (Medium, FIXED 1 Dec): website order lookup by sequential reference
 
 `GET /api/website/orders/WEB-000123` returns the customer's name, phone and
 email to any holder of a website API key, and references are sequential.
-Safe only if the Website calls the POS server-to-server and the key never
-reaches a browser. Website ordering is switched off (`WEBSITE_ORDERS_ENABLED`
-unset). Before switching it on: confirm the key stays server-side, and add an
-unguessable per-order token to the lookup.
+**Fixed** (`websiteApi.ts`, no migration): each order has an unguessable
+`accessToken` (HMAC-SHA256 of its reference under a key derived from
+`JWT_SECRET` for this purpose only, 43 base64url characters), returned by
+`POST /api/website/orders`. `GET /api/website/orders/<ref>` now requires it in
+the `X-Order-Token` header, compared in constant time; a missing, wrong or
+other order's token answers exactly like a non-existent order (404), so
+references cannot be probed. **Contract change for the Website team:** keep
+`accessToken` from the POST response and send it as `X-Order-Token` when
+polling. Rotating `JWT_SECRET` invalidates outstanding order tokens (and staff
+sessions). Test: `test/sec-lows-2026-12-01.test.ts` (red without the fix:
+no `accessToken`). Website ordering stays off in production (Manager decision);
+the key must still stay server-side.
 
 ### Low findings
 
@@ -112,16 +121,16 @@ unguessable per-order token to the lookup.
 | T-14 | The kitchen role received every catalog item's price and tax rate from `queries.listCatalogItems`, against "the kitchen never receives money" | **Fixed** (`a8cf847`): the kitchen screen reads only `listKitchenTickets`, so catalog item reads are limited to admin, manager, billing and cafe_billing (kitchen 403). A sweep test calls all 17 `queries.*` actions as the kitchen: only `listCategories` and `listKitchenTickets` answer, with no money field. The kitchen's other surfaces (`kitchen.setKitchenTicketStatus`, the `kitchen` WebSocket channel) carry ticket rows without prices (code review) |
 | SEC-L2 | Legacy Werkzeug hashes (older pbkdf2 defaults, even sha1) were never upgraded | **Fixed** (`e7e67d7`): after a fully successful sign-in a weaker hash is replaced with the current default (scrypt N=2^15, r=8, p=1, Werkzeug's default; OWASP suggests 2^17, a memory trade-off on a Pi). Wrong password or deactivated account never rewrites it |
 | SEC-L3 | Password hashing is synchronous (`scryptSync`/`pbkdf2Sync`), ~50–150 ms of blocked event loop per sign-in attempt | Open; mitigated by the lockout (30 attempts / 15 min / address) and the WAF rate rule |
-| SEC-L4 | `GET /api/health` is public and reports WebSocket connection counts | Open; harmless, could be trimmed for the public origin |
+| SEC-L4 | `GET /api/health` is public and reported WebSocket connection counts | **Fixed** (1 Dec): the body is now `{ok, db, time}` (200/503 unchanged for the ALB and `monitor.sh`, which only greps `"ok":true`); counts moved to `GET /api/realtime/stats`, admin/manager only (401/403 otherwise). `server-e2e.test.ts` updated; no tool or e2e script read the counts |
 | SEC-L5 | `DB_TLS_INSECURE=true` is honoured in production | Open; infra must never set it (section 6) |
 | SEC-L6 | CSP allows `style-src 'unsafe-inline'` and `img-src https:` | Accepted (inline SVG QR codes; dish photos by https link, set by managers only) |
 | SEC-L7 | Customer name/phone are free text, length capped only by the 2 MB body (staff only) | Open (prior S-6, part) |
 | SEC-L8 | Staff token in `localStorage` (prior S-7) | Accepted; strict CSP, no `dangerouslySetInnerHTML` with data (the only one renders library-generated QR SVG) |
 | SEC-L9 | "Keep one active admin" is not transactional (prior S-4); token minted in the sign-out second stays valid (prior S-5) | Accepted |
-| SEC-L10 | Website API key compared with `Set.has` (not constant-time) | Accepted; hash-set lookup leaks nothing usable over the network |
-| SEC-L11 | Webhook does not check `currency` | Accepted; the Razorpay order is created in INR and the amount is matched in paise |
+| SEC-L10 | Website API key compared with `Set.has` (not constant-time) | **Fixed** (1 Dec): `lib/websiteKeys.ts` compares SHA-256 digests with `timingSafeEqual` against every configured key, no early exit; used by `websiteApi` and `websiteMenu` |
+| SEC-L11 | Webhook did not check `currency` | **Fixed** (1 Dec): a capture or `order.paid` must be in INR (and still the exact advance); another currency or none is recorded as `currency-mismatch` and never confirms the order. 13 existing test payloads gained `currency: "INR"`, as real Razorpay payloads always carry it |
 | SEC-L12 | `console.error` of `pg` errors can put row values (PII) in logs as multi-line text | Open; recommend structured logging of `code` only |
-| SEC-L13 | `.gitignore` covers `.env*` but not `*.pem`, `*.key` | Open; recommend adding |
+| SEC-L13 | `.gitignore` covered `.env*` but not key material | **Fixed** (1 Dec): `*.pem`, `*.key`, `*.p12`, `*.pfx` ignored (no such file is tracked) |
 
 ## 3. Verified controls (independent re-test)
 
@@ -163,6 +172,9 @@ unguessable per-order token to the lookup.
 | SEC-L1 | `pos/web/src/lib/guestOrderKey.ts`, `src/screens/GuestMenu.tsx` | `src/lib/guestOrderKey.test.ts` (2) |
 | T-14 | `src/lib/config.ts` (`CATALOG_READ_ROLES`), `src/handlers/callable/queries.ts` | `test/sec-tester-findings.test.ts` (+2); `test/catalog-editor.test.ts` updated (kitchen now refused) |
 | SEC-L2 | `src/lib/werkzeugHash.ts` (`needsRehash`), `src/server/auth.ts` | `test/sec-password-rehash.test.ts` (3) |
+| SEC-M5, SEC-L10, SEC-L11, SEC-L13, SEC-L4 (1 Dec) | `src/handlers/http/{websiteApi,websiteMenu,paymentWebhook}.ts`, `src/lib/websiteKeys.ts`, `src/server/index.ts`, `.gitignore` | `test/sec-lows-2026-12-01.test.ts` (6); `test/server-e2e.test.ts` health test updated; 13 webhook payloads in 7 test files gained `currency: "INR"` |
+
+**Re-run after the 1 Dec fixes:** backend **319/319** (shards 76 + 53 + 96 + 90, plus `app-role` 4/4 with `TEST_APP_DATABASE_URL`), 0 fail; `tsc` and eslint clean.
 
 **Full regression run, after all fixes (HEAD `e7e67d7`):**
 
@@ -190,7 +202,8 @@ unguessable per-order token to the lookup.
 4. **CloudFront → origin:** do not forward or cache `Authorization`-bearing API
    responses (`/api/*`, `/ws` with CachingDisabled; forward all query strings,
    `Authorization`, `X-Guest-Session`, `Idempotency-Key`, `X-Api-Key`,
-   `X-Razorpay-Signature`, `Content-Type`). WebSocket upgrade on `/ws`.
+   `X-Order-Token`, `X-Razorpay-Signature`, `Content-Type`). WebSocket upgrade on `/ws`.
+   The ALB health check uses `GET /api/health` (200 when the database answers).
 5. **HSTS at CloudFront** (response headers policy, `max-age` ≥ 15552000):
    the app sends HSTS only when `X-Forwarded-Proto` is `https`, which the ALB
    sets from the CloudFront→ALB hop. Redirect HTTP to HTTPS at the viewer.

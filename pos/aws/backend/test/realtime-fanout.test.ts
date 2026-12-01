@@ -153,7 +153,7 @@ describe("default server (REALTIME_FANOUT unset)", () => {
       assert.deepEqual(heard, []);
       await app.ready();
       const health = await app.inject({ method: "GET", url: "/api/health" });
-      assert.equal(health.json().realtime.fanout, undefined, "health keeps its old shape");
+      assert.equal(health.json().realtime, undefined, "the public health check carries no realtime details");
     } finally {
       await listener.end().catch(() => undefined);
       await app.close();
@@ -205,8 +205,7 @@ describe("two server processes with REALTIME_FANOUT=pg", () => {
       if (child.exitCode !== null) throw new Error(`server exited: ${stderr}`);
       try {
         const r = await fetch(`${base}/api/health`);
-        const h: any = await r.json();
-        return r.status === 200 && h.realtime?.fanout?.listening === true;
+        return r.status === 200;
       } catch {
         return false;
       }
@@ -217,6 +216,16 @@ describe("two server processes with REALTIME_FANOUT=pg", () => {
   before(async () => {
     await getPool();
     [baseA, baseB] = await Promise.all([startServer(), startServer()]);
+    // Fan-out status is on the admin-only /api/realtime/stats (the public
+    // health check says only ok/db). Wait until both tasks are LISTENing.
+    const adminToken = await staff("admin", "fanout_ready_admin");
+    for (const base of [baseA, baseB]) {
+      await until(async () => {
+        const r = await fetch(`${base}/api/realtime/stats`, { headers: { authorization: `Bearer ${adminToken}` } });
+        const st: any = await r.json().catch(() => ({}));
+        return r.status === 200 && st.fanout?.listening === true;
+      }, 120_000, `fan-out on ${base} to listen`);
+    }
   });
 
   after(async () => {

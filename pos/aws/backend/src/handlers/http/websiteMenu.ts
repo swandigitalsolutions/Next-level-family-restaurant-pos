@@ -7,6 +7,7 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { getPool } from "../../lib/db";
 import { websiteImageUrl } from "../../lib/assetUrl";
+import { websiteKeyOk } from "../../lib/websiteKeys";
 import menuCredits from "../../data/menu-credits.json";
 
 // Photo attribution (CC BY / CC BY-SA need visible credit). Generated with the
@@ -14,9 +15,6 @@ import menuCredits from "../../data/menu-credits.json";
 // (photos cropped from the restaurant's own menu card do not).
 const CREDITS = menuCredits as Record<string, { author: string; license: string; sourceUrl: string }>;
 
-function allowedKeys(): Set<string> {
-  return new Set(String(process.env.WEBSITE_API_KEYS || "").split(",").map((k) => k.trim()).filter(Boolean));
-}
 function isoUtc(d: Date | null): string {
   return (d ?? new Date()).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
@@ -30,7 +28,7 @@ function creditFor(it: any): { imageCredit?: { author: string; license: string; 
 
 export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> => {
   const key = String(event.headers?.["x-api-key"] || "");
-  if (!key || !allowedKeys().has(key)) {
+  if (!websiteKeyOk(key)) {
     return { statusCode: 401, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: "unauthorized" }) };
   }
 
