@@ -105,8 +105,13 @@ export function CatalogScreen() {
   /** What is wrong with the draft, in the words the editor shows, or null. */
   function draftProblem(d: Draft): string | null {
     const price = d.price.trim();
-    if (price === "" || !Number.isFinite(Number(price)) || Number(price) < 0) {
-      return "Enter the price as a number of rupees, e.g. 180.";
+    // Same rule as the server (catalogAdmin priceOf): a plain amount, at most
+    // 2 decimals, more than ₹0 and at most ₹1,00,000.
+    if (!/^\d{1,6}(\.\d{1,2})?$/.test(price) || Number(price) > 100000) {
+      return "Enter the price as a number of rupees with at most 2 decimals, e.g. 180 or 249.50.";
+    }
+    if (Number(price) <= 0) {
+      return "The price must be more than ₹0. Give a free item as a discount on the bill.";
     }
     const stock = d.stock_qty.trim();
     if (stock !== "" && !/^\d+$/.test(stock)) {

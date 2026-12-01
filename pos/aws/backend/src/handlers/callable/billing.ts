@@ -11,7 +11,7 @@
 import { randomUUID } from "crypto";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine, round2 } from "../../lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine, round2, paymentMethodOf } from "../../lib/money";
 import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
@@ -111,7 +111,7 @@ export const handler = dispatch({
       // tax_percent is ignored rather than trusted.
       : computeFoodBill(rawItems, body?.discount, 0);
 
-    const paymentMethod = String(body?.payment_method ?? "Cash") || "Cash";
+    const paymentMethod = paymentMethodOf(body?.payment_method);
     const customerName = String(body?.customer_name ?? "-").trim() || "-";
     const customerPhone = String(body?.customer_phone ?? "-").trim() || "-";
     const tableId = body?.table_id ? String(body.table_id) : null;
@@ -227,7 +227,7 @@ export const handler = dispatch({
     const caller = assertRole(event as any, [...OPERATIONAL]);
     const sessionId = String(body?.session_id ?? "");
     if (!sessionId) throw new HttpError(422, "invalid-argument", "session_id is required");
-    const paymentMethod = String(body?.payment_method ?? "Cash").trim() || "Cash";
+    const paymentMethod = paymentMethodOf(body?.payment_method);
 
     const result = await withTransaction(async (client) => {
       const sessRes = await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [sessionId]);

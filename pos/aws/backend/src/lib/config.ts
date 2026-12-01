@@ -51,6 +51,10 @@ export const AUDIT_ROLES: Role[] = ["admin", "owner"];
 export const DASHBOARD_ROLES: Role[] = ["admin", "manager", "owner", "billing"];
 /** Any operational (non-owner) login — used for catalog/name reads. */
 export const OPS_ROLES: Role[] = ["admin", "manager", "billing", "cafe_billing", "kitchen"];
+/** Catalog ITEM reads carry prices and tax rates: the roles that sell or edit
+ * the menu only. The kitchen never receives money (README rule 4), and its
+ * screen reads tickets, not the catalog. */
+export const CATALOG_READ_ROLES: Role[] = ["admin", "manager", "billing", "cafe_billing"];
 
 /** Catalog sales channel — the explicit "which till sells this" field on every
  * catalog + category doc. RESTAURANT = food/alcohol; OUTSIDE_CAFE = the cafe till. */
