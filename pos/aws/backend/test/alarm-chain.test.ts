@@ -188,7 +188,7 @@ test("a Razorpay-confirmed website order broadcasts on website_orders so recepti
   const raw = JSON.stringify({
     event: "payment.captured",
     payload: {
-      payment: { entity: { id: "pay_alarmtest", order_id: order.payment.providerOrderId, amount: order.advancePaise } },
+      payment: { entity: { id: "pay_alarmtest", order_id: order.payment.providerOrderId, amount: order.advancePaise, currency: "INR" } },
     },
   });
   const res: any = await paymentWebhook({

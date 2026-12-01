@@ -77,8 +77,8 @@ async function until(cond, ms, what) {
 async function main() {
   for (const [name, base] of [["A", A], ["B", B]]) {
     const h = await api(base, "/api/health");
-    ok(h.status === 200 && h.body.db === "up" && h.body.realtime?.fanout?.listening === true,
-      `replica ${name} /api/health`, `HTTP ${h.status} db=${h.body.db} fanout.listening=${h.body.realtime?.fanout?.listening} instance=${h.body.realtime?.fanout?.instanceId}`);
+    ok(h.status === 200 && h.body.ok === true && h.body.db === "up" && h.body.realtime === undefined,
+      `replica ${name} /api/health (public, minimal)`, `HTTP ${h.status} db=${h.body.db}`);
   }
   const home = await fetch(A + "/");
   ok(home.status === 200 && (home.headers.get("content-type") || "").includes("text/html"), "web app served at /", `HTTP ${home.status}, CSP ${home.headers.get("content-security-policy") ? "set" : "missing"}`);
@@ -87,6 +87,14 @@ async function main() {
 
   const admin = await login(A, "admin", adminPw);
   ok(true, "admin signs in on replica A (bootstrap account from its secret)");
+  for (const [name, base] of [["A", A], ["B", B]]) {
+    const r = await fetch(base + "/api/realtime/stats", { headers: { authorization: `Bearer ${admin}` } });
+    const st = await r.json().catch(() => ({}));
+    ok(r.status === 200 && st.fanout?.listening === true, `replica ${name} fan-out listening (/api/realtime/stats, admin)`,
+      `HTTP ${r.status} fanout.listening=${st.fanout?.listening} instance=${st.fanout?.instanceId}`);
+  }
+  const anon = await fetch(A + "/api/realtime/stats");
+  ok(anon.status === 401, "realtime stats refused without a session", `HTTP ${anon.status}`);
 
   const sfx = randomBytes(3).toString("hex");
   const pw = "Smoke#" + randomBytes(9).toString("base64url");

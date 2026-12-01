@@ -35,7 +35,7 @@ function sendWebhook(payload: object) {
 }
 
 function capturedEvent(providerOrderId: string, amountPaise: number, paymentId = "pay_test1") {
-  return { event: "payment.captured", payload: { payment: { entity: { id: paymentId, order_id: providerOrderId, amount: amountPaise } } } };
+  return { event: "payment.captured", payload: { payment: { entity: { id: paymentId, order_id: providerOrderId, amount: amountPaise, currency: "INR" } } } };
 }
 
 test("valid capture confirms the order (status CONFIRMED, paymentStatus ADVANCE_PAID)", async () => {
@@ -107,7 +107,7 @@ test("a stray event AFTER confirmation never reverts a confirmed order", async (
 
 test("payment.failed on a still-pending order -> PAYMENT_FAILED", async () => {
   const o = await createOrder();
-  const raw = JSON.stringify({ event: "payment.failed", payload: { payment: { entity: { id: "pay_fail1", order_id: o.providerOrderId, amount: o.advancePaise } } } });
+  const raw = JSON.stringify({ event: "payment.failed", payload: { payment: { entity: { id: "pay_fail1", order_id: o.providerOrderId, amount: o.advancePaise, currency: "INR" } } } });
   const sig = signWebhookBody("test-webhook-secret", raw);
   const res: any = await webhookHandler({ requestContext: { http: { method: "POST" } }, headers: { "x-razorpay-signature": sig }, body: raw, isBase64Encoded: false } as any);
   assert.equal(JSON.parse(res.body).status, "payment-failed");

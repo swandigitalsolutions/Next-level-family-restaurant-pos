@@ -6,7 +6,7 @@
 
 | When | Check |
 |---|---|
-| Opening | Dashboard `pos-<env>`: healthy tasks = desired, no alarm in ALARM. `curl -s https://<url>/api/health \| jq` → `ok:true`, `db:"up"`, `realtime.fanout.listening:true` |
+| Opening | Dashboard `pos-<env>`: healthy tasks = desired, no alarm in ALARM. `curl -s https://<url>/api/health \| jq` → `ok:true`, `db:"up"`. Fan-out: `GET /api/realtime/stats` with an admin/manager token → `fanout.listening:true` |
 | Weekly | AWS Backup jobs succeeded (vault `pos-<env>-vault`); ECR scan findings for the running tag; RDS storage trend; WAF blocked-request spikes (`aws-waf-logs-pos-<env>`) |
 | Monthly | Restore drill: PITR to a scratch instance, run `db-verify.mjs` against live (expect PASS for data as of the restore time), delete the scratch instance. Review CloudTrail for console sign-ins and IAM changes |
 

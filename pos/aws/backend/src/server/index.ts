@@ -203,12 +203,19 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
     } catch {
       db = "down";
     }
-    return reply.code(db === "up" ? 200 : 503).send({
-      ok: db === "up",
-      db,
-      realtime: fanout ? { ...hub.stats(), fanout: fanout.stats() } : hub.stats(),
-      time: new Date().toISOString(),
-    });
+    // Public (the load balancer and monitor.sh read it), so it says only
+    // whether the server and its database answer. The live terminal counts
+    // are on /api/realtime/stats, for admin and manager.
+    return reply.code(db === "up" ? 200 : 503).send({ ok: db === "up", db, time: new Date().toISOString() });
+  });
+
+  app.get("/api/realtime/stats", async (req, reply) => {
+    const auth = await authenticate(req.headers.authorization);
+    if (!auth.ok) return reply.code(auth.status).send({ error: { code: auth.code, message: auth.message } });
+    if (!["admin", "manager"].includes(auth.caller.role)) {
+      return reply.code(403).send({ error: { code: "permission-denied", message: "You do not have permission to perform this action." } });
+    }
+    return reply.send(fanout ? { ...hub.stats(), fanout: fanout.stats() } : hub.stats());
   });
 
   /* ── auth ────────────────────────────────────────────────────────────── */

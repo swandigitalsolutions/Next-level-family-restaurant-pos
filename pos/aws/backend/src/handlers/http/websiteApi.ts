@@ -6,7 +6,8 @@
  *   POST /api/website/orders        re-price the cart, mint WEB-000123, create
  *                                   the PENDING_PAYMENT order + a Razorpay order
  *                                   for the 50% advance
- *   GET  /api/website/orders/<ref>  the same WebsiteOrder (website polls)
+ *   GET  /api/website/orders/<ref>  the same WebsiteOrder (website polls); needs
+ *                                   X-Order-Token: <accessToken from the POST>
  *
  * Idempotency-Key handling, outcome-for-outcome, matches the Firestore version
  * (see lib/idempotency.ts port notes). App Check has no AWS equivalent — the
@@ -26,12 +27,36 @@ import {
   releaseIdempotencyKey, awaitIdempotencyResult,
 } from "../../lib/idempotency";
 import { ok, err, withErrors } from "../../lib/http";
+import { websiteKeyOk } from "../../lib/websiteKeys";
+import crypto from "crypto";
 
-const keys = () => new Set(String(process.env.WEBSITE_API_KEYS || "").split(",").map((k) => k.trim()).filter(Boolean));
+/* SEC-M5: references are sequential (WEB-000123), and GET by reference used
+   to return the customer's name, phone and email to any key holder. Each
+   order now has its own unguessable token: an HMAC of its reference under a
+   key derived from JWT_SECRET for this purpose only, so nothing new is
+   stored. POST hands it to the website as `accessToken`; GET needs it in
+   the X-Order-Token header, and answers a wrong or missing token exactly
+   like an order that does not exist. */
+function orderTokenKey(): Buffer {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) throw new Error("JWT_SECRET is not configured");
+  return crypto.createHmac("sha256", secret).update("website-order-token-v1").digest();
+}
+export function websiteOrderToken(ref: string): string {
+  return crypto.createHmac("sha256", orderTokenKey()).update(String(ref)).digest("base64url");
+}
+function orderTokenOk(ref: string, offered: unknown): boolean {
+  if (typeof offered !== "string" || !offered) return false;
+  const want = crypto.createHash("sha256").update(websiteOrderToken(ref)).digest();
+  const got = crypto.createHash("sha256").update(offered).digest();
+  return crypto.timingSafeEqual(want, got);
+}
+
 
 function websiteOrderWire(row: any) {
   return {
     ref: row.ref,
+    accessToken: websiteOrderToken(row.ref),
     status: row.status,
     paymentStatus: row.payment_status,
     items: (row.items || []).map((it: any) => ({
@@ -182,7 +207,7 @@ async function handlePost(event: APIGatewayProxyEventV2): Promise<APIGatewayProx
 
 export const handler = withErrors(async (event: any): Promise<APIGatewayProxyResultV2> => {
   const key = String(event.headers?.["x-api-key"] || "");
-  if (!key || !keys().has(key)) return err("unauthorized", 401, "unauthenticated");
+  if (!websiteKeyOk(key)) return err("unauthorized", 401, "unauthenticated");
 
   const method = event.requestContext.http.method;
   const parts = String(event.rawPath || "").replace(/^\/+/, "").replace(/^api\/website\/?/, "").split("/").filter(Boolean);
@@ -190,6 +215,7 @@ export const handler = withErrors(async (event: any): Promise<APIGatewayProxyRes
   try {
     if (method === "POST" && parts[0] === "orders" && !parts[1]) return await handlePost(event);
     if (method === "GET" && parts[0] === "orders" && parts[1]) {
+      if (!orderTokenOk(parts[1], event.headers?.["x-order-token"])) return err("order not found", 404, "not-found");
       const row = await loadOrderByRef(parts[1]);
       if (!row) return err("order not found", 404, "not-found");
       return ok(websiteOrderWire(row));
