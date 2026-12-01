@@ -107,12 +107,11 @@ for (const env of ["staging", "prod"] as const) {
       assert.match(JSON.stringify(origin.OriginCustomHeaders[0].HeaderValue), /resolve:secretsmanager/);
     });
 
-    test("ALB: idle timeout suits WebSockets, invalid headers dropped, access logs on", () => {
+    test("ALB: idle timeout suits WebSockets, invalid headers dropped", () => {
       app.hasResourceProperties("AWS::ElasticLoadBalancingV2::LoadBalancer", {
         LoadBalancerAttributes: Match.arrayWith([
           { Key: "idle_timeout.timeout_seconds", Value: "120" },
           { Key: "routing.http.drop_invalid_header_fields.enabled", Value: "true" },
-          { Key: "access_logs.s3.enabled", Value: "true" },
         ]),
       });
     });
@@ -172,7 +171,99 @@ for (const env of ["staging", "prod"] as const) {
         assert.equal(b.AllowedMethods.length, 7);
       }
       assert.ok(cfg.WebACLId, "WAF attached");
-      assert.ok(cfg.Logging, "access logs on");
+    });
+
+    /* ── Security's mandatory infra requirements (SECURITY_AUDIT_REPORT.md §6) ── */
+
+    test("SEC 3: ALB appends to X-Forwarded-For (never preserve/remove)", () => {
+      app.hasResourceProperties("AWS::ElasticLoadBalancingV2::LoadBalancer", {
+        LoadBalancerAttributes: Match.arrayWith([{ Key: "routing.http.xff_header_processing.mode", Value: "append" }]),
+      });
+    });
+
+    test("SEC 4/5: /api/* and /ws uncached, all viewer headers + query strings forwarded, HSTS >= 180 days, HTTP redirected", () => {
+      const dist = (Object.values(edge.findResources("AWS::CloudFront::Distribution"))[0] as any).Properties.DistributionConfig;
+      const ws = dist.CacheBehaviors.find((b: any) => b.PathPattern === "/ws");
+      const api = dist.CacheBehaviors.find((b: any) => b.PathPattern === "/api/*");
+      for (const b of [api, ws]) {
+        assert.equal(b.CachePolicyId, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad", "CachingDisabled");
+        // AllViewerExceptHostHeader: every viewer header (Authorization, X-Guest-Session, Idempotency-Key,
+        // X-Api-Key, X-Razorpay-Signature, Content-Type, Upgrade/Sec-WebSocket-*), all cookies, all query strings.
+        assert.equal(b.OriginRequestPolicyId, "b689b0a8-53d0-40ab-baf2-68738e2966ac");
+        assert.equal(b.ViewerProtocolPolicy, "redirect-to-https");
+        assert.ok(b.ResponseHeadersPolicyId, "HSTS policy attached");
+      }
+      edge.hasResourceProperties("AWS::CloudFront::ResponseHeadersPolicy", {
+        ResponseHeadersPolicyConfig: Match.objectLike({
+          SecurityHeadersConfig: Match.objectLike({
+            StrictTransportSecurity: Match.objectLike({ Override: true, AccessControlMaxAgeSec: Match.anyValue() }),
+          }),
+        }),
+      });
+      const rhp = Object.values(edge.findResources("AWS::CloudFront::ResponseHeadersPolicy"))[0] as any;
+      assert.ok(rhp.Properties.ResponseHeadersPolicyConfig.SecurityHeadersConfig.StrictTransportSecurity.AccessControlMaxAgeSec >= 15552000);
+    });
+
+    test("SEC 6: no CloudFront or ALB access logs (they keep the /ws?token= query string); WAF logs redact it", () => {
+      const dist = (Object.values(edge.findResources("AWS::CloudFront::Distribution"))[0] as any).Properties.DistributionConfig;
+      assert.equal(dist.Logging, undefined);
+      const lb = Object.values(app.findResources("AWS::ElasticLoadBalancingV2::LoadBalancer"))[0] as any;
+      const attrs = Object.fromEntries((lb.Properties.LoadBalancerAttributes ?? []).map((a: any) => [a.Key, a.Value]));
+      assert.notEqual(attrs["access_logs.s3.enabled"], "true");
+      const logCfg = Object.values(t(p.edgeGlobal).findResources("AWS::WAFv2::LoggingConfiguration"))[0] as any;
+      const red = JSON.stringify(logCfg.Properties.RedactedFields);
+      for (const f of ["QueryString", "authorization", "x-guest-session", "x-api-key"]) assert.match(red, new RegExp(f));
+      const logBucket = Object.entries(data.findResources("AWS::S3::Bucket")).find(([id]) => id.startsWith("AccessLogs"))![1] as any;
+      assert.ok(logBucket.Properties.BucketEncryption, "log bucket encrypted");
+      assert.ok(logBucket.Properties.LifecycleConfiguration.Rules[0].ExpirationInDays <= 90, "short retention");
+    });
+
+    test("SEC 7/8/10: secrets only via ECS secrets; DB TLS verify-full with the RDS CA; no test-only switches; production mode", () => {
+      const tds = Object.values(app.findResources("AWS::ECS::TaskDefinition")) as any[];
+      const appC = tds.flatMap((td) => td.Properties.ContainerDefinitions).find((c: any) => c.Name === "app");
+      const env = Object.fromEntries(appC.Environment.map((e: any) => [e.Name, e.Value]));
+      assert.equal(env.NODE_ENV, "production");
+      assert.equal(env.DB_SSL, "true");
+      assert.equal(env.DB_CA_BUNDLE, "/etc/ssl/certs/rds-global-bundle.pem");
+      for (const banned of ["DB_TLS_INSECURE", "ALLOW_DB_SUPERUSER", "ALLOW_MOCK_PAYMENTS", "DATABASE_URL", "JWT_SECRET", "WEBSITE_API_KEYS"]) {
+        assert.equal(env[banned], undefined, `${banned} must not be plain env`);
+      }
+      const secrets = appC.Secrets.map((x: any) => x.Name);
+      for (const need of ["JWT_SECRET", "WEBSITE_API_KEYS", "POS_APP_SECRET"]) assert.ok(secrets.includes(need), need);
+      // generated lengths satisfy configProblems (JWT >= 32, website keys >= 24)
+      const gen = Object.values(data.findResources("AWS::SecretsManager::Secret")).map((x: any) => x.Properties.GenerateSecretString);
+      assert.ok(gen.some((g: any) => g?.PasswordLength === 64), "JWT secret 64 chars");
+      assert.ok(gen.some((g: any) => g?.PasswordLength === 48), "website keys 48 chars");
+      data.hasResourceProperties("AWS::RDS::DBParameterGroup", { Parameters: Match.objectLike({ "rds.force_ssl": "1" }) });
+    });
+
+    test("SEC 7: with website ordering on, the Razorpay keys are ECS secrets too", () => {
+      const q = build(env, { websiteOrdersEnabled: "true" });
+      const appC = (Object.values(t(q.app).findResources("AWS::ECS::TaskDefinition")) as any[])
+        .flatMap((td) => td.Properties.ContainerDefinitions).find((c: any) => c.Name === "app");
+      const secrets = appC.Secrets.map((x: any) => x.Name);
+      for (const k of ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"]) assert.ok(secrets.includes(k), k);
+      assert.ok(!appC.Environment.some((e: any) => /RAZORPAY/.test(e.Name)));
+    });
+
+    test("SEC 9: WAF rate rules on POST login and POST QR orders; managed rules; body-size exempt only for the photo upload", () => {
+      const acl = Object.values(t(p.edgeGlobal).findResources("AWS::WAFv2::WebACL"))[0] as any;
+      const rules = acl.Properties.Rules as any[];
+      const byName = Object.fromEntries(rules.map((r) => [r.Name, r]));
+      for (const [name, path] of [["rate-login", "/api/auth/login"], ["rate-qr-orders", "/api/qr/orders"]]) {
+        const sd = JSON.stringify(byName[name].Statement.RateBasedStatement.ScopeDownStatement);
+        assert.match(sd, /"Method"/);
+        assert.match(sd, /"SearchString":"POST"/);
+        assert.match(sd, new RegExp(path.replace(/\//g, "\\/")));
+      }
+      assert.ok(byName.AWSManagedRulesCommonRuleSet && byName.AWSManagedRulesKnownBadInputsRuleSet);
+      const overrides = byName.AWSManagedRulesCommonRuleSet.Statement.ManagedRuleGroupStatement.RuleActionOverrides;
+      assert.deepEqual(overrides, [{ Name: "SizeRestrictions_BODY", ActionToUse: { Count: {} } }]);
+      const guard = JSON.stringify(byName["body-size-except-photo-upload"]);
+      assert.match(guard, /SizeRestrictions_Body/);
+      assert.match(guard, /\/api\/callable\/catalogAdmin\/uploadItemImage/);
+      assert.ok(byName["body-size-except-photo-upload"].Priority > byName.AWSManagedRulesCommonRuleSet.Priority);
+      assert.deepEqual(byName["body-size-except-photo-upload"].Action, { Block: {} });
     });
 
     test("CI role trusts only this repo's GitHub environment", () => {
