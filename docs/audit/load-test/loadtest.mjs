@@ -9,7 +9,7 @@ const WebSocket = require("ws");
 const BASE = process.env.BASE_URL || "http://127.0.0.1:8081";
 const [SESSIONS, SECONDS, LABEL, THINK = "1"] = process.argv.slice(2);
 const N = Number(SESSIONS), DUR = Number(SECONDS) * 1000, THINK_SCALE = Number(THINK);
-const PW = { admin: "admin123", manager: "manager123", owner: "owner123", cashier: "cashier123", cook: "cook123", cafe: "cafe123" };
+const PW = { admin: "admin123", manager: "manager123", owner: "owner123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234" };
 
 const lat = {}; const errors = {}; const counts = {};
 const rec = (op, ms, ok, info) => {

@@ -32,6 +32,22 @@ function assertFits(amount: number, what: string): void {
   }
 }
 
+/** The payment methods the tills (Billing, Cafe) and the Website-orders screen
+ * offer. The method is stored on an append-only bill, so anything else (a
+ * made-up name, 5,000 characters) would sit in the books for good. Case and
+ * surrounding spaces are forgiven (the website screen sends lowercase); the
+ * stored spelling is the one the tills use. Missing means Cash, as before. */
+export const PAYMENT_METHODS = ["Cash", "Card", "UPI"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export function paymentMethodOf(raw: unknown): PaymentMethod {
+  if (raw === undefined || raw === null || raw === "") return "Cash";
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  const found = PAYMENT_METHODS.find((m) => m.toLowerCase() === s);
+  if (!found) throw new ValidationError("payment_method must be Cash, Card or UPI");
+  return found;
+}
+
 export function round2(x: number): number {
   return Math.round((Number(x) || 0) * 100) / 100;
 }
