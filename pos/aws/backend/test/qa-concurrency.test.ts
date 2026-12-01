@@ -240,3 +240,29 @@ test("QA-C8 twenty tables ordering at the same moment: every guest's order is ta
   const nos = (await pool.query("SELECT order_no FROM qr_orders")).rows.map((r) => r.order_no);
   assert.deepEqual(seqOf(nos), oneTo(20));
 });
+
+/* QA-D4: waiters on DIFFERENT tables opening and saving at the same moment.
+   openTable and saveTableSession ran SERIALIZABLE; their reads of
+   table_sessions take SSI predicate locks that make unrelated tables
+   "conflict", and under a busy service the 5 retries ran out: 500s on
+   table.open / table.save in the 50-session load run (PERFORMANCE_REPORT). */
+test("QA-C9 twenty waiters open and fill twenty different tables at once, three rounds: nobody is refused", async () => {
+  const pool = await getPool();
+  const food = await seedCategory(pool, "food");
+  const dish = await seedItem(pool, { kind: "food", categoryId: food, name: "Dal", price: 150 });
+  const waiters = await Promise.all(Array.from({ length: 20 }, () => as("billing")));
+  const tables: string[] = [];
+  for (let i = 1; i <= 20; i++) tables.push(await seedTable(pool, `W${i}`));
+  const failures: string[] = [];
+  for (let round = 1; round <= 3; round++) {
+    const opened = await Promise.all(tables.map((t, i) => waiters[i].billing("openTable", { table_id: t })));
+    opened.forEach((r, i) => r.status !== 200 && failures.push(`round ${round} open W${i + 1}: ${r.status} ${JSON.stringify(r.body)}`));
+    const saved = await Promise.all(opened.map((r, i) => r.status === 200
+      ? waiters[i].queries("saveTableSession", { id: r.body.session.id, items: [{ item_id: dish, qty: round }] })
+      : Promise.resolve({ status: 0, body: null })));
+    saved.forEach((r, i) => r.status !== 200 && failures.push(`round ${round} save W${i + 1}: ${r.status} ${JSON.stringify(r.body)}`));
+  }
+  assert.deepEqual(failures, [], failures.join("\n"));
+  const open = await pool.query("SELECT count(*)::int n FROM table_sessions WHERE status='open'");
+  assert.equal(open.rows[0].n, 20, "one open session per table, never two");
+});
