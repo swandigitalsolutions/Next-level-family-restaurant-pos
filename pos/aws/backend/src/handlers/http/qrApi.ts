@@ -212,7 +212,13 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
             [publicRef, orderNo, table.id, table.table_no, customerName, note, subtotal, taxTotal, grandTotal, now, dateKey(now, RESTAURANT_TZ), JSON.stringify(clean), guestSessionHash(guestSession), clientRef, requestHash],
           );
           return true;
-        });
+          /* READ COMMITTED, as counter bills run (billing.ts BILL_TX): the
+             counter row is locked FOR UPDATE and re-read at its latest value,
+             so numbering stays gap-free, and a duplicate client_ref is caught
+             by its unique index. Under SERIALIZABLE every guest queued behind
+             the counter lock aborted with 40001 and retried; a burst of 20
+             simultaneous orders ran out of retries and a guest got a 500 (QA-D3). */
+        }, { isolation: "READ COMMITTED" });
       } catch (e: any) {
         // Two retries raced and this one lost on the unique index (or ran out
         // of serialization retries behind the winner): answer with the winner's order.

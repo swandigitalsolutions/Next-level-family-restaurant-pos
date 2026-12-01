@@ -64,7 +64,9 @@ const MATRIX: Array<[string, string, unknown, Role[]]> = [
   ["qrOrdersAdmin", "pushQrOrderToBill", {}, OPS],
 
   ["queries", "listCategories", {}, MENU_READERS],
-  ["queries", "listCatalogItems", {}, MENU_READERS],
+  // Prices are money: the kitchen no longer reads the priced catalog
+  // (Security, main 0e008c2). Category names stay readable to it.
+  ["queries", "listCatalogItems", {}, ["admin", "manager", "billing", "cafe_billing"]],
   ["queries", "listTables", {}, OPS],
   ["queries", "getTableSession", {}, OPS],
   ["queries", "saveTableSession", {}, OPS],

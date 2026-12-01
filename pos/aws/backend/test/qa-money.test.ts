@@ -202,13 +202,11 @@ test("QA-M5 counter bills: alcohol taxed per line at the menu rate, food and caf
   assert.equal(paise(byType.CAFE.grand_total), 8750, "cafe ignores a client tax_percent");
 });
 
-/* QA-D2 (open, assigned via the QA report): the tills offer Cash / Card / UPI
-   only (web Billing.tsx, Cafe.tsx), but the server stores any string as the
-   payment method, of any length. The dashboard's "by payment" breakdown
-   (lib/statsService) groups on it, so one stray value splits the day's
-   reconciliation. Marked `todo` so it runs and is reported without turning
-   the suite red until the fix is assigned; remove the option once fixed. */
-test("QA-M6 the payment method is one of Cash, Card or UPI; anything else is refused", { todo: "QA-D2 open: server accepts any payment_method" }, async () => {
+/* QA-D2: the tills offer Cash / Card / UPI only, but the server used to store
+   any string as the payment method, of any length, and the dashboard's "by
+   payment" breakdown groups on it. Fixed by Security (lib/money
+   paymentMethodOf, merged from main 0e008c2); this test was a `todo` until then. */
+test("QA-M6 the payment method is one of Cash, Card or UPI; anything else is refused", async () => {
   const pool = await getPool();
   const food = await seedCategory(pool, "food");
   const dosa = await seedItem(pool, { kind: "food", categoryId: food, name: "Dosa", price: 100 });
