@@ -176,7 +176,7 @@ test("ACT 1 — online pre-order: menu, 50% advance, reception rings, kitchen ri
           this, and nothing else, is what confirms an order. */
     const raw = JSON.stringify({
       event: "payment.captured",
-      payload: { payment: { entity: { id: "pay_priya_1", order_id: order.payment.providerOrderId, amount: order.advancePaise } } },
+      payload: { payment: { entity: { id: "pay_priya_1", order_id: order.payment.providerOrderId, amount: order.advancePaise, currency: "INR" } } },
     });
     const hook = await fetch(`${base}/api/razorpay/webhook`, {
       method: "POST",
@@ -489,7 +489,7 @@ test("a duplicate Razorpay webhook does not confirm an order twice or double-cou
 
   const raw = JSON.stringify({
     event: "payment.captured",
-    payload: { payment: { entity: { id: "pay_dupe", order_id: created.payment.providerOrderId, amount: created.advancePaise } } },
+    payload: { payment: { entity: { id: "pay_dupe", order_id: created.payment.providerOrderId, amount: created.advancePaise, currency: "INR" } } },
   });
   const send = () => fetch(`${base}/api/razorpay/webhook`, {
     method: "POST",
@@ -517,7 +517,7 @@ test("a webhook with a forged signature changes nothing", async () => {
 
   const raw = JSON.stringify({
     event: "payment.captured",
-    payload: { payment: { entity: { id: "pay_forged", order_id: created.payment.providerOrderId, amount: created.advancePaise } } },
+    payload: { payment: { entity: { id: "pay_forged", order_id: created.payment.providerOrderId, amount: created.advancePaise, currency: "INR" } } },
   });
   const res = await fetch(`${base}/api/razorpay/webhook`, {
     method: "POST",
@@ -541,7 +541,7 @@ test("paying less than the advance is refused — the order does not become conf
 
   const raw = JSON.stringify({
     event: "payment.captured",
-    payload: { payment: { entity: { id: "pay_short", order_id: created.payment.providerOrderId, amount: 100 } } },
+    payload: { payment: { entity: { id: "pay_short", order_id: created.payment.providerOrderId, amount: 100, currency: "INR" } } },
   });
   await fetch(`${base}/api/razorpay/webhook`, {
     method: "POST",

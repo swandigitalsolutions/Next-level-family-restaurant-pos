@@ -270,9 +270,9 @@ test("a guest whose first card attempt failed and who then paid is confirmed, no
     const raw = JSON.stringify(payload);
     return webhookHandler({ requestContext: { http: { method: "POST" } }, headers: { "x-razorpay-signature": signWebhookBody("test-webhook-secret", raw) }, body: raw, isBase64Encoded: false } as any) as Promise<any>;
   };
-  const failed = await send({ event: "payment.failed", payload: { payment: { entity: { id: "pay_try1", order_id: o.payment.providerOrderId, amount: o.advancePaise } } } });
+  const failed = await send({ event: "payment.failed", payload: { payment: { entity: { id: "pay_try1", order_id: o.payment.providerOrderId, amount: o.advancePaise, currency: "INR" } } } });
   assert.equal(JSON.parse(failed.body).status, "payment-failed");
-  const paid = await send({ event: "payment.captured", payload: { payment: { entity: { id: "pay_try2", order_id: o.payment.providerOrderId, amount: o.advancePaise } } } });
+  const paid = await send({ event: "payment.captured", payload: { payment: { entity: { id: "pay_try2", order_id: o.payment.providerOrderId, amount: o.advancePaise, currency: "INR" } } } });
   assert.equal(JSON.parse(paid.body).status, "confirmed");
   const row = (await (await getPool()).query("SELECT status, payment_status, paid_paise FROM website_orders WHERE ref=$1", [o.ref])).rows[0];
   assert.equal(row.status, "CONFIRMED");
