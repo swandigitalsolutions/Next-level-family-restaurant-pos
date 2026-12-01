@@ -15,6 +15,7 @@ import { money } from "../lib/format";
 import { Button, EmptyState, Field, Input, Sheet, Spinner, NumberStepper } from "../components/ui";
 import { DishPhoto } from "../components/DishPhoto";
 import "./GuestMenu.css";
+import { newOrderKey } from "../lib/guestOrderKey";
 
 interface MenuItem {
   id: string;
@@ -69,11 +70,6 @@ function saveGuestSession(token: string, value: string): void {
    does the next one get a new key. Ignored after two hours. */
 const PENDING_KEY = (token: string) => `nlfr.qr.pending.${token}`;
 const PENDING_TTL_MS = 2 * 60 * 60 * 1000;
-function newOrderKey(): string {
-  const c = globalThis.crypto;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID().replace(/-/g, "");
-  return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join("");
-}
 function orderKeyFor(token: string): string {
   try {
     const p = JSON.parse(localStorage.getItem(PENDING_KEY(token)) || "null");
