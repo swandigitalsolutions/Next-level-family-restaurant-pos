@@ -30,3 +30,9 @@ __pycache__/
 
 # Local test-account passwords for pos/tools/verify (see dev-logins.example.json).
 pos/tools/verify/dev-logins.json
+
+# private keys and certificate bundles: never commit one (TLS, signing, client certs)
+*.pem
+*.key
+*.p12
+*.pfx

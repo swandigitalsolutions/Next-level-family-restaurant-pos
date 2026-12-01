@@ -81,7 +81,7 @@ test("the Razorpay webhook confirms a paid website order when connected as pos_a
   });
   assert.equal(created.statusCode, 201, created.body);
   const o = JSON.parse(created.body);
-  const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_app1", order_id: o.payment.providerOrderId, amount: o.advancePaise } } } });
+  const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_app1", order_id: o.payment.providerOrderId, amount: o.advancePaise, currency: "INR" } } } });
   const send = () => webhookHandler({ requestContext: { http: { method: "POST" } }, headers: { "x-razorpay-signature": signWebhookBody("test-webhook-secret", raw) }, body: raw, isBase64Encoded: false });
   const res: any = await send();
   assert.equal(res.statusCode, 200);
@@ -98,7 +98,7 @@ test("two deliveries of the same payment arriving together confirm the order onc
     body: JSON.stringify({ items: [{ id: "i1", qty: 1 }], customer: { name: "Ravi" }, fulfillment: { type: "pickup" } }), isBase64Encoded: false,
   });
   const o = JSON.parse(created.body);
-  const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_race", order_id: o.payment.providerOrderId, amount: o.advancePaise } } } });
+  const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_race", order_id: o.payment.providerOrderId, amount: o.advancePaise, currency: "INR" } } } });
   const send = () => webhookHandler({ requestContext: { http: { method: "POST" } }, headers: { "x-razorpay-signature": signWebhookBody("test-webhook-secret", raw) }, body: raw, isBase64Encoded: false });
   const results: any[] = await Promise.all([send(), send(), send()]);
   const statuses = results.map((r) => JSON.parse(r.body).status).sort();

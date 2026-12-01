@@ -53,6 +53,9 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
   const razorpayPaymentId = String(payEntity.id || "");
   const razorpayOrderId = String(evt === "order.paid" ? orderEntity.id || "" : payEntity.order_id || "");
   const amountPaise = Number(evt === "order.paid" ? orderEntity.amount_paid ?? orderEntity.amount ?? 0 : payEntity.amount ?? 0);
+  // Every website order is created in INR (lib/razorpay). A capture in any
+  // other currency, or one that names none, is not the advance we asked for.
+  const currency = String((evt === "order.paid" ? orderEntity.currency : payEntity.currency) ?? "").toUpperCase();
 
   if (!razorpayOrderId) return { statusCode: 200, body: JSON.stringify({ ok: true, ignored: "no razorpay order id on payload" }) };
   if (isPaid && evt !== "order.paid" && !razorpayPaymentId) {
@@ -115,7 +118,15 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       return { status: "payment-failed", ref: order.ref };
     }
 
-    // 5) captured/paid — amount MUST equal the 50% advance computed at order-create
+    // 5) captured/paid — in INR, and the amount MUST equal the 50% advance
+    //    computed at order-create. A wrong currency is refused like a wrong amount.
+    if (currency !== "INR") {
+      if (!retriedAfterFailure) {
+        await client.query("UPDATE website_orders SET payment_status='FAILED', status='PAYMENT_FAILED', updated_at=$2 WHERE id=$1", [order.id, now]);
+      }
+      await markInsert({ rejected: "currency-mismatch" });
+      return { status: "currency-mismatch", ref: order.ref };
+    }
     if (amountPaise !== Number(order.advance_paise)) {
       if (retriedAfterFailure) {
         await markInsert({ amountMismatch: true });

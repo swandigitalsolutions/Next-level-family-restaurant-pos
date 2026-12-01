@@ -82,7 +82,7 @@ test("website order: full lifecycle end to end", async () => {
   const webhookBody = JSON.stringify({
     event: "payment.captured",
     payload: {
-      payment: { entity: { id: "pay_e2e_test_1", order_id: created.payment.providerOrderId, amount: created.advancePaise } },
+      payment: { entity: { id: "pay_e2e_test_1", order_id: created.payment.providerOrderId, amount: created.advancePaise, currency: "INR" } },
     },
   });
   const sig = signWebhookBody("test-webhook-secret", webhookBody);
