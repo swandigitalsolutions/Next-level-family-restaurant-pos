@@ -8,7 +8,7 @@ _Owner: Manager agent. Started 30 Nov 2026. Region: **ap-south-1 (Mumbai)**._
 |---|---|---|
 | Server | One Node 22 process: Fastify 5 + TypeScript (`pos/aws/backend`) serving `/api/*`, the WebSocket `/ws`, the built React app and dish photos | **Stateful in memory**: WebSocket hub (`src/server/wsHub.ts`) and rate limits live in the process. Listens on `PORT` (8080), health at `GET /api/health` |
 | Staff app + guest QR menu | React 19 / Vite 8 (`pos/web`), built and served **by the same server** (same origin) | Security headers/CSP are set by the server; guest routes `/menu/<token>` |
-| Database | PostgreSQL 16, 21 tables, migrations 001–011 (`pos/aws/db`) | App connects as `pos_app` (never superuser). Bills, voids, audit log and payment markers are append-only by GRANT. Needs `pg_trgm` |
+| Database | PostgreSQL 16, 21 tables, migrations 001–012 (`pos/aws/db`) | App connects as `pos_app` (never superuser). Bills, voids, audit log and payment markers are append-only by GRANT. Needs `pg_trgm` |
 | Photos | 26 MB in `pos/aws/hosting/assets`, plus uploads written to `ASSETS_DIR`, thumbnails via `sharp` | Uploads must survive container restarts and be shared between tasks |
 | Payments | Razorpay, website ordering only, **switched off** (`WEBSITE_ORDERS_ENABLED` unset), never tested with live keys | Needs outbound internet; webhook must reach the server |
 | Existing hosting | **None in production.** A VPS kit (`deploy/`) and a Raspberry Pi path exist but have never run on real hardware | So "data migration" is a **first load** (schema + menu seed) plus verified dump/restore tooling for whenever a source database exists |
@@ -38,7 +38,7 @@ _Owner: Manager agent. Started 30 Nov 2026. Region: **ap-south-1 (Mumbai)**._
 ## 3. Data migration approach
 
 There is no production database today, so cutover is:
-1. Provision → run migrations 001–011 (skipping 005, Supabase only) → load the menu seeds → create staff accounts.
+1. Provision → run migrations 001–012 (skipping 005, Supabase only) → load the menu seeds → create staff accounts.
 2. For any future source (a Pi or VPS that went live first): `pg_dump -Fc` → encrypted S3 → `pg_restore` into RDS by the migration task → **verification script** comparing per-table row counts, primary/foreign keys, indexes, constraints, per-series bill counts, max bill numbers, gap check and money sums (paise) between source and target. Source is never deleted; rollback = point DNS back at the source.
 
 The dump/restore/verify tooling is exercised locally between two PostgreSQL 16 containers.

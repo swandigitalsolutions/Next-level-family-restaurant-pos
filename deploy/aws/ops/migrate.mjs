@@ -133,7 +133,9 @@ async function main() {
         failed = true;
       }
     };
-    await check("migrations 001-004, 006-011 recorded", "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[01])_'", 10);
+    await check("migrations 001-004, 006-012 recorded", "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[0-2])_'", 11);
+    await check("pos_app has no privilege on schema_migrations",
+      "SELECT has_table_privilege('pos_app','schema_migrations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')", false);
     await check("no invalid indexes", "SELECT count(*) FROM pg_index WHERE NOT indisvalid", 0);
     await check("pg_trgm installed", "SELECT count(*) FROM pg_extension WHERE extname='pg_trgm'", 1);
     await check("21 application tables", "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename <> 'schema_migrations'", 21);
