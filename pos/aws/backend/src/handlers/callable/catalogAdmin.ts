@@ -1,8 +1,8 @@
 /**
  * Catalog + category management — Lambda port of
  * firebase/functions/src/callable/catalogAdmin.ts. admin/manager only.
- * Category CRUD is not audited (matches the Firebase version); item
- * create/price-change/delete ARE (menu.item.*).
+ * Category create/update/delete (category.*) and item create/price-change/
+ * delete (menu.item.*) are audited.
  */
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertManager } from "../../lib/authz";
@@ -34,11 +34,21 @@ const statusOf = (v: unknown): "active" | "inactive" => {
   return s;
 };
 
-/** Price and tax rate within what the columns hold (numeric(10,2) and
- * numeric(6,3)); past that Postgres answers "numeric field overflow" (a 500). */
-const priceOf = (v: unknown): number => {
-  const p = toFloat(v, "price");
-  if (p > MAX_BILL_AMOUNT) throw new HttpError(422, "invalid-argument", "That price is too large");
+/** A menu price: a plain amount in rupees with at most two decimals, above
+ * zero and at most MAX_MENU_PRICE. "123.456" used to be rounded without a word
+ * and "1e3" read as 1000; a ₹0 dish sold for nothing (complimentary food is a
+ * discount on the bill, not a free item). */
+export const MAX_MENU_PRICE = 100_000;
+const PLAIN_PRICE = /^\d{1,6}(\.\d{1,2})?$/;
+export const priceOf = (v: unknown): number => {
+  const s = typeof v === "number" || typeof v === "string" ? String(v).trim() : "";
+  if (!PLAIN_PRICE.test(s)) {
+    toFloat(v, "price"); // keeps the existing "valid number" / "cannot be negative" messages
+    throw new HttpError(422, "invalid-argument", "Enter the price as a plain amount with at most 2 decimals, e.g. 249 or 249.50");
+  }
+  const p = Number(s);
+  if (p <= 0) throw new HttpError(422, "invalid-argument", "The price must be more than ₹0. Give a free item as a discount on the bill.");
+  if (p > MAX_MENU_PRICE || p > MAX_BILL_AMOUNT) throw new HttpError(422, "invalid-argument", `That price is too large (the most is ₹${MAX_MENU_PRICE.toLocaleString("en-IN")})`);
   return p;
 };
 const taxRateOf = (v: unknown): number => {
@@ -70,7 +80,7 @@ export function imagePathOf(v: unknown): string | null {
 
 export const handler = dispatch({
   async upsertCategory(body, event) {
-    assertManager(event as any);
+    const caller = assertManager(event as any);
     const pool = await getPool();
     const kind = kindOf(body?.kind);
     const id = body?.id ? String(body.id) : null;
@@ -88,6 +98,7 @@ export const handler = dispatch({
          VALUES ($1,$2,$3,$4,$5,$6,'active',now(),now())`,
         [newId, kind, salesChannelForKind(kind), name, lower(name), sortOrder],
       );
+      await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "category.create", entityType: "category", entityId: newId, details: { kind, name } });
       return { id: newId, kind, salesChannel: salesChannelForKind(kind), name, sortOrder, status: "active" };
     }
 
@@ -100,19 +111,21 @@ export const handler = dispatch({
     if (newName !== c.name) {
       await pool.query("UPDATE catalog SET category_name=$2, updated_at=now() WHERE category_id=$1", [id, newName]);
     }
+    await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "category.update", entityType: "category", entityId: id, details: { kind: c.kind, name: { from: c.name, to: newName }, status: { from: c.status, to: status } } });
     return { id, ...c, name: newName, status };
   },
 
   async deleteCategory(body, event) {
-    assertManager(event as any);
+    const caller = assertManager(event as any);
     const pool = await getPool();
     const id = String(body?.id ?? "");
     if (!id) throw new HttpError(422, "invalid-argument", "id is required");
-    const cur = await pool.query("SELECT 1 FROM categories WHERE id=$1", [id]);
+    const cur = await pool.query("SELECT kind, name FROM categories WHERE id=$1", [id]);
     if (!cur.rowCount) throw new HttpError(404, "not-found", "Category not found");
     const active = await pool.query("SELECT 1 FROM catalog WHERE category_id=$1 AND status='active' LIMIT 1", [id]);
     if (active.rowCount) throw new HttpError(409, "failed-precondition", "Cannot delete a category that still has active items");
     await pool.query("UPDATE categories SET status='inactive', updated_at=now() WHERE id=$1", [id]);
+    await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "category.delete", entityType: "category", entityId: id, details: { kind: cur.rows[0].kind, name: cur.rows[0].name } });
     return { message: "Category deleted" };
   },
 

@@ -85,6 +85,37 @@ function hashInternal(method: string, salt: string, password: string): string {
  * unsupported method (Werkzeug would raise on the latter; in an auth path we
  * fail closed instead).
  */
+/** The method string generatePasswordHash stores for `method`. */
+function canonicalMethod(method: string): string {
+  const [algo, ...args] = method.split(":");
+  if (algo === "scrypt") return args.length === 3 ? method : "scrypt:32768:8:1";
+  if (algo === "pbkdf2") return `pbkdf2:${args[0] || "sha256"}:${args[1] || String(DEFAULT_PBKDF2_ITERATIONS)}`;
+  return method;
+}
+
+/**
+ * Is this stored hash weaker than what generatePasswordHash would write now?
+ * Hashes carried over from the Flask app (older Werkzeug: pbkdf2 with fewer
+ * iterations, even sha1) are upgraded on the next successful sign-in. A hash
+ * that is already as strong or stronger, or that cannot be parsed, is left alone.
+ */
+export function needsRehash(pwhash: string, target: string = process.env.PASSWORD_HASH_METHOD || "scrypt"): boolean {
+  const first = String(pwhash ?? "").indexOf("$");
+  if (first <= 0) return false;
+  const have = canonicalMethod(pwhash.slice(0, first));
+  const want = canonicalMethod(target);
+  if (have === want) return false;
+  const [ha, ...hp] = have.split(":");
+  const [wa, ...wp] = want.split(":");
+  if (ha !== "scrypt" && ha !== "pbkdf2") return false;
+  if (ha !== wa) return true;
+  if (ha === "scrypt") {
+    const cost = (p: string[]) => p.map(Number).reduce((a, b) => a * b, 1);
+    return !(cost(hp) >= cost(wp));
+  }
+  return hp[0] !== wp[0] || !(Number(hp[1]) >= Number(wp[1]));
+}
+
 export function checkPasswordHash(pwhash: string, password: string): boolean {
   if (typeof pwhash !== "string" || typeof password !== "string") return false;
   const first = pwhash.indexOf("$");

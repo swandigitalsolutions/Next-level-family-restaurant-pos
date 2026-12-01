@@ -111,9 +111,9 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
     // Login throttling keys off it, and without this every request would look
     // like it came from 127.0.0.1 and share one throttle bucket. Only the
     // loopback proxy is believed — `true` let any caller name its own address
-    // in X-Forwarded-For and dodge the lockout. See ./security.
-    // Fastify accepts a hop count at runtime, but its typings omit `number`,
-    // and the wider union sends overload resolution to the HTTP/2 signature.
+    // in X-Forwarded-For and dodge the lockout. See ./security, including
+    // TRUST_PROXY_HOPS for CloudFront -> ALB. The cast keeps overload
+    // resolution off the HTTP/2 signature; Fastify takes a function at runtime.
     trustProxy: trustProxySetting() as boolean | string,
     bodyLimit: 2 * 1024 * 1024,
   });

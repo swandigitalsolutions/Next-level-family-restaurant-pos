@@ -19,7 +19,7 @@ import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
 import { auditInTx } from "../../lib/audit";
 import { assertCancellable, cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
-import { dateKey } from "../../lib/money";
+import { dateKey, paymentMethodOf } from "../../lib/money";
 import { withTransaction } from "../../lib/db";
 import { broadcast } from "../../lib/broadcastClient";
 import { refreshRollingSoon } from "../../lib/statsService";
@@ -118,7 +118,7 @@ export const handler = dispatch({
     const caller = assertRole(event as any, [...OPERATIONAL]);
     const id = String(body?.order_id ?? "");
     if (!id) throw new HttpError(422, "invalid-argument", "order_id is required");
-    const paymentMethod = String(body?.payment_method ?? "Cash").trim() || "Cash";
+    const paymentMethod = paymentMethodOf(body?.payment_method);
 
     const out = await withTransaction(async (client) => {
       const snap = await client.query("SELECT * FROM website_orders WHERE id=$1 FOR UPDATE", [id]);
