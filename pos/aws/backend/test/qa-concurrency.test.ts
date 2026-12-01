@@ -214,3 +214,29 @@ test("QA-C7 two managers cancel the same bill at once: one void, one clear refus
   assert.equal((await pool.query("SELECT count(*)::int n FROM bill_voids")).rows[0].n, 1);
   assert.equal((await pool.query("SELECT count(*)::int n FROM audit_log WHERE action='bill.void'")).rows[0].n, 1);
 });
+
+/* QA-D3: a burst of guests ordering at once. QR orders take their number in
+   a SERIALIZABLE transaction; every order waiting on the counter row then
+   aborts with 40001 and retries (5 times, with backoff). Under a burst, or a
+   slower database, the retries run out and a guest gets a 500. Counter bills
+   had the same problem and run at READ COMMITTED for it (billing.ts BILL_TX). */
+test("QA-C8 twenty tables ordering at the same moment: every guest's order is taken, numbered 1..20", async () => {
+  const pool = await getPool();
+  const food = await seedCategory(pool, "food");
+  const dish = await seedItem(pool, { kind: "food", categoryId: food, name: "Thali", price: 220 });
+  const tokens: string[] = [];
+  for (let i = 1; i <= 20; i++) {
+    const id = await seedTable(pool, `B${i}`);
+    tokens.push((await pool.query("SELECT qr_token FROM restaurant_tables WHERE id=$1", [id])).rows[0].qr_token);
+  }
+  const results: any[] = await Promise.all(tokens.map((token, i) => qrApi({
+    rawPath: "/api/qr/orders",
+    body: JSON.stringify({ token, items: [{ id: dish, kind: "food", qty: 1 }] }),
+    isBase64Encoded: false, headers: {}, queryStringParameters: {},
+    requestContext: { http: { method: "POST", sourceIp: `10.0.1.${i + 1}` } },
+  } as any)));
+  const codes = results.map((r) => r.statusCode);
+  assert.deepEqual(codes.filter((c) => c !== 201), [], `every guest's order is taken: ${JSON.stringify(codes)}`);
+  const nos = (await pool.query("SELECT order_no FROM qr_orders")).rows.map((r) => r.order_no);
+  assert.deepEqual(seqOf(nos), oneTo(20));
+});
