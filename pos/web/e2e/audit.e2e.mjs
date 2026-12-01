@@ -897,6 +897,20 @@ spec("website orders board: switched off for phase 1 (route + nav)", async ({ pa
   check(!(await navItems(p)).includes("Website orders"), "no nav entry");
 });
 
+/* Re-read until the list shows what the filter asked for, or 8 s pass. Fixed
+   700-800 ms sleeps were not enough once the day held a few hundred bills: the
+   assertion read the previous filter's list (QA run 4/5). The checks below are
+   unchanged; only the waiting is. */
+async function untilList(read, ok, ms = 8000) {
+  const end = Date.now() + ms;
+  let v = await read();
+  while (!ok(v) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 150));
+    v = await read();
+  }
+  return v;
+}
+
 spec("bill history: search, type and date filters", async ({ page }) => {
   const p = await page({ user: "manager" });
   await p.goto(`${BASE}/orders`);
@@ -904,20 +918,21 @@ spec("bill history: search, type and date filters", async ({ page }) => {
   const all = await p.locator(".orders-list li").count();
   check(all > 0, `today has ${all} bills`);
   await p.getByRole("tab", { name: "Bar" }).click();
-  await p.waitForTimeout(700);
-  const barTypes = await p.locator(".orders-list .ui-pill").allInnerTexts();
+  const isBar = (xs) => xs.length > 0 && xs.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase()));
+  const barTypes = await untilList(() => p.locator(".orders-list .ui-pill").allInnerTexts(), isBar);
   // .ui-pill is text-transform: uppercase, and innerText applies it: a
   // cancelled bill reads back as "CANCELLED", not as the "Cancelled" in the JSX.
   check(barTypes.length > 0 && barTypes.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase())), `bar filter: ${barTypes.join(",")}`);
   await p.getByRole("tab", { name: "Cafe" }).click();
-  await p.waitForTimeout(700);
-  const cafeTypes = await p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts();
+  const isCafe = (xs) => xs.length > 0 && xs.every((x) => ["CAFE", "CANCELLED"].includes(x.toUpperCase()));
+  const cafeTypes = await untilList(() => p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts(), isCafe);
   check(cafeTypes.length > 0 && cafeTypes.every((x) => ["CAFE", "CANCELLED"].includes(x.toUpperCase())), `cafe filter: ${cafeTypes.join(",")}`);
   await p.getByRole("tab", { name: "All" }).click();
+  // "All" is back when a non-cafe bill shows again (the day has food bills).
+  await untilList(() => p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts(), (xs) => xs.some((x) => !["CAFE", "CANCELLED"].includes(x.toUpperCase())));
   const firstNo = await p.locator(".orders-no").first().innerText();
   await p.getByLabel("Search bill no, name or phone").fill(firstNo);
-  await p.waitForTimeout(800);
-  const found = await p.locator(".orders-no").allInnerTexts();
+  const found = await untilList(() => p.locator(".orders-no").allInnerTexts(), (xs) => xs.length === 1);
   check(found.length === 1 && found[0] === firstNo, `search by bill no -> ${found}`);
   await p.getByLabel("Search bill no, name or phone").fill("E2E Food");
   await p.waitForTimeout(800);
