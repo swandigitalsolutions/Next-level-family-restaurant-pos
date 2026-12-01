@@ -95,7 +95,14 @@ export class AppStack extends Stack {
       desyncMitigationMode: elbv2.DesyncMitigationMode.DEFENSIVE,
       deletionProtection: prod,
     });
-    this.alb.logAccessLogs(data.logBucket, `alb/${cfg.envName}`);
+    // Security requirement: append (the default) so the ALB adds CloudFront's
+    // address and TRUST_PROXY_HOPS=2 lands on the viewer. Never preserve/remove.
+    this.alb.setAttribute("routing.http.xff_header_processing.mode", "append");
+    // No ALB access logs: their request field keeps the query string, i.e. the
+    // WebSocket session token. WAF logs + the app's redacted request log cover it.
+    NagSuppressions.addResourceSuppressions(this.alb, [
+      { id: "AwsSolutions-ELB2", reason: "Access logs off on purpose: the ALB log's request field always includes the query string, which carries the WebSocket session token (/ws?token=). Requests are logged by WAF (query string redacted) and by the app (token redacted, security.ts logSafeRequest)." },
+    ]);
 
     let certificate: acm.ICertificate | undefined;
     if (https) {
@@ -197,7 +204,8 @@ export class AppStack extends Stack {
       DB_HOST: data.db.dbInstanceEndpointAddress,
       DB_PORT: data.db.dbInstanceEndpointPort,
       DB_NAME: cfg.dbName,
-      DB_SSL: "true", // verify-full against the RDS CA bundle baked into the image
+      DB_SSL: "true", // DATABASE_URL gets ?sslmode=verify-full (entrypoint), verified against:
+      DB_CA_BUNDLE: "/etc/ssl/certs/rds-global-bundle.pem", // the Amazon RDS global CA, baked into the image
       ASSETS_DIR: "/data/assets",
       RESTAURANT_TZ: "Asia/Kolkata",
       AWS_REGION: this.region,

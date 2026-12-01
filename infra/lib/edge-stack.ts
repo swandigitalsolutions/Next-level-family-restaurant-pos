@@ -10,6 +10,9 @@ import { NagSuppressions } from "./nag";
 import { Construct } from "constructs";
 import { names, type EnvConfig } from "./config";
 import { ORIGIN_VERIFY_HEADER, type AppStack } from "./app-stack";
+
+/** The one route allowed a large body (WAF body-size rule exempted). */
+export const UPLOAD_PATH = "/api/callable/catalogAdmin/uploadItemImage";
 import type { DataStack } from "./data-stack";
 
 /**
@@ -32,6 +35,27 @@ export class EdgeGlobalStack extends Stack {
       visibilityConfig: { sampledRequestsEnabled: true, cloudWatchMetricsEnabled: true, metricName: name },
     });
 
+    const rateRule = (name: string, priority: number, limit: number, method: string, path: string): wafv2.CfnWebACL.RuleProperty => ({
+      name,
+      priority,
+      action: { block: {} },
+      statement: {
+        rateBasedStatement: {
+          limit,
+          aggregateKeyType: "IP",
+          scopeDownStatement: {
+            andStatement: {
+              statements: [
+                { byteMatchStatement: { fieldToMatch: { method: {} }, positionalConstraint: "EXACTLY", searchString: method, textTransformations: [{ priority: 0, type: "NONE" }] } },
+                { byteMatchStatement: { fieldToMatch: { uriPath: {} }, positionalConstraint: "STARTS_WITH", searchString: path, textTransformations: [{ priority: 0, type: "LOWERCASE" }] } },
+              ],
+            },
+          },
+        },
+      },
+      visibilityConfig: { sampledRequestsEnabled: true, cloudWatchMetricsEnabled: true, metricName: name },
+    });
+
     const acl = new wafv2.CfnWebACL(this, "WebAcl", {
       name: `${n.prefix}-edge`,
       scope: "CLOUDFRONT",
@@ -39,36 +63,37 @@ export class EdgeGlobalStack extends Stack {
       visibilityConfig: { sampledRequestsEnabled: true, cloudWatchMetricsEnabled: true, metricName: `${n.prefix}-edge` },
       rules: [
         managed("AWSManagedRulesAmazonIpReputationList", 0),
-        // Dish photos are uploaded as base64 JSON (up to 20 MB on one route); the
-        // common rule set's 8 KB body limit would block every upload, so that one
-        // rule only counts. The server enforces its own body limits.
+        // Dish photos arrive as base64 JSON on ONE route (~16 MB max). The common
+        // rule set's body-size rule only COUNTS (it labels the request); the next
+        // rule blocks a labelled request on every other path.
         managed("AWSManagedRulesCommonRuleSet", 1, [{ name: "SizeRestrictions_BODY", actionToUse: { count: {} } }]),
-        managed("AWSManagedRulesKnownBadInputsRuleSet", 2),
         {
-          name: "rate-login",
-          priority: 3,
+          name: "body-size-except-photo-upload",
+          priority: 2,
           action: { block: {} },
           statement: {
-            rateBasedStatement: {
-              limit: cfg.wafLoginRateLimitPer5Min,
-              aggregateKeyType: "IP",
-              scopeDownStatement: {
-                byteMatchStatement: {
+            andStatement: {
+              statements: [
+                { labelMatchStatement: { scope: "LABEL", key: "awswaf:managed:aws:core-rule-set:SizeRestrictions_Body" } },
+                { notStatement: { statement: { byteMatchStatement: {
                   fieldToMatch: { uriPath: {} },
-                  positionalConstraint: "STARTS_WITH",
-                  searchString: "/api/auth/login",
-                  textTransformations: [{ priority: 0, type: "LOWERCASE" }],
-                },
-              },
+                  positionalConstraint: "EXACTLY",
+                  searchString: UPLOAD_PATH,
+                  textTransformations: [{ priority: 0, type: "NONE" }],
+                } } } },
+              ],
             },
           },
-          visibilityConfig: { sampledRequestsEnabled: true, cloudWatchMetricsEnabled: true, metricName: "rate-login" },
+          visibilityConfig: { sampledRequestsEnabled: true, cloudWatchMetricsEnabled: true, metricName: "body-size-except-photo-upload" },
         },
+        managed("AWSManagedRulesKnownBadInputsRuleSet", 3),
+        rateRule("rate-login", 4, cfg.wafLoginRateLimitPer5Min, "POST", "/api/auth/login"),
+        rateRule("rate-qr-orders", 5, cfg.wafQrOrderRateLimitPer5Min, "POST", "/api/qr/orders"),
         {
           // Whole restaurant (tills + guests on its Wi-Fi) shares one public address:
-          // keep this generous; the server's own per-route limits do the fine work.
+          // keep this generous; the per-route rules above and the server's own limits do the fine work.
           name: "rate-all",
-          priority: 4,
+          priority: 6,
           action: { block: {} },
           statement: { rateBasedStatement: { limit: cfg.wafRateLimitPer5Min, aggregateKeyType: "IP" } },
           visibilityConfig: { sampledRequestsEnabled: true, cloudWatchMetricsEnabled: true, metricName: "rate-all" },
@@ -86,7 +111,15 @@ export class EdgeGlobalStack extends Stack {
     new wafv2.CfnLoggingConfiguration(this, "WafLogging", {
       resourceArn: acl.attrArn,
       logDestinationConfigs: [wafLogs.logGroupArn],
-      redactedFields: [{ singleHeader: { Name: "authorization" } }, { queryString: {} }],
+      // These logs are the request log of record (CloudFront and ALB access logs are
+      // off because they would keep the WebSocket token from the query string).
+      redactedFields: [
+        { queryString: {} },
+        { singleHeader: { Name: "authorization" } },
+        { singleHeader: { Name: "x-guest-session" } },
+        { singleHeader: { Name: "x-api-key" } },
+        { singleHeader: { Name: "cookie" } },
+      ],
     });
 
     if (cfg.domainName) {
@@ -163,9 +196,10 @@ export class EdgeStack extends Stack {
       httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
       priceClass: cloudfront.PriceClass[cfg.cloudfrontPriceClass === "PriceClass_100" ? "PRICE_CLASS_100" : cfg.cloudfrontPriceClass === "PriceClass_All" ? "PRICE_CLASS_ALL" : "PRICE_CLASS_200"],
       webAclId: global.webAclArn,
-      enableLogging: true,
-      logBucket: data.logBucket,
-      logFilePrefix: `cloudfront/${cfg.envName}/`,
+      // No CloudFront standard logs: they always record the query string, and the
+      // WebSocket session token travels in /ws?token=. The WAF logs (us-east-1,
+      // query string and auth headers redacted) record every request instead.
+      enableLogging: false,
       enableIpv6: true,
     });
 
@@ -177,6 +211,7 @@ export class EdgeStack extends Stack {
     }
 
     NagSuppressions.addResourceSuppressions(this.distribution, [
+      { id: "AwsSolutions-CFR3", reason: "Standard access logs are off on purpose: they always include the query string, which carries the WebSocket session token (/ws?token=). Every request is logged by WAF (CloudWatch Logs, us-east-1) with the query string and auth headers redacted." },
       { id: "AwsSolutions-CFR1", reason: "No geo restriction: guests (including visitors from abroad) order from the QR menu; WAF and the server's rate limits cover abuse." },
       ...(cfg.domainName ? [] : [
         { id: "AwsSolutions-CFR4", reason: "Without a custom domain the default *.cloudfront.net certificate is used, whose minimum TLS version CloudFront fixes; with -c domainName the distribution uses TLSv1.2_2021." },

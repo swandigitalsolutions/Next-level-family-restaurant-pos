@@ -54,6 +54,7 @@ export interface EnvConfig {
 
   wafRateLimitPer5Min: number;
   wafLoginRateLimitPer5Min: number;
+  wafQrOrderRateLimitPer5Min: number;
   cloudfrontPriceClass: "PriceClass_100" | "PriceClass_200" | "PriceClass_All";
 
   githubRepo: string;
@@ -75,6 +76,8 @@ const BASE = {
   logRetentionDays: 30,
   wafRateLimitPer5Min: 6000,
   wafLoginRateLimitPer5Min: 300,
+  // One busy restaurant behind one address: about 10 tables ordering a few times each per 5 min.
+  wafQrOrderRateLimitPer5Min: 500,
   cloudfrontPriceClass: "PriceClass_200" as const,
   githubRepo: "OWNER/REPO",
 };
@@ -144,6 +147,7 @@ export function loadConfig(node: Node, envOverride?: EnvName): EnvConfig {
     cloudfrontPrefixListId: str(c("cloudfrontPrefixListId")),
     wafRateLimitPer5Min: num(c("wafRateLimitPer5Min"), d.wafRateLimitPer5Min),
     wafLoginRateLimitPer5Min: num(c("wafLoginRateLimitPer5Min"), d.wafLoginRateLimitPer5Min),
+    wafQrOrderRateLimitPer5Min: num(c("wafQrOrderRateLimitPer5Min"), d.wafQrOrderRateLimitPer5Min),
     githubRepo: str(c("githubRepo"), d.githubRepo)!,
     createOidcProvider: bool(c("createOidcProvider"), d.createOidcProvider),
   };
