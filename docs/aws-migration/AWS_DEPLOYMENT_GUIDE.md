@@ -68,7 +68,7 @@ Creates the VPC, RDS (≈15–25 min, Multi-AZ in prod), EFS, KMS key, secrets, 
 npx cdk deploy PosApp-<ENV> PosEdgeGlobal-<ENV> PosEdge-<ENV> PosMonitoring-<ENV> $C -c bootstrap=true
 ```
 
-Run the migration task once (applies 001–011 except 005, creates `pos_app` with the secret's password, verifies the schema, loads the menu and cafe seeds once, creates the first admin, seeds EFS with the bundled photos):
+Run the migration task once (applies 001–012 except 005, creates `pos_app` with the secret's password, verifies the schema, loads the menu and cafe seeds once, creates the first admin, seeds EFS with the bundled photos):
 
 ```bash
 out() { aws cloudformation describe-stacks --stack-name PosApp-<ENV> --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
@@ -115,3 +115,5 @@ Then on real devices: sign in as cashier and cook on two tablets, place a QR ord
 ## 9. Bringing data from an existing Pi/VPS
 
 See `DATABASE_MIGRATION_REPORT.md` (procedure + tested results): `db-dump.sh` on the source → S3 (`MigrationBucketName` output, SSE-KMS) → `db-restore` task on an empty RDS → `migrate` task → `db-verify` (PASS required) → switch DNS. Do it **before** the first migrate run on a new database, or into a fresh database.
+
+**Same schema level on both sides:** before `db-dump.sh`, bring the source to the same migration level as the target (run `deploy/scripts/migrate.sh` on the source; 012 only revokes `pos_app` on `schema_migrations`). Otherwise `db-verify` correctly reports the grant difference as a mismatch.

@@ -4,7 +4,7 @@ _Run 30 Nov 2026 on the development machine (Windows, Docker 29, PostgreSQL 16 c
 
 ## Situation
 
-There is no production database yet (plan §3). Cutover to AWS is therefore a **first load**: the `migrate` job on an empty RDS (migrations 001–011, 005 skipped; `pos_app` role; menu + cafe seeds; first admin; photos). The dump/restore/verify tooling exists for when a Pi or VPS has gone live first, and was exercised end to end between two PostgreSQL 16 databases.
+There is no production database yet (plan §3). Cutover to AWS is therefore a **first load**: the `migrate` job on an empty RDS (migrations 001–012, 005 skipped; `pos_app` role; menu + cafe seeds; first admin; photos). The dump/restore/verify tooling exists for when a Pi or VPS has gone live first, and was exercised end to end between two PostgreSQL 16 databases.
 
 ## Tooling (`deploy/aws/`, all in the image)
 
