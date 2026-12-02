@@ -1,0 +1,246 @@
+/* The waiter tablet (FEAT-W). Tablet first - 768 and 1024 wide, both ways
+   round - and still whole at 360. Every target is at least var(--tap); table
+   cards are larger still, because they are hit while walking. */
+
+.wtr {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.wtr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.wtr-head h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.4rem, 1.1rem + 1.2vw, 1.9rem);
+  line-height: 1.15;
+}
+
+.wtr-offline {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  color: var(--text);
+  border: 1px solid var(--warn);
+  font-weight: 600;
+}
+
+/* ── tables ─────────────────────────────────────────────────────────── */
+
+.wtr-tables {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
+  gap: 0.75rem;
+}
+.wtr-table {
+  width: 100%;
+  min-height: max(var(--tap-lg), 6rem);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--r-lg);
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+.wtr-table:hover { border-color: var(--accent); }
+.wtr-table:active { transform: scale(0.98); }
+.wtr-table:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.wtr-table.is-pending { border-color: var(--warn); }
+.wtr-table.is-occupied { background: var(--surface-dim); }
+.wtr-table-no {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.wtr-table-mine {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--text-soft);
+}
+
+/* ── order ──────────────────────────────────────────────────────────── */
+
+.wtr-order-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+.wtr-order.is-wide .wtr-order-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem);
+  align-items: start;
+}
+.wtr-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+/* Long category lists scroll inside their own strip, never the page. */
+.wtr-cats {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  max-width: 100%;
+}
+.wtr-cats .ui-seg { width: max-content; }
+
+.wtr-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+}
+.wtr-item {
+  position: relative;
+  width: 100%;
+  min-height: var(--tap-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 0.6rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.wtr-item:hover:not(:disabled) { border-color: var(--accent); }
+.wtr-item:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.wtr-item:disabled { cursor: not-allowed; opacity: 0.55; }
+.wtr-item img,
+.wtr-item-ph {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  background: var(--surface-dim);
+}
+.wtr-item-name { font-weight: 600; line-height: 1.25; }
+.wtr-item-price { color: var(--text-soft); }
+.wtr-item-off {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+.wtr-item-count {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0 0.4rem;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+.wtr-cart-side {
+  position: sticky;
+  top: 1rem;
+  padding: 1rem;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+/* Below 1024 the review button rides the bottom of the screen. */
+.wtr-cart-bar {
+  position: sticky;
+  bottom: 0;
+  padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 70%, transparent);
+}
+
+.wtr-cart { display: flex; flex-direction: column; gap: 1rem; }
+.wtr-cart-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.wtr-cart-lines > li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.wtr-cart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.wtr-cart-name { font-weight: 600; overflow-wrap: anywhere; }
+.wtr-cart-total { margin: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.wtr-cart-total > div { display: flex; justify-content: space-between; }
+.wtr-cart-total dt, .wtr-cart-total dd { margin: 0; }
+.wtr-cart-total .is-grand { font-size: 1.2rem; font-weight: 700; }
+
+/* ── my orders ──────────────────────────────────────────────────────── */
+
+.wtr-orders {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: 0.75rem;
+}
+.wtr-ord { display: flex; flex-direction: column; gap: 0.6rem; }
+.wtr-ord.is-rejected { border-color: var(--danger); }
+.wtr-ord-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
+.wtr-ord-top > div { display: flex; flex-direction: column; gap: 0.1rem; }
+.wtr-ord-where, .wtr-ord-link { color: var(--text-soft); font-size: 0.9rem; margin: 0; }
+.wtr-ord-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.wtr-ord-items em { color: var(--text-soft); }
+.wtr-ord-note { margin: 0; color: var(--text-soft); overflow-wrap: anywhere; }
+.wtr-ord-total { display: flex; justify-content: space-between; font-weight: 700; }
+.wtr-ord-reject {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wtr-table { transition: none; }
+  .wtr-table:active { transform: none; }
+}
