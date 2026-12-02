@@ -1,7 +1,7 @@
 /**
  * A fresh install, end to end, on a throwaway database:
- *   1. apply migrations 001–004 and 006–011 the way DEPLOYMENT_GUIDE.md does
- *      (one statement at a time, as `psql -f` would), roll back 011..006,
+ *   1. apply migrations 001–004 and 006–013 the way DEPLOYMENT_GUIDE.md does
+ *      (one statement at a time, as `psql -f` would), roll back 013..006,
  *      re-apply, re-run, and compare the schema each time;
  *   2. load the menu with the documented seed scripts, create the first admin
  *      with a random password nobody sees (guide §7.1), start the built server
@@ -30,7 +30,8 @@ const DB = "posdb_install_check";
 const MIG = join(REPO, "pos/aws/db/migrations");
 const APPLY = join(REPO, "docs/audit/load-test/apply-migration.cjs");
 const ORDER = ["001_init", "002_privileges", "003_signout", "004_bill_voids", "006_kitchen_ticket_cancelled",
-  "007_qr_guest_session", "008_fk_indexes", "009_phone_search_index", "010_stats_day_cache", "011_qr_order_retry_key"];
+  "007_qr_guest_session", "008_fk_indexes", "009_phone_search_index", "010_stats_day_cache", "011_qr_order_retry_key",
+  "012_revoke_schema_migrations", "013_waiter_orders"];
 
 const serverUrl = new URL(SERVER);
 const urlFor = (db, user, pw) => {
@@ -68,11 +69,12 @@ try {
   for (const m of ORDER) apply(join(MIG, `${m}.sql`));
   const first = await schema();
   check("all migrations apply; no invalid index", first.invalid === 0, JSON.stringify(first));
-  for (const m of [...ORDER].reverse().slice(0, 5)) apply(join(MIG, "rollback", `${m}.down.sql`));
+  // Every migration with a rollback (006 onwards), newest first.
+  for (const m of ORDER.slice(4).reverse()) apply(join(MIG, "rollback", `${m}.down.sql`));
   const rolled = await schema();
-  check("rollbacks 011..006 apply", rolled.tables < first.tables, JSON.stringify(rolled));
+  check("rollbacks 013..006 apply", rolled.tables < first.tables, JSON.stringify(rolled));
   for (const m of ORDER.slice(4)) apply(join(MIG, `${m}.sql`));
-  for (const m of ORDER.slice(1)) apply(join(MIG, `${m}.sql`)); // 002–011 are safe to re-run; 001 is not, by design
+  for (const m of ORDER.slice(1)) apply(join(MIG, `${m}.sql`)); // 002–013 are safe to re-run; 001 is not, by design
   const again = await schema();
   check("re-applied and re-run: same schema as the first build", JSON.stringify(again) === JSON.stringify(first), JSON.stringify(again));
   const priv = (await q(ADMIN_DB, `SELECT has_table_privilege('pos_app','bills','UPDATE') u, has_table_privilege('pos_app','bills','DELETE') d`))[0];
