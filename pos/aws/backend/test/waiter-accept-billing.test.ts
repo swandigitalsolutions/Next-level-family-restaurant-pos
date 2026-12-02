@@ -315,13 +315,15 @@ test("a manager may also cancel; the kitchen and the waiter may not cancel an ac
 
 /* ── the src tag stays inside the running bill ───────────────────────── */
 
-test("the till's own save keeps a genuine src tag and drops a forged one", async () => {
+test("the till's own save keeps a genuine order tag and drops a forged one", async () => {
   const ref = await place(w1, t8, [{ id: tikka, qty: 1 }]);
   await accept(ref);
   const sid = (await openSession(t8))[0].id;
   const shown = await call("queries", "getTableSession", cashier, { id: sid });
   const lines = shown.body.items.map((l: any) => ({ ...l }));
-  lines.push({ item_kind: "food", item_id: roll, qty: 1, src: { kind: "qr", ref: "forged" } });
+  assert.deepEqual(lines.map((l: any) => l.order_ref), [ref], "the open bill names the order each line came from");
+  // a forged tag, and a raw src naming a real order: neither may stick to this line
+  lines.push({ item_kind: "food", item_id: roll, qty: 1, order_ref: "forged", src: { kind: "qr", ref } });
   const saved = await call("queries", "saveTableSession", cashier, { id: sid, items: lines });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const items = (await openSession(t8))[0].items;
@@ -331,29 +333,31 @@ test("the till's own save keeps a genuine src tag and drops a forged one", async
   assert.deepEqual((await openSession(t8))[0].items.map((l: any) => l.itemName), ["Veg Roll"]);
 });
 
-test("W-AB-20f: the src tag never reaches a bill, bill history, the open-bill view or the CSV export", async () => {
+test("W-AB-20f: the order tag never reaches a bill, bill history or the CSV export", async () => {
   const ref = await place(w1, t8, [{ id: tikka, qty: 1 }, { id: beer, qty: 1 }]);
   await accept(ref);
   const sid = (await openSession(t8))[0].id;
-  assert.ok(!JSON.stringify((await call("queries", "getTableSession", cashier, { id: sid })).body).includes("src"));
+  // The open bill carries it as order_ref (the till's save sends it back), never as raw src.
+  assert.ok(!JSON.stringify((await call("queries", "getTableSession", cashier, { id: sid })).body).includes('"src"'));
+  const tagged = (body: unknown) => /"src"|order_ref/.test(JSON.stringify(body));
   const settled = await call("billing", "settleTable", cashier, { session_id: sid, payment_method: "UPI" });
   assert.equal(settled.status, 200);
   const bills = (await pool.query("SELECT id, items FROM bills")).rows;
   assert.equal(bills.length, 2);
   for (const b of bills) {
-    assert.ok(!JSON.stringify(b.items).includes("src"), JSON.stringify(b.items));
+    assert.ok(!tagged(b.items), JSON.stringify(b.items));
     const one = await call("queries", "getBill", cashier, { id: b.id });
-    assert.ok(!JSON.stringify(one.body).includes("\"src\""), JSON.stringify(one.body));
+    assert.ok(!tagged(one.body), JSON.stringify(one.body));
   }
   for (const kind of ["FOOD", "ALCOHOL"]) {
     const list = await call("queries", "listBills", cashier, { kind });
-    assert.ok(!JSON.stringify(list.body).includes("\"src\""));
+    assert.ok(!tagged(list.body));
   }
   const ev = fakeEvent({ role: "admin", uid: manager.uid });
   ev.queryStringParameters = {};
   const csv: any = await exportReport(ev);
   assert.equal(csv.statusCode, 200);
-  assert.ok(!/\bsrc\b|kind.*qr.*ref/.test(csv.body), csv.body.slice(0, 300));
+  assert.ok(!/\bsrc\b|order_ref|kind.*qr.*ref/.test(csv.body), csv.body.slice(0, 300));
 });
 
 /* ── what the waiter sees ────────────────────────────────────────────── */

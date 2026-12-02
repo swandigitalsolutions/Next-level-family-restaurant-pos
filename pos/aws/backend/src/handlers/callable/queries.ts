@@ -12,7 +12,7 @@
  */
 import { dispatch } from "../../lib/callable";
 import { assertRole, HttpError } from "../../lib/authz";
-import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
+import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, WAITER_ACTIVITY_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
 import { dateKey, round2, toFloat, toPositiveInt, ValidationError, MAX_BILL_AMOUNT } from "../../lib/money";
 import { getPool, withTransaction } from "../../lib/db";
 import { computeRolling } from "../../lib/statsService";
@@ -47,7 +47,9 @@ const withVoid = (r: any) => ({
   voided_by: r.voided_by_username ?? null,
 });
 const sessionRow = (r: any) => {
-  const items = (r.items || []).map((it: any) => ({ item_kind: it.kind, item_id: it.itemId ?? null, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) }));
+  // order_ref: the waiter order a line came from (FEAT-W), so a save keeps it
+  // and a cancel can find the order's lines. The till never prints it.
+  const items = (r.items || []).map((it: any) => ({ item_kind: it.kind, item_id: it.itemId ?? null, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal), order_ref: it.src?.kind === "qr" ? it.src.ref ?? null : null }));
   const subtotal = round2(items.reduce((s: number, i: any) => s + i.line_total, 0));
   const tax = taxOf(items.map((i: any) => ({ lineTotal: i.line_total, taxRate: i.tax_rate })));
   return { id: r.id, table_id: r.table_id, table_no: r.table_no, customer_name: r.customer_name, customer_phone: r.customer_phone, status: r.status, opened_at: r.opened_at ? new Date(r.opened_at).toISOString() : null, settled_at: r.settled_at ? new Date(r.settled_at).toISOString() : null, items, subtotal, tax, grand_total: round2(subtotal + tax) };
@@ -181,6 +183,14 @@ export const handler = dispatch({
       const cur = await client.query("SELECT status FROM table_sessions WHERE id=$1 FOR UPDATE", [id]);
       if (!cur.rowCount) throw new HttpError(404, "not-found", "Table session not found");
       if (cur.rows[0].status !== "open") throw new HttpError(409, "failed-precondition", "This table has already been settled");
+      /* Keep a line's waiter-order tag only when that order really is a waiter
+         order on THIS bill; a forged or foreign tag is dropped, so a cancel
+         can never take someone else's lines off. */
+      const ours = new Set((await client.query("SELECT public_ref FROM qr_orders WHERE table_session_id=$1 AND origin='waiter'", [id])).rows.map((r: any) => r.public_ref));
+      clean.forEach((line: any, i: number) => {
+        const ref = sent[i]?.order_ref;
+        if (typeof ref === "string" && ours.has(ref)) line.src = { kind: "qr", ref };
+      });
       await client.query("UPDATE table_sessions SET items=$2, customer_name=$3, customer_phone=$4, subtotal=$5, tax=$6, grand_total=$7 WHERE id=$1", [id, JSON.stringify(clean), String(body?.customer_name || "Walk-in").trim() || "Walk-in", String(body?.customer_phone || "-").trim() || "-", subtotal, tax, round2(subtotal + tax)]);
       const res = await client.query("SELECT * FROM table_sessions WHERE id=$1", [id]);
       return sessionRow(res.rows[0]);
@@ -278,6 +288,46 @@ export const handler = dispatch({
     const found = (await pool.query(`SELECT * FROM audit_log ${whereSql} ORDER BY created_at DESC, id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params)).rows;
     const rows = found.slice(0, lim);
     return { entries: rows.map((d) => ({ id: d.id, actor_id: d.actor_uid, actor_username: d.actor_username, actor_role: d.actor_role, action: d.action, entity_type: d.entity_type, entity_id: d.entity_id, details: d.details, created_at: new Date(d.created_at).toISOString() })), has_more: found.length > lim, total: null, limit: lim, offset };
+  },
+
+  /** Waiter activity (FEAT-W) for admin, owner and manager: per-waiter order
+   * counts and the waiter_order.* audit entries over a date range (default
+   * today). Deliberately NOT the general audit log, which the manager may not
+   * read (AUDIT_ROLES). */
+  async waiterActivity(body, event) {
+    assertRole(event as any, WAITER_ACTIVITY_ROLES as any);
+    const pool = await getPool();
+    const today = dateKey(new Date(), RESTAURANT_TZ);
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    const from = day.test(String(body?.from ?? "")) ? String(body.from) : today;
+    const to = day.test(String(body?.to ?? "")) ? String(body.to) : from;
+    if (to < from) throw new HttpError(422, "invalid-argument", "to must not be before from");
+    const [counts, entries] = await Promise.all([
+      pool.query(
+        `SELECT o.waiter_uid, max(o.waiter_username) AS username, max(u.full_name) AS full_name,
+                count(*)::int AS orders,
+                count(*) FILTER (WHERE o.kitchen_ticket_id IS NOT NULL)::int AS accepted,
+                count(*) FILTER (WHERE o.status = 'REJECTED')::int AS rejected,
+                count(*) FILTER (WHERE o.status = 'CANCELLED')::int AS cancelled,
+                count(*) FILTER (WHERE o.status = 'NEW')::int AS pending
+           FROM qr_orders o LEFT JOIN users u ON u.uid = o.waiter_uid
+          WHERE o.origin = 'waiter' AND o.date_key BETWEEN $1 AND $2
+          GROUP BY o.waiter_uid ORDER BY max(o.waiter_username)`,
+        [from, to],
+      ),
+      pool.query(
+        `SELECT * FROM audit_log
+          WHERE action LIKE 'waiter\\_order.%' ESCAPE '\\'
+            AND created_at >= ($1::date AT TIME ZONE $3) AND created_at < (($2::date + 1) AT TIME ZONE $3)
+          ORDER BY created_at DESC, id DESC LIMIT 500`,
+        [from, to, RESTAURANT_TZ],
+      ),
+    ]);
+    return {
+      from, to,
+      waiters: counts.rows.map((r) => ({ uid: r.waiter_uid, username: r.username, full_name: r.full_name ?? "", orders: r.orders, accepted: r.accepted, rejected: r.rejected, cancelled: r.cancelled, pending: r.pending })),
+      entries: entries.rows.map((d) => ({ id: d.id, actor_username: d.actor_username, action: d.action, entity_id: d.entity_id, details: d.details, created_at: new Date(d.created_at).toISOString() })),
+    };
   },
 
   async dashboard(_body, event) {
