@@ -11,8 +11,11 @@ import { ORIGIN_VERIFY_HEADER } from "../lib/app-stack";
  * CloudFormation for both environments. The account is a dummy; nothing here
  * needs AWS credentials.
  */
+/** Every real deployment has a custom domain (HTTPS end to end); tests opt out explicitly. */
+const DOMAIN = { domainName: "pos.example.com", hostedZoneId: "Z0000000000", hostedZoneName: "example.com" };
+const NO_DOMAIN = { domainName: "", hostedZoneId: "", hostedZoneName: "" };
 function build(env: "staging" | "prod", ctx: Record<string, string> = {}): PosStacks {
-  const app = new App({ context: { env, account: "111111111111", githubRepo: "example/nextlevel-pos", ...ctx } });
+  const app = new App({ context: { env, account: "111111111111", githubRepo: "example/nextlevel-pos", ...DOMAIN, ...ctx } });
   return buildPos(app);
 }
 const t = (s: { stack?: unknown } | any) => Template.fromStack(s);
@@ -82,7 +85,7 @@ for (const env of ["staging", "prod"] as const) {
     test("ALB lock 1: the only ingress is the CloudFront origin-facing prefix list, on the listener port", () => {
       const ingress = Object.values(app.findResources("AWS::EC2::SecurityGroupIngress")) as any[];
       assert.equal(ingress.length, 1);
-      assert.equal(ingress[0].Properties.FromPort, 80);
+      assert.equal(ingress[0].Properties.FromPort, 443);
       assert.ok(ingress[0].Properties.SourcePrefixListId, "source is a prefix list");
       assert.equal(ingress[0].Properties.CidrIp, undefined);
       assert.match(JSON.stringify(app.findResources("Custom::AWS")), /com\.amazonaws\.global\.cloudfront\.origin-facing/);
@@ -297,8 +300,24 @@ for (const env of ["staging", "prod"] as const) {
 }
 
 describe("options", () => {
+  test("SEC-04-H1: prod never synthesizes without a custom domain (CloudFront -> ALB would be plain HTTP)", () => {
+    assert.throws(() => build("prod", NO_DOMAIN), /domainName/);
+    assert.throws(() => build("prod", { ...NO_DOMAIN, allowHttpOrigin: "true" }), /domainName/, "the opt-out is staging-only");
+  });
+
+  test("SEC-04-H1: staging without a domain refuses unless allowHttpOrigin=true is given explicitly", () => {
+    assert.throws(() => build("staging", NO_DOMAIN), /allowHttpOrigin/);
+    const p = build("staging", { ...NO_DOMAIN, allowHttpOrigin: "true" });
+    const dist = (Object.values(t(p.edge).findResources("AWS::CloudFront::Distribution"))[0] as any).Properties.DistributionConfig;
+    assert.equal(dist.Origins[0].CustomOriginConfig.OriginProtocolPolicy, "http-only");
+    const app = new App({ context: { env: "staging", account: "111111111111", githubRepo: "example/nextlevel-pos", ...NO_DOMAIN, allowHttpOrigin: "true" } });
+    buildPos(app);
+    Validations.of(app).addPlugins(new AwsSolutionsChecks(app));
+    assert.doesNotThrow(() => app.synth(), "opted-out staging still passes cdk-nag");
+  });
+
   test("a custom domain moves the ALB to HTTPS 443 and the origin to HTTPS-only", () => {
-    const p = build("prod", { domainName: "pos.example.com", hostedZoneId: "Z0000000000", hostedZoneName: "example.com" });
+    const p = build("prod");
     const app = t(p.app);
     app.hasResourceProperties("AWS::ElasticLoadBalancingV2::Listener", { Port: 443, Protocol: "HTTPS" });
     const ingress = Object.values(app.findResources("AWS::EC2::SecurityGroupIngress")) as any[];
@@ -318,7 +337,7 @@ describe("options", () => {
 
   test("cdk-nag AwsSolutions passes (every finding fixed or acknowledged with a reason) for both environments", () => {
     for (const env of ["staging", "prod"] as const) {
-      const app = new App({ context: { env, account: "111111111111", githubRepo: "example/nextlevel-pos" } });
+      const app = new App({ context: { env, account: "111111111111", githubRepo: "example/nextlevel-pos", ...DOMAIN } });
       buildPos(app);
       Validations.of(app).addPlugins(new AwsSolutionsChecks(app));
       assert.doesNotThrow(() => app.synth(), `${env} synth with cdk-nag`);

@@ -90,9 +90,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: cdk synth (cdk-nag AwsSolutions fails the synth on any unacknowledged finding)
+        # A placeholder domain: synth needs one (SEC-04-H1, HTTPS origin) and does no lookup.
         run: |
-          npx cdk synth -c env=staging -q -o cdk.out.staging
-          npx cdk synth -c env=prod -q -o cdk.out.prod
+          npx cdk synth -c env=staging -q -o cdk.out.staging -c domainName=pos.example.com -c hostedZoneId=Z0000000000 -c hostedZoneName=example.com
+          npx cdk synth -c env=prod -q -o cdk.out.prod -c domainName=pos.example.com -c hostedZoneId=Z0000000000 -c hostedZoneName=example.com
 
   image:
     name: image (build, migrate job, two replicas, smoke)
