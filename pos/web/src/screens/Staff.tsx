@@ -54,6 +54,12 @@ const ROLE_CARDS: Array<{ role: Role; title: string; can: string; cannot: string
     can: "Cafe billing only.",
     cannot: "Cannot touch restaurant billing or the menu.",
   },
+  {
+    role: "waiter",
+    title: "Waiter",
+    can: "Takes table orders on the waiter tablet and follows their own orders.",
+    cannot: "Cannot bill, accept or reject orders, see other waiters' orders, or open any other screen.",
+  },
 ];
 
 interface Draft {
