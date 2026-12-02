@@ -40,6 +40,9 @@ interface Line {
   price: number;
   qty: number;
   tax_rate: number;
+  /** The waiter order this line came from (FEAT-W). Sent back unchanged on
+   * save, so a cancel of that order can find exactly its lines. Never printed. */
+  order_ref?: string | null;
 }
 
 const lineTotal = (l: Line) => l.price * l.qty;
@@ -124,6 +127,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         price: l.price,
         qty: l.qty,
         tax_rate: l.tax_rate,
+        order_ref: l.order_ref ?? null,
       })),
     );
     setCustomerName(session.data?.customer_name === "Walk-in" ? "" : session.data?.customer_name ?? "");
@@ -237,7 +241,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       return;
     }
     setLines((prev) => {
-      const at = prev.findIndex((l) => l.item_id === item.id);
+      // Never into a waiter order's line: that line must stay exactly as the
+      // order added it, or the order can no longer be cancelled cleanly.
+      const at = prev.findIndex((l) => l.item_id === item.id && !l.order_ref);
       if (at >= 0) {
         const next = [...prev];
         next[at] = { ...next[at], qty: next[at].qty + 1 };
@@ -313,6 +319,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           price: l.price,
           qty: l.qty,
           tax_rate: l.tax_rate,
+          order_ref: l.order_ref ?? null,
         })),
         customer_name: customerName || "Walk-in",
         customer_phone: customerPhone || "-",
