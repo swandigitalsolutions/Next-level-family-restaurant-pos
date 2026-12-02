@@ -60,3 +60,10 @@
 @keyframes board-spin { to { transform: rotate(360deg); } }
 
 .board-receipt { margin: 0; font-size: .76rem; color: var(--text-faint); font-family: var(--font-mono); }
+
+/* FEAT-W: a waiter's note on one line of an order. */
+.board-line-note {
+  color: var(--text-soft);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
