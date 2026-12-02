@@ -57,8 +57,14 @@ RUN set -eux; \
     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
     apt-get update; \
     apt-get install -y --no-install-recommends postgresql-client-16; \
+    # Debian security fixes newer than the base image (SEC-05-M1).
+    apt-get upgrade -y --no-install-recommends; \
     apt-get purge -y --auto-remove curl gnupg; \
     rm -rf /var/lib/apt/lists/*; \
+    # Package managers are build-time tools; nothing at runtime calls them, and
+    # npm's bundled dependencies were every Node.js finding in the image scan.
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v* \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg; \
     psql --version
 
 # Amazon RDS global CA bundle, from its official URL, pinned by checksum
