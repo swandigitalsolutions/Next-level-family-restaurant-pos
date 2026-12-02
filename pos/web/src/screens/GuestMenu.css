@@ -79,3 +79,11 @@
   border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px; font-size: .82rem; }
 .guest-credits li strong { font-size: .9rem; }
 .guest-credits a { color: var(--accent); }
+
+/* T-12: subtotal, alcohol tax and total — the amount the order is stored at. */
+.guest-totals { margin: 12px 0 0; padding-top: 9px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
+.guest-totals > div { display: flex; justify-content: space-between; gap: 9px; }
+.guest-totals dt { color: var(--text-soft); }
+.guest-totals dd { margin: 0; font-weight: 600; }
+.guest-totals .is-total { padding-top: 6px; border-top: 1px solid var(--border); font-size: 1.02rem; }
+.guest-totals .is-total dt, .guest-totals .is-total dd { color: var(--text); font-weight: 700; }

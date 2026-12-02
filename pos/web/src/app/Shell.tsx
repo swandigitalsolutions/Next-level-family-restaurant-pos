@@ -12,7 +12,8 @@
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../lib/session";
-import { navFor } from "../lib/nav";
+import { navFor, tabsFor } from "../lib/nav";
+import { Sheet } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { SoundManager, AlarmBar } from "../alarm/SoundManager";
@@ -30,6 +31,7 @@ export function Shell() {
   const alarm = useAlarm();
   const [soundOpen, setSoundOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const location = useLocation();
   useAudioUnlockOnFirstGesture();
 
@@ -37,6 +39,7 @@ export function Shell() {
 
   const items = navFor(role);
   const current = items.find((i) => location.pathname.startsWith(i.path));
+  const tabs = tabsFor(items, location.pathname);
 
   return (
     <div className="shell">
@@ -134,13 +137,42 @@ export function Shell() {
       </div>
 
       <nav className="shell-tabs" aria-label="Sections">
-        {items.map((item) => (
+        {tabs.primary.map((item) => (
           <NavLink key={item.path} to={item.path} className={({ isActive }) => (isActive ? "is-active" : "")}>
             <Icon name={item.icon} size={22} />
             {item.short}
           </NavLink>
         ))}
+        {/* T-09: on a phone the bar holds five tabs; the rest are one tap away. */}
+        {tabs.more.length > 0 && (
+          <button
+            type="button"
+            className={tabs.moreActive ? "is-active" : ""}
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            aria-current={tabs.moreActive ? "page" : undefined}
+            onClick={() => setMoreOpen(true)}
+          >
+            <Icon name="more" size={22} />
+            More
+          </button>
+        )}
       </nav>
+      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More sections">
+        <nav className="shell-more" aria-label="More sections">
+          {tabs.more.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={({ isActive }) => (isActive ? "is-active" : "")}
+              onClick={() => setMoreOpen(false)}
+            >
+              <Icon name={item.icon} />
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+      </Sheet>
 
       <SoundManager open={soundOpen} onClose={() => setSoundOpen(false)} />
     </div>

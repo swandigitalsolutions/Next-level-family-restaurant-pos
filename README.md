@@ -154,15 +154,23 @@ cd pos/web && npm install && npm run dev
 ## Tests
 
 ```bash
-cd pos/aws/backend && npm test    # 288 tests, against posdb_test — see below
-cd pos/web && npm run check       # 232 tests + typecheck + build
+cd pos/aws/backend && npm test    # 368 tests, against posdb_test — see below
+cd pos/web && npm run check       # 266 tests + typecheck + build
+cd infra && npm test              # 39 CDK assertion tests
 ```
+
+The browser audit, `pos/web/e2e/audit.e2e.mjs` (62 specs), needs a live server
+on a seeded database; its header lists the accounts, tables and bar items.
 
 **The front-end tests need Node 22.22.2 or newer** (or 24.15+), the version
 in `.nvmrc`. Their DOM library (jsdom 30, and the undici it loads) uses zlib's
 zstd support; on an older Node 22 every test file crashes before it runs with
 `Cannot read properties of undefined (reading 'bind')`. The server itself, and
 `vite build`, still run on Node 22.12 or newer.
+
+On Windows, run the front-end tests from a path with an upper-case drive letter
+(`C:\…`). From `c:\…` Vitest loads itself twice and every file fails with
+`Vitest failed to find the current suite`.
 
 Everything runs against a real PostgreSQL — nothing is mocked at the database
 boundary — and the end-to-end suites drive a real HTTP listener with real
