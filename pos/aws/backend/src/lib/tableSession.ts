@@ -12,10 +12,12 @@
  */
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
-import { round2 } from "./money";
+import { round2, lineTaxPaise, toPaise } from "./money";
 
 export const sumOf = (rows: any[], f: string) => round2(rows.reduce((s, r) => s + Number(r[f] || 0), 0));
-export const taxOf = (rows: any[]) => round2(rows.reduce((s, r) => s + (Number(r.lineTotal || 0) * Number(r.taxRate || 0)) / 100, 0));
+/** Per line, half-up in whole paise (T-12): the rule the orders on the bill
+ * were priced by, so the running bill equals the sum of its orders. */
+export const taxOf = (rows: any[]) => rows.reduce((p, r) => p + lineTaxPaise(toPaise(Number(r.lineTotal || 0)), Number(r.taxRate || 0)), 0) / 100;
 
 /** subtotal / tax / grand_total of a session's lines. */
 export function sessionTotals(items: any[]): { subtotal: number; tax: number; grandTotal: number } {
