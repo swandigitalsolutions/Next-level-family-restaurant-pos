@@ -160,6 +160,7 @@ export function KitchenScreen() {
                 </span>
 
                 <span className="kds-ticket-ref">{ticket.ref}</span>
+                {ticket.ordered_by && <span className="kds-ticket-waiter">Waiter: {ticket.ordered_by}</span>}
 
                 <ul className="kds-items">
                   {ticket.items.map((item, i) => (
