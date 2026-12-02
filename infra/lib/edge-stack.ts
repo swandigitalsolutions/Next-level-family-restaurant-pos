@@ -47,7 +47,9 @@ export class EdgeGlobalStack extends Stack {
             andStatement: {
               statements: [
                 { byteMatchStatement: { fieldToMatch: { method: {} }, positionalConstraint: "EXACTLY", searchString: method, textTransformations: [{ priority: 0, type: "NONE" }] } },
-                { byteMatchStatement: { fieldToMatch: { uriPath: {} }, positionalConstraint: "STARTS_WITH", searchString: path, textTransformations: [{ priority: 0, type: "LOWERCASE" }] } },
+                // URL_DECODE first (SEC-04-H2): the server routes /api/qr/%6frders to /api/qr/orders,
+                // so an undecoded match would let an encoded path skip this rule.
+                { byteMatchStatement: { fieldToMatch: { uriPath: {} }, positionalConstraint: "STARTS_WITH", searchString: path, textTransformations: [{ priority: 0, type: "URL_DECODE" }, { priority: 1, type: "LOWERCASE" }] } },
               ],
             },
           },

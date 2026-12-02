@@ -266,6 +266,18 @@ for (const env of ["staging", "prod"] as const) {
       assert.deepEqual(byName["body-size-except-photo-upload"].Action, { Block: {} });
     });
 
+    test("SEC-04-H2: WAF rate rules URL-decode the path first (/api/qr/%6frders is the same route to the server)", () => {
+      const acl = Object.values(t(p.edgeGlobal).findResources("AWS::WAFv2::WebACL"))[0] as any;
+      const byName = Object.fromEntries((acl.Properties.Rules as any[]).map((r) => [r.Name, r]));
+      for (const name of ["rate-login", "rate-qr-orders"]) {
+        assert.ok(byName[name], `${name} exists`);
+        const stmts = byName[name].Statement.RateBasedStatement.ScopeDownStatement.AndStatement.Statements as any[];
+        const pathMatch = stmts.find((x) => x.ByteMatchStatement?.FieldToMatch?.UriPath);
+        const types = (pathMatch.ByteMatchStatement.TextTransformations as any[]).sort((a, b) => a.Priority - b.Priority).map((x) => x.Type);
+        assert.equal(types[0], "URL_DECODE", `${name}: URL_DECODE before any other transformation`);
+      }
+    });
+
     test("CI role trusts only this repo's GitHub environment", () => {
       const role = Object.values(t(p.ci).findResources("AWS::IAM::Role"))[0] as any;
       const cond = role.Properties.AssumeRolePolicyDocument.Statement[0].Condition;
