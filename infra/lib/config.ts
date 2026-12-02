@@ -46,7 +46,15 @@ export interface EnvConfig {
   alarmEmail?: string;
   createTrail: boolean;
 
+  /**
+   * Custom domain. REQUIRED: without it the ALB has no certificate and CloudFront
+   * reaches it over plain HTTP across the internet, carrying staff passwords,
+   * session tokens and the X-Origin-Verify secret (SEC-04-H1). Prod refuses to
+   * synth without one; staging only with an explicit allowHttpOrigin=true.
+   */
   domainName?: string;
+  /** Staging-only, explicit opt-out of the domain requirement (throwaway test stacks). Never honoured for prod. */
+  allowHttpOrigin: boolean;
   hostedZoneId?: string;
   hostedZoneName?: string;
   /** Managed prefix list id of com.amazonaws.global.cloudfront.origin-facing in the region; looked up at deploy time when unset. */
@@ -72,6 +80,7 @@ const BASE = {
   appMemoryMiB: 2048,
   bootstrap: false,
   enableExecuteCommand: false,
+  allowHttpOrigin: false,
   websiteOrdersEnabled: false,
   logRetentionDays: 30,
   wafRateLimitPer5Min: 6000,
@@ -142,6 +151,7 @@ export function loadConfig(node: Node, envOverride?: EnvName): EnvConfig {
     alarmEmail: str(c("alarmEmail")),
     createTrail: bool(c("createTrail"), d.createTrail),
     domainName: str(c("domainName")),
+    allowHttpOrigin: bool(c("allowHttpOrigin"), d.allowHttpOrigin),
     hostedZoneId: str(c("hostedZoneId")),
     hostedZoneName: str(c("hostedZoneName")),
     cloudfrontPrefixListId: str(c("cloudfrontPrefixListId")),
@@ -151,6 +161,15 @@ export function loadConfig(node: Node, envOverride?: EnvName): EnvConfig {
     githubRepo: str(c("githubRepo"), d.githubRepo)!,
     createOidcProvider: bool(c("createOidcProvider"), d.createOidcProvider),
   };
+  if (!cfg.domainName) {
+    // SEC-04-H1: no domain = no ALB certificate = CloudFront -> ALB in plain HTTP.
+    if (cfg.envName === "prod") {
+      throw new Error("prod needs -c domainName (+ hostedZoneId, hostedZoneName): without it CloudFront reaches the ALB over plain HTTP, exposing passwords, session tokens and the origin secret");
+    }
+    if (!cfg.allowHttpOrigin) {
+      throw new Error(`${cfg.envName} needs -c domainName (+ hostedZoneId, hostedZoneName) for an HTTPS origin; for a throwaway staging stack only, pass -c allowHttpOrigin=true to accept a plain-HTTP CloudFront -> ALB hop`);
+    }
+  }
   if (cfg.domainName && !(cfg.hostedZoneId && cfg.hostedZoneName)) {
     throw new Error("domainName needs hostedZoneId and hostedZoneName (no context lookups at synth)");
   }
