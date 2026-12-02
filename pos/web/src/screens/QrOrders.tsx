@@ -34,6 +34,7 @@ const TONE: Record<QrStatus, PillTone> = {
   READY: "ready",
   SERVED: "done",
   CANCELLED: "danger",
+  REJECTED: "danger",
 };
 
 /** Where the order really is, including the kitchen's progress. The stored
