@@ -69,6 +69,8 @@ const kitchenTicketRow = (r: any) => ({
   id: r.id, source: r.source, source_id: r.source_id, ref: r.ref, table_label: r.table_label ?? null, customer_name: r.customer_name ?? "",
   items: (r.items || []).map((it: any) => ({ name: it.name, kind: it.kind, qty: Number(it.qty) || 0, note: it.note ?? "" })),
   status: r.status, note: r.note ?? "", accepted_by: r.accepted_by_username ?? "",
+  // The waiter who took the order (FEAT-W); null for guest and website orders.
+  ordered_by: r.ordered_by_username ?? null,
   created_at: r.created_at ? new Date(r.created_at).toISOString() : null, ready_at: r.ready_at ? new Date(r.ready_at).toISOString() : null, done_at: r.done_at ? new Date(r.done_at).toISOString() : null,
 });
 const qrOrderRow = (r: any) => ({
@@ -80,7 +82,11 @@ const qrOrderRow = (r: any) => ({
   effective_status: guestStatus(r.status, r.kitchen_status),
   subtotal: Number(r.subtotal), tax: Number(r.tax), grand_total: Number(r.grand_total), pushed_to_bill: r.pushed_to_bill ? 1 : 0,
   table_session_id: r.table_session_id ?? null, created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
-  items: (r.items || []).map((it: any) => ({ item_kind: it.kind, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) })),
+  items: (r.items || []).map((it: any) => ({ item_kind: it.kind, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal), note: it.note ?? null })),
+  // FEAT-W: who placed it, and what happened to a waiter order.
+  origin: r.origin ?? "guest", waiter_username: r.waiter_username ?? null,
+  reject_reason: r.status === "REJECTED" ? r.reject_reason ?? null : null,
+  resubmitted_from: r.resubmitted_from ?? null,
 });
 /** A paging argument clamped to [min, max]. `parseInt("abc")` is NaN, and
  * Math.min/Math.max pass NaN straight through to `LIMIT $n`, which Postgres
@@ -418,13 +424,15 @@ export const handler = dispatch({
     const scope = String(body?.scope ?? "").toLowerCase();
     const dateF = body?.date || "";
     const where: string[] = []; const params: any[] = [];
-    if (["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"].includes(status)) { params.push(status); where.push(`status = $${params.length}`); }
+    if (["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED", "REJECTED"].includes(status)) { params.push(status); where.push(`status = $${params.length}`); }
+    const origin = String(body?.origin ?? "").toLowerCase();
+    if (origin === "waiter" || origin === "guest") { params.push(origin); where.push(`origin = $${params.length}`); }
     if (dateF) { params.push(dateF); where.push(`date_key = $${params.length}`); }
     else if (scope !== "all") { params.push(dateKey(new Date(), RESTAURANT_TZ)); where.push(`date_key = $${params.length}`); }
     const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
     const rows = (await pool.query(`SELECT * FROM qr_orders ${whereSql} ORDER BY created_at DESC LIMIT 500`, params)).rows;
     let orders = rows.map(qrOrderRow);
-    if (scope === "active") orders = orders.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED");
+    if (scope === "active") orders = orders.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED" && o.status !== "REJECTED");
     return { orders, status_flow: ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] };
   },
 

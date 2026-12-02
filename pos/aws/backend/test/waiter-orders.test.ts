@@ -361,3 +361,29 @@ test("W-UI-05: waiterActivity counts each waiter's orders, accepted and rejected
   assert.ok(r.body.entries.length >= 3);
   assert.ok(r.body.entries.every((e: any) => String(e.action).startsWith("waiter_order.")), JSON.stringify(r.body.entries.map((e: any) => e.action)));
 });
+
+/* ── what the billing board and the kitchen see ─────────────────────── */
+
+test("W-UI-01/03: the board can list waiter orders only, with the waiter's name, notes and reject reason; the KOT names the waiter", async () => {
+  const a = await call("waiter", "createOrder", w1, order());
+  const b = await call("waiter", "createOrder", w1, order({ items: [{ id: roll, qty: 1 }] }));
+  await call("qrOrdersAdmin", "rejectQrOrder", cashier, { ref: b.body.ref, reason: "No rolls left" });
+  const board = await call("queries", "qrAdminOrders", cashier, { scope: "all", origin: "waiter" });
+  assert.equal(board.status, 200);
+  const byRef = new Map(board.body.orders.map((o: any) => [o.public_ref, o]));
+  const oa: any = byRef.get(a.body.ref); const ob: any = byRef.get(b.body.ref);
+  assert.deepEqual([oa.origin, oa.waiter_username, oa.note, oa.items[0].note], ["waiter", "waiter1", "window seat", "less spicy"]);
+  assert.deepEqual([ob.status, ob.reject_reason], ["REJECTED", "No rolls left"]);
+  const guestsOnly = await call("queries", "qrAdminOrders", cashier, { scope: "all", origin: "guest" });
+  assert.equal(guestsOnly.body.orders.length, 0);
+  const active = await call("queries", "qrAdminOrders", cashier, { scope: "active" });
+  assert.ok(!active.body.orders.some((o: any) => o.status === "REJECTED"), "a rejected order leaves the active board");
+
+  await call("kitchen", "acceptOrderToKitchen", cashier, { source: "qr", id: a.body.ref });
+  const cook = { role: "kitchen", uid: await seedUser(pool, "kitchen", "cook") };
+  const kt = await call("queries", "listKitchenTickets", cook, { scope: "open" });
+  const t = kt.body.tickets.find((x: any) => x.source_id === a.body.ref);
+  assert.equal(t.ordered_by, "waiter1");
+  assert.equal(t.items[0].note, "less spicy");
+  assert.ok(!/price|total|amount|subtotal|grand/i.test(JSON.stringify(kt.body)), "the kitchen never sees money (W-SEC-07)");
+});
