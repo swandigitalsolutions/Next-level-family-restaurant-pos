@@ -96,6 +96,9 @@ async function settledResult(client: { query: (q: string, p: unknown[]) => Promi
 
 export const handler = dispatch({
   async createBill(body, event) {
+    // Who first: a role with no till at all is refused before its body is
+    // read, so it learns nothing about what a valid bill looks like.
+    assertRole(event as any, ["cafe_billing", ...OPERATIONAL]);
     const type = String(body?.type ?? "").toUpperCase();
     if (type !== "FOOD" && type !== "ALCOHOL" && type !== "CAFE") {
       throw new HttpError(422, "invalid-argument", "type must be FOOD, ALCOHOL or CAFE");
