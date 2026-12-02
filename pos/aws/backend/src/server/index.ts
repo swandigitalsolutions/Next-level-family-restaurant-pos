@@ -401,7 +401,11 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
 
   /* ── realtime ────────────────────────────────────────────────────────── */
   app.register(async (scope) => {
-    await scope.register(fastifyWebsocket);
+    // The tills only receive on this socket; nothing reads a client frame. ws's
+    // default maxPayload is 100 MiB, assembled even on a connection that is being
+    // closed as unauthenticated (SEC-05-H1), so a few token-less sockets could
+    // exhaust the task's memory. 4 KiB is far above any control frame.
+    await scope.register(fastifyWebsocket, { options: { maxPayload: 4096 } });
     scope.get("/ws", { websocket: true }, async (socket, req) => {
       // Browsers cannot set an Authorization header on a WebSocket handshake,
       // so the token arrives as a query parameter. It is still verified the
