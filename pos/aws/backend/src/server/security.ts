@@ -118,7 +118,7 @@ export interface RateRule {
   /** Short name for the log line and the bucket key. */
   name: string;
   method: string;
-  /** Matches req.url with the query string removed. */
+  /** Matches the percent-decoded request path, query string removed (see ratePath). */
   path: RegExp;
   /** Requests allowed per window, per key. */
   max: number;
@@ -140,6 +140,23 @@ function parsedBody(req: FastifyRequest): any {
     return JSON.parse(req.body);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The request path as the router sees it: Fastify routes on the percent-DECODED
+ * path (POST /api/qr/%6frders is the QR order handler), so the rate rules must
+ * match and key on the decoded path too, or any encoded spelling skips them
+ * (SEC-04-H2). A malformed escape stays raw (Fastify answers it 400 anyway).
+ * Decoding %2F as well can only make a rule match more often, never less.
+ */
+export function ratePath(url: string): string {
+  const raw = url.split("?")[0];
+  if (!raw.includes("%")) return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
   }
 }
 
@@ -171,7 +188,7 @@ export function defaultRateRules(): RateRule[] {
       name: "qr-read-key", stage: "fine", method: "GET", path: /^\/api\/qr\//, max: envInt("RATE_QR_READ_KEY_PER_MIN", 120), windowMs: M,
       key: (req) => {
         const s = req.headers["x-guest-session"];
-        return typeof s === "string" && s ? "s:" + s.slice(0, 120) : "p:" + qrPathKey(req.url.split("?")[0]);
+        return typeof s === "string" && s ? "s:" + s.slice(0, 120) : "p:" + qrPathKey(ratePath(req.url));
       },
     },
     { name: "website", stage: "ip", method: "*", path: /^\/api\/website\//, max: envInt("RATE_WEBSITE_PER_MIN", 600), windowMs: M },
@@ -219,7 +236,7 @@ export function installRateLimits(app: FastifyInstance, rules: RateRule[] = defa
     return hits.size < maxKeys;
   };
   const matching = (req: FastifyRequest, stage: RateRule["stage"]) => {
-    const path = req.url.split("?")[0];
+    const path = ratePath(req.url);
     return rules.filter((r) => r.stage === stage && (r.method === "*" || r.method === req.method) && r.path.test(path));
   };
 
