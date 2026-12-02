@@ -10,9 +10,17 @@ the app connected as `pos_app`. No external system was touched._
 | Severity | Found | Fixed on this branch | Open (with owner) |
 |---|---|---|---|
 | Critical | 0 | – | – |
-| High | 1 | 1 (SEC-H1) | 0 |
-| Medium | 7 | 4 (T-03, T-01, SEC-M1, SEC-M5) | 3 (SEC-M2 scheduled after the realtime merge; SEC-M3 infra; SEC-M4 business backlog) |
-| Low | 16 | 9 (T-02, T-08, T-14, SEC-L1, SEC-L2, SEC-L4, SEC-L10, SEC-L11, SEC-L13) | 7 (accepted or recommended, see the table) |
+| High | 4 | 4 (SEC-H1; 2 Dec: SEC-04-H1, SEC-04-H2, SEC-05-H1) | 0 |
+| Medium | 9 | 5 (T-03, T-01, SEC-M1, SEC-M5; 2 Dec: SEC-05-M1) | 4 (SEC-M2 scheduled after the realtime merge; SEC-M3 infra rules in place, product part open; SEC-M4 business backlog; SEC-04-M1 GitHub environment protection) |
+| Low | 26 | 9 (T-02, T-08, T-14, SEC-L1, SEC-L2, SEC-L4, SEC-L10, SEC-L11, SEC-L13) | 17 (accepted or recommended: section 2 table incl. SEC-L14, SEC-04-L1…L7, SEC-05-L1, L2) |
+
+**2 Dec (SEC-04/SEC-05):** three new Highs, all fixed with tests that fail
+before the fix. (1) CloudFront → ALB was plain HTTP unless a custom domain was
+given, which was the default (section 7). (2) Percent-encoded paths such as
+`/api/qr/%6frders` reached the handlers but skipped every server and WAF rate
+limit (section 7). (3) Token-less WebSocket clients could push up to 100 MiB
+frames into server memory, enough to stop the tills (section 8). The infra
+otherwise meets every section 6 requirement.
 
 **The one High finding is specific to the AWS move.** Behind
 CloudFront → ALB → container, the server could not be configured to see the
@@ -131,6 +139,7 @@ the key must still stay server-side.
 | SEC-L11 | Webhook did not check `currency` | **Fixed** (1 Dec): a capture or `order.paid` must be in INR (and still the exact advance); another currency or none is recorded as `currency-mismatch` and never confirms the order. 13 existing test payloads gained `currency: "INR"`, as real Razorpay payloads always carry it |
 | SEC-L12 | `console.error` of `pg` errors can put row values (PII) in logs as multi-line text | Open; recommend structured logging of `code` only |
 | SEC-L13 | `.gitignore` covered `.env*` but not key material | **Fixed** (1 Dec): `*.pem`, `*.key`, `*.p12`, `*.pfx` ignored (no such file is tracked) |
+| SEC-L14 | `billing.createBill` (`billing.ts:98-103`) validates `type` before `assertRole` (the required role depends on the type), so an anonymous direct handler call gets 422 instead of 401/403. Not reachable over HTTP: `callableGate` answers 401 first. Swept every callable: all others assert the role (`assertRole`/`assertManager`/`assertAdmin`) before reading the body | Open, defence in depth (developer, FEAT-W branch): `assertRole` with the union of till roles first, then the type-specific check |
 
 ## 3. Verified controls (independent re-test)
 
@@ -161,6 +170,10 @@ the key must still stay server-side.
 | gitleaks 8.30.1 (Docker) | `gitleaks git /repo --redact` (main repo, all 4 commits) and `gitleaks dir /src --redact` (worktree) | 1 hit in each: `pos/web/e2e/audit.e2e.mjs:311` | False positive: a deliberately invalid token (`…eyJ1aWQiOiJ4IiwiZXhwIjoxfQ.bad`) used to test the redirect to sign-in |
 | repo scanner | `node pos/tools/security/history-scan.cjs . HEAD` | 4 "db_url_with_password" | False positives: shell variables (`${app_pw}`) and placeholders (`<user>`, `CHANGE-ME`) in scripts and archived docs. `.env.example` and `dev-logins.example.json` hold placeholders only |
 | Native semgrep | `semgrep scan --config auto` | Blocked by Windows Application Control; `--config auto` also refuses to run with metrics off | Replaced by the Docker image and explicit packs (decision: no project metadata sent to the registry) |
+| **2 Dec** npm audit | same, plus `infra` | Production: backend **1 High** `ws` 8.21.3 (GHSA-37g9-w4hg-h9qr); web **2 High** `react-router` 7.18.4 (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj); db 0; infra 2 moderate (`aws-cdk-lib`'s bundled `minimatch`, synth-time only). Dev: backend +1 Critical `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m, via eslint) | `ws` → 8.23.1 with SEC-05-H1 (`e7b81e5`); `react-router` → 7.18.7 (`27dc8a6`; SSR/data-loader advisories, not reachable in this SPA); `cross-spawn` → 7.1.2. **After: production 0 in backend, db, web.** Remaining: backend dev 7 moderate (as before), infra 2 moderate (next CDK bump) |
+| **2 Dec** semgrep (Docker, `--metrics=off`) | same packs on a `git archive` of `8d44d8a` (backend/web src, db scripts and migrations, Dockerfile, infra lib/bin, deploy) | 340 rules, 217 files, 26 results, 1 rule timeout (`node_ssrf` on `app-stack.ts`) | **0 true positives.** New since 30 Nov, all false positives: `node_secret` ×3 `app-stack.ts:252-254` (Secrets Manager references, not values), `node_username` `database-url.mjs:13` (the role name), `Math.random` `pgFanout.ts:255` (reconnect jitter), `regex_dos` `security.ts:239` (constant anchored rules) and `thumbnails.ts:46` (anchored, bounded). The rest as triaged on 30 Nov |
+| **2 Dec** Trivy (Docker) | `trivy image --scanners vuln,secret,misconfig nlpos:sec` | See SEC-05-M1 (section 8) | Before: 26 Node.js (all in the base image's npm) + 11 fixable OS. After `7bda2a2`: 0 + 0; 0 secrets, 0 misconfigurations |
+| **2 Dec** cdk-nag | `npm run synth` (staging + prod, AwsSolutions) and `npm test` | Pass; 43/43 | Every acknowledgment re-read (section 7) |
 
 ## 5. Fixes and tests
 
@@ -173,6 +186,13 @@ the key must still stay server-side.
 | T-14 | `src/lib/config.ts` (`CATALOG_READ_ROLES`), `src/handlers/callable/queries.ts` | `test/sec-tester-findings.test.ts` (+2); `test/catalog-editor.test.ts` updated (kitchen now refused) |
 | SEC-L2 | `src/lib/werkzeugHash.ts` (`needsRehash`), `src/server/auth.ts` | `test/sec-password-rehash.test.ts` (3) |
 | SEC-M5, SEC-L10, SEC-L11, SEC-L13, SEC-L4 (1 Dec) | `src/handlers/http/{websiteApi,websiteMenu,paymentWebhook}.ts`, `src/lib/websiteKeys.ts`, `src/server/index.ts`, `.gitignore` | `test/sec-lows-2026-12-01.test.ts` (6); `test/server-e2e.test.ts` health test updated; 13 webhook payloads in 7 test files gained `currency: "INR"` |
+| SEC-04-H2 (2 Dec) | `src/server/security.ts`, `infra/lib/edge-stack.ts` | `test/sec-ratelimit-encoding.test.ts` (4); infra `SEC-04-H2` (2) |
+| SEC-04-H1 (2 Dec) | `infra/lib/config.ts`, `edge-stack.ts`, `.github/workflows/ci.yml`, `infra/package.json`, `AWS_DEPLOYMENT_GUIDE.md` | infra `SEC-04-H1` (2); per-env suites now build with a domain |
+| SEC-05-H1 (2 Dec) | `src/server/index.ts`, `package-lock.json` (`ws`, `cross-spawn`) | `test/sec-ws-limits.test.ts` (3) |
+| SEC-05-M1 (2 Dec) | `Dockerfile` | Trivy rescan + `smoke.mjs` PASS on the rebuilt image |
+| T-11 × SEC-L11 (2 Dec) | `test/reception-board-updates.test.ts` (test data: `currency: "INR"`) | Was failing on `main` (409 `PAYMENT_FAILED`): the T-11 test predates the INR-only webhook |
+
+**2 Dec, full backend run on `8d44d8a`** (sec-pg `posdb_t3`, run while the developer's and tester's suites were loading the same machine): **341 tests, 330 pass, 3 fail, 8 skip** (`app-role`, needs `TEST_APP_DATABASE_URL`). The 3 failures were timeouts or serialization errors under load (`Query read timeout`, `canceling statement due to statement timeout`, `could not serialize access due to concurrent update`) in `counters-concurrency` (`nextNumber` concurrent) and `qr-and-export` (QR menu, QR order tax), none touched by this branch. Isolated re-run (`posdb_t4`): `qr-and-export` all pass; `counters-concurrency` 2/2 in one run, `nextNumber` concurrent failed again in another (serialization error under load): pre-existing flaky test, owner Developer. `npm run lint`, `tsc` clean. Web: `tsc` clean, vitest **251/251**. Infra: **43/43**, synth + cdk-nag pass.
 
 **Re-run after the 1 Dec fixes:** backend **319/319** (shards 76 + 53 + 96 + 90, plus `app-role` 4/4 with `TEST_APP_DATABASE_URL`), 0 fail; `tsc` and eslint clean.
 
@@ -229,10 +249,115 @@ the key must still stay server-side.
     WAF rate rules are the real ceiling.
 11. **`NODE_ENV=production`** so `configProblems` enforces key lengths and DB TLS.
 
-## 7. SEC-04 AWS infrastructure review
+## 7. SEC-04 AWS infrastructure review (2 Dec 2026)
 
-Pending: assigned separately.
+_Scope: `infra/` (CDK 2.276, cdk-nag 3.0.2) at `e91e46a`: the network, data,
+CI, app, edge (+ us-east-1 WAF) and monitoring stacks, plus the CI synth step.
+Method: line-by-line review against section 6 and AWS Foundational Security
+Best Practices, then `npm test` (assertions on the synthesized templates) and
+`npm run synth` (both environments, cdk-nag AwsSolutions fails the synth on any
+unacknowledged finding). No AWS account was used; nothing was deployed._
 
-## 8. Container image scan
+### SEC-04-H1 (High, fixed): CloudFront reached the ALB over plain HTTP by default
 
-Pending: assigned separately.
+| | |
+|---|---|
+| Where | `infra/lib/config.ts` (no domain check), `app-stack.ts` (`listenerPort = https ? 443 : 80`), `edge-stack.ts` (`OriginProtocolPolicy.HTTP_ONLY` without a domain) |
+| Risk | `domainName` was optional and unset by default, also for prod. Without it the ALB has no certificate, so the CloudFront → ALB hop is HTTP across the public internet (the ALB is internet-facing). Every staff password, staff/guest session token, the `/ws?token=` upgrade and the `X-Origin-Verify` secret would travel in clear text. With the origin secret, an on-path observer also defeats ALB lock 2 and can forge `X-Forwarded-For` (undoing SEC-H1). The cdk-nag CFR5 acknowledgment said "inside AWS's network", which is not guaranteed for a public ALB |
+| Reproduction | `npx cdk synth -c env=prod` succeeded with `OriginProtocolPolicy: http-only` and an HTTP:80 listener. Test `SEC-04-H1: prod never synthesizes without a custom domain` failed before the fix |
+| Fix | `loadConfig` refuses prod without `domainName` (+ zone). Staging also refuses unless `-c allowHttpOrigin=true` (an explicit, staging-only opt-out for throwaway stacks; prod ignores it). CI and `npm run synth` pass a placeholder domain (synth does no lookup). `AWS_DEPLOYMENT_GUIDE.md` lists the domain as required |
+| Retest | infra 43/43 (4 new); `npm run synth` for both environments passes cdk-nag |
+| Commit | `a0360d5` |
+
+### SEC-04-H2 (High, fixed): percent-encoded paths skipped every rate limit (server and WAF)
+
+| | |
+|---|---|
+| Where | `pos/aws/backend/src/server/security.ts` (`installRateLimits` matched `req.url` raw); `infra/lib/edge-stack.ts` `rateRule` (uriPath match with only `LOWERCASE`) |
+| Risk | Fastify routes on the decoded path, so `POST /api/qr/%6frders` is the QR order handler and `POST /api/auth/%6cogin` the sign-in handler, but neither the server's rules nor the WAF rules counted them. One address could place unlimited QR orders (each rings reception; SEC-M3's only throttles were these rules) and skip the sign-in rate limits (the Postgres sign-in lockout still applies) |
+| Reproduction | Probe with the real `installRateLimits`: plain path `200,200,429,429,429`; `/api/auth/%6cogin` and `/api/qr/%6frders` `200,200,200,200,200`. Test file `test/sec-ratelimit-encoding.test.ts` (3 of 4 red before) |
+| Fix | `ratePath()` decodes the path once (a malformed escape stays raw; Fastify answers it 400). Rules match, and `qr-read-key` keys, on the decoded path. WAF: `URL_DECODE` then `LOWERCASE` before the path match |
+| Retest | 4/4 new + `security-server`, `login-guard`, `sec-audit-2026-11-30`, `scalability`, `qr-privacy` 60/60; infra `SEC-04-H2` (staging, prod) |
+| Commit | `c4be51d` |
+
+### Medium and Low findings (infrastructure)
+
+| ID | Severity | Finding | Recommendation / status |
+|---|---|---|---|
+| SEC-04-M1 | Medium | The GitHub deploy role can `ecs:RegisterTaskDefinition` (`*`, no resource-level permission exists), `iam:PassRole` the migrate execution role and `ecs:RunTask` the migrate family. So whoever can run a workflow in the `prod` GitHub environment can read the RDS master secret and every app secret. Inherent to image-based CD, but the trust boundary is the GitHub environment, whose protection rules are not in code | Open (Manager/MIG): require reviewers and `main`-only deployment on the `prod` environment; record it in `AWS_DEPLOYMENT_GUIDE.md`; never add `pull_request` triggers to `deploy.yml` |
+| SEC-04-L1 | Low | `X-Origin-Verify` is readable by any principal with `cloudfront:GetDistributionConfig` or `elasticloadbalancing:DescribeRules`; rotation needs a deploy of both stacks | Accepted (documented in PRODUCTION_OPERATIONS_GUIDE.md); keep read-only console access narrow |
+| SEC-04-L2 | Low | The alarm topic key lets `cloudwatch.amazonaws.com` decrypt with no `aws:SourceAccount` / `aws:SourceArn` condition (confused deputy) | Add `StringEquals aws:SourceAccount = <account>` |
+| SEC-04-L3 | Low | The access-log bucket keeps ACLs on (`BUCKET_OWNER_PREFERRED`) for CloudFront standard logs, which are off | `BUCKET_OWNER_ENFORCED` |
+| SEC-04-L4 | Low | App/migrate tasks may reach any address on 443 via NAT; no interface endpoints | Accepted for cost; interface endpoints (ECR, Secrets Manager, Logs) plus a narrower egress list if website payments go live |
+| SEC-04-L5 | Low | VPC flow logs record `REJECT` only | Prod: `ALL` for forensics (cost is small at this traffic) |
+| SEC-04-L6 | Low | No WAF rule for `/api/website/*` (server: 600/min/address; `rate-all` 6000/5 min) | Website calls come from the website's server (one address), so an IP-keyed rule would throttle the whole site. When ordering goes live, a rate rule keyed on the `X-Api-Key` header |
+| SEC-04-L7 | Low | `log_min_duration_statement=500` logs slow statements **with bind parameters** (customer names, phones) to CloudWatch (see SEC-L12) | Add `log_parameter_max_length: "0"` to the parameter group |
+
+### Verified (section 6 requirements and baseline controls)
+
+| Requirement | Result |
+|---|---|
+| 1. `TRUST_PROXY=<VPC CIDR>`, `TRUST_PROXY_HOPS=2` | Set; the app SG admits only the ALB SG on 8080, so nothing else in the VPC reaches a task |
+| 2. ALB CloudFront-only | Ingress only from the `com.amazonaws.global.cloudfront.origin-facing` prefix list on the listener port; default action fixed 403; one forward rule on the `X-Origin-Verify` value by Secrets Manager dynamic reference (not in the template); CloudFront overwrites a viewer-sent header of that name |
+| 3. XFF `append` | Set explicitly |
+| 4. CloudFront behaviours | `/api/*`, `/ws`, default: CachingDisabled + AllViewerExceptHostHeader, all methods. `/assets/*`, `/fonts/*` cached (public files only) |
+| 5. HSTS, HTTPS | HSTS 365 days at the edge; viewer redirect-to-https; TLSv1.2_2021 with the domain; **origin HTTPS-only (SEC-04-H1)** |
+| 6. No tokens in logs | CloudFront and ALB access logs off; WAF logs redact the query string, `authorization`, `x-guest-session`, `x-api-key`, `cookie` (SEC-M2 infra part done; the app change stays scheduled) |
+| 7. Secrets | Generated in Secrets Manager (KMS CMK), injected via ECS `secrets`; `JWT_SECRET` 64, website keys 48 characters; only the execution roles read them, `kms:Decrypt` limited by `kms:ViaService`; the app task role has only EFS mount/write |
+| 8. Database | `pos_app` for the server, master only in the migrate task; `DB_SSL` + RDS CA bundle (verify-full), `rds.force_ssl=1`, `scram-sha-256`, `log_statement=none`; no `DB_TLS_INSECURE`/`ALLOW_*` in any task (asserted) |
+| 9. WAF | IP reputation, Common (body size only counted, then blocked except the upload route), KnownBadInputs, `rate-login` 300, `rate-qr-orders` 500, `rate-all` 6000 per 5 min; **paths URL-decoded (SEC-04-H2)** |
+| 10, 11 | Two tasks with pg fan-out; `NODE_ENV=production` |
+| RDS | Isolated subnets, not public, encrypted (CMK), deletion protection, snapshot on removal, 7/14-day PITR + AWS Backup daily (+ monthly 400 days in prod), Multi-AZ in prod, Performance Insights encrypted |
+| S3 | Every bucket: Block Public Access, `enforceSSL`, encryption, versioning, lifecycle, retained |
+| EFS | Encrypted (CMK), TLS-only resource policy, IAM-authorised access point as uid/gid 1000, no anonymous access |
+| ECS | ARM64 Fargate, private subnets, no public IP, non-root `1000:1000`, read-only root filesystem, ECS Exec off, circuit breaker with rollback |
+| ECR / CI | Immutable tags, scan on push, KMS; GitHub OIDC trust bound to `repo:<owner>/<repo>:environment:<env>`, 1 h sessions, `iam:PassRole` limited to the four task roles and `ecs-tasks` |
+| Audit | Multi-region CloudTrail, log-file validation, KMS, CloudWatch Logs; alarms to an encrypted SNS topic (`enforceSSL`) |
+| cdk-nag | Every acknowledgment read; each has a specific, still-true reason (CFR5 reworded by SEC-04-H1) |
+
+## 8. SEC-05 container image and dependency scan (2 Dec 2026)
+
+### SEC-05-H1 (High, fixed): unauthenticated WebSocket clients could exhaust server memory
+
+| | |
+|---|---|
+| Where | `pos/aws/backend/src/server/index.ts` (`scope.register(fastifyWebsocket)` with no options); dependency `ws` 8.21.3 |
+| Risk | `/ws` completes the upgrade, then checks the token. ws's default `maxPayload` is 100 MiB and ws keeps assembling frames during the 30 s closing handshake after `close(4401)`. The tills never send on the socket. Separately, ws < 8.23.0 has GHSA-37g9-w4hg-h9qr (memory exhaustion via unbounded automatic pongs, High) |
+| Reproduction | Server in one process, client in another, 4 connections **without a token** each sending one 90 MiB frame: server RSS 208 → 440 MB (**+232 MB**). A 2 GiB task falls over at a few dozen sockets, i.e. the tills stop, with no credentials. `test/sec-ws-limits.test.ts`: before the fix a 1 MiB frame left the socket open |
+| Fix | `maxPayload: 4096`; `ws` 8.23.1 (lockfile, within `@fastify/websocket`'s range). Dev-only `cross-spawn` 7.1.2 in the same lockfile change |
+| Retest | Same probe: **+0 MB**; 3/3 new (a silent signed-in socket stays open); `realtime-fanout` passes |
+| Commit | `e7b81e5` |
+
+### Dockerfile and image review
+
+| Check | Result |
+|---|---|
+| Non-root | `USER node:node` (1000); ECS also sets `1000:1000` and a read-only root filesystem; only `/data/assets` (EFS) and `/tmp` writable |
+| Minimal base | `node:22-bookworm-slim`, multi-stage: compilers, dev dependencies, sources, tests, e2e, docs and infra never reach the runtime stage (`.dockerignore` also drops `.env*`, `*.pem`, `*.key`, `.git`) |
+| Secrets in layers | None: no `ARG`/`ENV` carries a secret (`VITE_RESTAURANT_GSTIN` is printed on every bill); `history --no-trunc` and Trivy's secret scanner (below) |
+| Integrity | RDS CA bundle by `ADD --checksum=sha256`; PGDG apt repo `signed-by` its key; `curl`/`gnupg` purged; `tini` as PID 1; HEALTHCHECK without a shell |
+| SEC-05-L1 (Low) | Base image by tag, not digest: pin `node:22-bookworm-slim@sha256:…` and let Renovate/Dependabot bump it |
+| SEC-05-L2 (Low) | The PGDG signing key is fetched over TLS without a fingerprint check: compare against the published fingerprint in the build |
+
+### SEC-05-M1 (Medium, fixed): image packages with available fixes; npm shipped at runtime
+
+Trivy (`aquasec/trivy:latest`, vuln + secret + misconfig scanners) on `nlpos:sec`
+(Debian 12.15, `node:22-bookworm-slim`):
+
+| | Before (`e7b81e5`) | After (`7bda2a2`) |
+|---|---|---|
+| Node.js packages | 26 (1 Critical `cross-spawn`, 11 High: `brace-expansion`, `ip-address`, `pacote`, `picomatch`, `sigstore`, `tar`), **all inside the base image's bundled npm**; the app's own `node_modules`: **0** | **0** |
+| OS packages with a Debian fix | 11 (6 High: `libpam*` CVE-2025-6020, `libzstd1`, `zlib1g` CVE-2026-85091) | **0** |
+| OS packages without a fix | 375 (1 Critical: `zlib1g` CVE-2023-45853, minizip, which nothing here uses; Debian: will not fix) | 375, unchanged (no fix published; rebuilding the image picks fixes up via `apt-get upgrade`; recommended: a scheduled rebuild + Trivy in CI) |
+| Secrets / misconfigurations | 0 / 0 | 0 / 0 |
+
+Rated Medium, not High: the container runs as uid 1000 with a read-only root
+filesystem and no shell entry point, npm is never executed, and none of the
+affected OS libraries parses attacker input in this service. Fix (`7bda2a2`):
+`apt-get upgrade` in the runtime stage; npm, npx, corepack and yarn removed
+from it (only the build stages use npm). Verified: production-like run of the
+rebuilt image (`compose.aws-local.yml` under a separate project, migrate job +
+two replicas): `smoke.mjs` **RESULT: PASS** (sign-in, staff, a real bill,
+idempotent retry across replicas, QR order → reception ring → accept → kitchen
+ring exactly once over `/ws` with the 4 KiB cap, no money in the kitchen alarm).
+`docker history --no-trunc`: no secret in any layer command.
