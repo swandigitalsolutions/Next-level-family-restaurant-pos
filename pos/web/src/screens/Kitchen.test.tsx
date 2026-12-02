@@ -124,3 +124,25 @@ describe("kitchen display", () => {
     expect(screen.getByText("ready").parentElement?.textContent).toContain("1");
   });
 });
+
+/* FEAT-W (W-UI-03): a waiter's ticket names the waiter; nothing else changes. */
+describe("waiter tickets", () => {
+  test("show who took the order, and its line notes, still without money", async () => {
+    callable.fn = makeCallable({
+      "queries.listKitchenTickets": {
+        tickets: [ticket({ id: "kt_w", ordered_by: "waiter1", items: [{ name: "Chicken Tikka", kind: "food", qty: 2, note: "less spicy" }] })],
+      },
+    });
+    renderScreen(<KitchenScreen />);
+    expect(await screen.findByText("Waiter: waiter1")).toBeInTheDocument();
+    expect(screen.getByText("less spicy")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/₹|price|total/i);
+  });
+
+  test("a guest ticket has no waiter line", async () => {
+    callable.fn = makeCallable({ "queries.listKitchenTickets": { tickets: [ticket({ id: "kt_g" })] } });
+    renderScreen(<KitchenScreen />);
+    await screen.findByText(/TABLE/);
+    expect(screen.queryByText(/^Waiter:/)).not.toBeInTheDocument();
+  });
+});
