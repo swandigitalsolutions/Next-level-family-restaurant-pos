@@ -12,7 +12,7 @@
   "scripts": {
     "build": "tsc -p .",
     "typecheck": "tsc -p . --noEmit",
-    "synth": "cdk synth --all -c env=staging -q && cdk synth --all -c env=prod -q",
+    "synth": "cdk synth --all -c env=staging -q -c domainName=pos.example.com -c hostedZoneId=Z0000000000 -c hostedZoneName=example.com && cdk synth --all -c env=prod -q -c domainName=pos.example.com -c hostedZoneId=Z0000000000 -c hostedZoneName=example.com",
     "synth:staging": "cdk synth --all -c env=staging",
     "synth:prod": "cdk synth --all -c env=prod",
     "test": "node --require ts-node/register --test --test-concurrency=1 test/*.test.ts",

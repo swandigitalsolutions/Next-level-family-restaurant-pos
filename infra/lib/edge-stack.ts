@@ -219,7 +219,7 @@ export class EdgeStack extends Stack {
         { id: "AwsSolutions-CFR4", reason: "Without a custom domain the default *.cloudfront.net certificate is used, whose minimum TLS version CloudFront fixes; with -c domainName the distribution uses TLSv1.2_2021." },
       ]),
       ...(app.originProtocolHttps ? [] : [
-        { id: "AwsSolutions-CFR5", reason: "Without a custom domain the ALB has no certificate, so CloudFront reaches it over HTTP inside AWS's network; the ALB accepts only CloudFront's prefix list plus the secret origin header. With -c domainName the origin is HTTPS-only (TLSv1.2)." },
+        { id: "AwsSolutions-CFR5", reason: "Staging only, with the explicit -c allowHttpOrigin=true opt-out (config.ts refuses it for prod): no custom domain means no ALB certificate, so CloudFront reaches the ALB over HTTP. Never for real data. With -c domainName the origin is HTTPS-only (TLSv1.2)." },
       ]),
     ]);
 
