@@ -30,10 +30,18 @@ export type IconName =
   | "sun"
   | "moon"
   | "eye"
-  | "eye-off";
+  | "eye-off"
+  | "more";
 
 /* Paths only — every shared attribute lives on the <svg> below. */
 const PATHS: Record<IconName, ReactElement> = {
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.6" />
+      <circle cx="12" cy="12" r="1.6" />
+      <circle cx="19" cy="12" r="1.6" />
+    </>
+  ),
   dashboard: (
     <>
       <rect x="3" y="3" width="7" height="9" rx="1.5" />

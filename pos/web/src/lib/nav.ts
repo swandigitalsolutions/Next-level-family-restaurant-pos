@@ -93,3 +93,17 @@ export function canAccess(role: Role | null, path: string): boolean {
 export function isReadOnly(role: Role | null): boolean {
   return role === "owner";
 }
+
+/**
+ * The phone's bottom tab bar (T-09). It holds at most `slots` tabs: with more
+ * sections than that (the admin has 11), the first `slots − 1` stay on the bar
+ * and the rest move behind a "More" tab, instead of running off a 360px screen
+ * in a strip with nothing to show it scrolls. `moreActive` marks More as the
+ * current tab while one of its sections is open.
+ */
+export function tabsFor(items: NavItem[], pathname: string, slots = 5): { primary: NavItem[]; more: NavItem[]; moreActive: boolean } {
+  if (items.length <= slots) return { primary: items, more: [], moreActive: false };
+  const primary = items.slice(0, slots - 1);
+  const more = items.slice(slots - 1);
+  return { primary, more, moreActive: more.some((i) => pathname === i.path || pathname.startsWith(i.path + "/")) };
+}

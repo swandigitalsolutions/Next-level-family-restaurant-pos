@@ -153,9 +153,10 @@ async function main() {
   kitchen.ws.close();
 
   for (const [name, base] of [["A", A], ["B", B]]) {
-    const h = await api(base, "/api/health");
-    const f = h.body.realtime?.fanout ?? {};
-    console.log(`INFO replica ${name} fan-out counters: published=${f.published} received=${f.received} ignoredOwn=${f.ignoredOwn} dropped=${f.dropped}`);
+    // /api/health is public and minimal (SEC-M5); the counters are on the admin-only stats endpoint.
+    const s = await api(base, "/api/realtime/stats", { token: admin });
+    const f = s.body?.fanout ?? {};
+    console.log(`INFO replica ${name} fan-out counters (HTTP ${s.status}): published=${f.published} received=${f.received} ignoredOwn=${f.ignoredOwn} dropped=${f.dropped} reconnects=${f.reconnects}`);
   }
   console.log(failures ? `RESULT: FAIL (${failures})` : "RESULT: PASS");
   process.exit(failures ? 1 : 0);

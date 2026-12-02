@@ -178,8 +178,8 @@ For a real install (Pi or Linux server), see
 ## Tests
 
 ```bash
-cd aws/backend && npm test      # 232 tests, against posdb_test — see the note
-cd web && npm run check         # 194 tests + typecheck + build
+cd aws/backend && npm test      # 368 tests, against posdb_test — see the note
+cd web && npm run check         # 266 tests + typecheck + build
 ```
 
 > **The backend suite TRUNCATES every table it can reach**, as the superuser —
