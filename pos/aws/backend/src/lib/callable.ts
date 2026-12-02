@@ -19,8 +19,15 @@ import { ok, err } from "./http";
 
 export type ActionHandler = (body: any, event: APIGatewayProxyEventV2WithJWTAuthorizer) => Promise<unknown>;
 
-export function dispatch(actions: Record<string, ActionHandler>) {
-  return async (event: APIGatewayProxyEventV2WithJWTAuthorizer): Promise<APIGatewayProxyResultV2> => {
+/** A module's handler, carrying the names of the actions it dispatches, so a
+ * test can sweep every action without a hand-kept list that a new action
+ * could be missing from. */
+export type CallableHandler = ((event: APIGatewayProxyEventV2WithJWTAuthorizer) => Promise<APIGatewayProxyResultV2>) & {
+  readonly actionNames: readonly string[];
+};
+
+export function dispatch(actions: Record<string, ActionHandler>): CallableHandler {
+  const handler = async (event: APIGatewayProxyEventV2WithJWTAuthorizer): Promise<APIGatewayProxyResultV2> => {
     try {
       const action = event.pathParameters?.action || "";
       // Own properties only. `actions` is a plain object, so a bare lookup of
@@ -46,4 +53,5 @@ export function dispatch(actions: Record<string, ActionHandler>) {
       return err("Something went wrong. Please try again.", 500, "internal");
     }
   };
+  return Object.assign(handler, { actionNames: Object.freeze(Object.keys(actions)) });
 }
