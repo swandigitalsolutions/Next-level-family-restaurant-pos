@@ -21,6 +21,7 @@ import { usePendingSale } from "../lib/usePendingSale";
 import { PendingSaleBanner } from "../components/PendingSaleBanner";
 import type { PendingSale } from "../lib/pendingSale";
 import { money } from "../lib/format";
+import { previewBills, taxBeforeDiscount, toPaise } from "../lib/billMath";
 import {
   Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast,
 } from "../components/ui";
@@ -157,7 +158,12 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   }, [items.data, search, categoryId]);
 
   const subtotal = lines.reduce((a, l) => a + lineTotal(l), 0);
-  const tax = lines.reduce((a, l) => a + (lineTotal(l) * l.tax_rate) / 100, 0);
+  /* Tax before any discount: only what a percentage is worked out against.
+     The bill itself is taxed on the value AFTER the discount (T-06, CGST Act
+     s.15(3)(a)) — see `split` and lib/billMath, which mirror the server. */
+  const preDiscountTax = taxBeforeDiscount(
+    lines.map((l) => ({ kind: l.item_kind === "alcohol" ? "alcohol" : "food", lineTotal: lineTotal(l), taxRate: l.tax_rate })),
+  );
   const discountInput = Math.max(0, Number(discount) || 0);
   /* A percentage applies to the taxed total, and is capped at 100 so a
      mistyped "1000%" cannot make a bill go negative. Rounded to paise before
@@ -165,15 +171,30 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      printed are the same number. */
   const discountNum =
     discountMode === "percent"
-      ? Math.round(Math.min(100, discountInput) * (subtotal + tax)) / 100
+      ? Math.round(Math.min(100, discountInput) * (subtotal + preDiscountTax)) / 100
       : discountInput;
-  const grandTotal = Math.max(0, subtotal + tax - discountNum);
+  // The split preview: what the bills will actually look like, exactly as the
+  // server computes them (pro-rata discount, tax on the discounted value).
+  const split = useMemo(
+    () =>
+      previewBills(
+        lines.map((l) => ({ kind: l.item_kind === "alcohol" ? "alcohol" : "food", lineTotal: lineTotal(l), taxRate: l.tax_rate })),
+        discountNum,
+      ),
+    [lines, discountNum],
+  );
+  const tax = split.reduce((a, g) => a + g.tax, 0);
+  const grandTotal = split.reduce((a, g) => a + toPaise(g.total), 0) / 100;
   /* The server refuses a discount above the bill's pre-tax amount. Say so
      here, before Settle, instead of showing "Settle ₹0.00" and failing on
      Save. (A percentage over about 85% on a bar bill crosses this line.) */
   const discountTooBig = lines.length > 0 && discountNum > Math.round(subtotal * 100) / 100 + 0.001;
   const itemCount = lines.reduce((a, l) => a + l.qty, 0);
   const tenderedNum = Math.max(0, Number(tendered) || 0);
+  /* T-05: cash handed over that does not cover the bill must be resolved
+     before saving. Blank means "exact" (the field's own hint); Card and UPI
+     are always exact, so only Cash is checked. */
+  const cashShort = method === "Cash" && tenderedNum > 0 && toPaise(tenderedNum) < toPaise(grandTotal);
 
   /* Round the total up to the notes an Indian till actually sees, skipping any
      that are below the bill. Saves typing the common cases. */
@@ -462,26 +483,6 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     }
   }
 
-  // The split preview: what the two bills will actually look like.
-  const split = useMemo(() => {
-    const groups = [
-      { type: "FOOD", lines: lines.filter((l) => l.item_kind !== "alcohol") },
-      { type: "ALCOHOL", lines: lines.filter((l) => l.item_kind === "alcohol") },
-    ].filter((g) => g.lines.length > 0);
-
-    const total = groups.reduce((a, g) => a + g.lines.reduce((s, l) => s + lineTotal(l), 0), 0) || 1;
-    let assigned = 0;
-    return groups.map((g, i) => {
-      const sub = g.lines.reduce((s, l) => s + lineTotal(l), 0);
-      const grpTax = g.lines.reduce((s, l) => s + (lineTotal(l) * l.tax_rate) / 100, 0);
-      // Pro-rata by subtotal; the remainder goes to the last group so the parts
-      // always add back up to exactly the discount entered.
-      const share =
-        i === groups.length - 1 ? Math.round((discountNum - assigned) * 100) / 100 : Math.round((discountNum * sub) / total * 100) / 100;
-      assigned += share;
-      return { type: g.type, subtotal: sub, tax: grpTax, discount: share, total: Math.max(0, sub + grpTax - share) };
-    });
-  }, [lines, discountNum]);
 
   const activeTable = tables.data?.find((t) => t.session_id === sessionId);
 
@@ -522,7 +523,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             error={discountTooBig ? `The discount can be at most ${money(subtotal)}, the bill before tax.` : undefined}
             hint={
               discountMode === "percent" && discountNum > 0
-                ? `${Math.min(100, discountInput)}% of ${money(subtotal + tax)} = ${money(discountNum)}`
+                ? `${Math.min(100, discountInput)}% of ${money(subtotal + preDiscountTax)} = ${money(discountNum)}`
                 : undefined
             }
           >
@@ -717,7 +718,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           <button type="button" className="till-bar" onClick={() => setBillOpen(true)}>
             <span className="till-bar-count num">{itemCount}</span>
             <span>View bill</span>
-            <strong className="num">{money(subtotal + tax)}</strong>
+            <strong className="num">{money(subtotal + preDiscountTax)}</strong>
           </button>
         )}
 
@@ -775,10 +776,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             <Button onClick={backToBill} disabled={action.busy}>
               Edit
             </Button>
-            <Button onClick={() => settle(false)} disabled={action.busy}>
+            <Button onClick={() => settle(false)} disabled={action.busy || cashShort}>
               {action.busy ? "Saving…" : "Save"}
             </Button>
-            <Button variant="primary" onClick={() => settle(true)} disabled={action.busy}>
+            <Button variant="primary" onClick={() => settle(true)} disabled={action.busy || cashShort}>
               {action.busy ? "Settling…" : `Save & print ${money(grandTotal)}`}
             </Button>
           </>

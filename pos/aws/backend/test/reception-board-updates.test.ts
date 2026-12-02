@@ -155,7 +155,7 @@ test("a website order's acceptance and kitchen progress update the website board
       isBase64Encoded: false,
     } as any);
     const order = JSON.parse(created.body);
-    const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_board", order_id: order.payment.providerOrderId, amount: order.advancePaise } } } });
+    const raw = JSON.stringify({ event: "payment.captured", payload: { payment: { entity: { id: "pay_board", order_id: order.payment.providerOrderId, amount: order.advancePaise, currency: "INR" } } } });
     await paymentWebhook({
       rawPath: "/api/razorpay/webhook",
       requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } },

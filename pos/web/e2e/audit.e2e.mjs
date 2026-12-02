@@ -16,7 +16,8 @@
  *   Budweiser              250      18         2     (the "bar stock limit" spec)
  *
  * No other bar item with stock above 5 may sort before them, and no kitchen
- * ticket may be left open for table T5 (the QR spec takes the first one).
+ * T5 ticket left open by an earlier run gets in the way (the QR spec advances
+ * the ticket whose ref is its own order number).
  *
  * Playwright's own Chromium is not required: on a machine with Edge, launch
  * through a wrapper that sets `channel: "msedge"` before importing this file.
@@ -33,7 +34,7 @@ const OUT = process.env.OUT || "e2e-out";
 const FILTER = process.argv[2] || "";
 mkdirSync(OUT, { recursive: true });
 
-const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook123", cafe: "cafe123", owner: "owner123" };
+const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234", owner: "owner123" };
 const DESKTOP = { width: 1366, height: 768 };
 
 /* ── API helpers ─────────────────────────────────────────────────────── */
@@ -187,6 +188,12 @@ function tableBtn(page, no) {
 async function openSettle(page) {
   await page.locator(".till-cart-foot button").click();
   await page.getByRole("dialog", { name: "Settle" }).waitFor();
+}
+/* The staff card for exactly this username. `hasText: "@cashier"` is a
+   substring match, so it also hit cashier_968695 left by the smoke run. */
+function staffCard(page, username) {
+  const exact = new RegExp(`^@${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  return page.locator(".stf-card", { has: page.locator(".stf-username", { hasText: exact }) });
 }
 async function toastText(page) {
   const t = page.locator(".ui-toast");
@@ -392,9 +399,12 @@ spec("catalog: create, price change (confirm + audit), disable/enable", async ({
   const conf = p.getByRole("dialog", { name: "Confirm the price change" });
   check((await conf.innerText()).includes("₹199.00") && (await conf.innerText()).includes("₹249.00"), "confirm shows old and new");
   await conf.getByRole("button", { name: "Change the price" }).click();
-  await toastText(p);
-  item = (await catalog("food")).find((i) => i.name === name);
-  check(item.price === 249, "price now 249");
+  /* The "added" toast from the create step can still be on screen, so a toast
+     alone does not mean the price change has been saved: the catalog was read
+     20 ms before the save returned (QA run on c1fbb3d). Wait for the save. */
+  const find = async () => (await catalog("food")).find((i) => i.name === name);
+  item = await untilList(find, (i) => i?.price === 249);
+  check(item?.price === 249, "price now 249");
 
   await p.getByRole("button", { name: `Mark ${name} unavailable` }).click();
   await toastText(p);
@@ -567,7 +577,7 @@ spec("staff: create, edit role, reset password, deactivate, reactivate", async (
   await card.getByRole("button", { name: "Reactivate" }).click();
   await card.getByRole("button", { name: "Deactivate" }).waitFor();
 
-  const self = p.locator(".stf-card", { hasText: "@admin" });
+  const self = staffCard(p, "admin");
   check(await self.getByRole("button", { name: "Deactivate" }).isDisabled(), "cannot deactivate self");
 
   // weak password / duplicate username
@@ -691,7 +701,11 @@ spec("billing: mixed table T1 -> FOOD + ALCOHOL bills with discount split", asyn
   const fsub = a.price * 2;
   const share = Math.round((100 * fsub) / (fsub + 250) * 100) / 100;
   check(Math.abs(foodBill.grand_total - (fsub - share)) < 0.02, `food total ${foodBill.grand_total} ≈ ${fsub - share}`);
-  check(Math.abs(alcBill.grand_total - (250 * 1.18 - (100 - share))) < 0.02, `alc total ${alcBill.grand_total} ≈ ${250 * 1.18 - (100 - share)}`);
+  // T-06 (CGST Act s.15(3)(a)): the bar is taxed on its value AFTER its share
+  // of the discount. Was 250 × 1.18 − alcShare, the wrong-tax behaviour.
+  const alcShare = 100 - share;
+  const alcExpected = 250 - alcShare + Math.round((250 - alcShare) * 18) / 100;
+  check(Math.abs(alcBill.grand_total - alcExpected) < 0.02, `alc total ${alcBill.grand_total} ≈ ${alcExpected}`);
   const t1 = (await tables()).find((x) => x.table_no === "T1");
   check(t1.status !== "open" && !t1.session_id, "T1 freed");
 });
@@ -849,7 +863,9 @@ spec("qr: guest orders, reception accepts, kitchen advances, guest sees status",
 
   const k = await page({ user: "cook", viewport: { width: 1280, height: 800 } });
   await k.goto(`${BASE}/kitchen`);
-  const ticket = k.locator(".kds-ticket", { hasText: "TABLE T5" }).first();
+  /* This order's own ticket (its ref is the guest's order number), not the
+     first T5 ticket: one left open by an interrupted run was advanced instead. */
+  const ticket = k.locator(".kds-ticket", { has: k.locator(".kds-ticket-ref", { hasText: new RegExp(`^${orderNo}$`) }) });
   await ticket.waitFor();
   check(!(await k.locator("body").innerText()).includes("₹"), "kitchen shows no money");
   const api = await call("cook", "queries", "listKitchenTickets", { scope: "open" });
@@ -893,6 +909,20 @@ spec("website orders board: switched off for phase 1 (route + nav)", async ({ pa
   check(!(await navItems(p)).includes("Website orders"), "no nav entry");
 });
 
+/* Re-read until the list shows what the filter asked for, or 8 s pass. Fixed
+   700-800 ms sleeps were not enough once the day held a few hundred bills: the
+   assertion read the previous filter's list (QA run 4/5). The checks below are
+   unchanged; only the waiting is. */
+async function untilList(read, ok, ms = 8000) {
+  const end = Date.now() + ms;
+  let v = await read();
+  while (!ok(v) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 150));
+    v = await read();
+  }
+  return v;
+}
+
 spec("bill history: search, type and date filters", async ({ page }) => {
   const p = await page({ user: "manager" });
   await p.goto(`${BASE}/orders`);
@@ -900,20 +930,21 @@ spec("bill history: search, type and date filters", async ({ page }) => {
   const all = await p.locator(".orders-list li").count();
   check(all > 0, `today has ${all} bills`);
   await p.getByRole("tab", { name: "Bar" }).click();
-  await p.waitForTimeout(700);
-  const barTypes = await p.locator(".orders-list .ui-pill").allInnerTexts();
+  const isBar = (xs) => xs.length > 0 && xs.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase()));
+  const barTypes = await untilList(() => p.locator(".orders-list .ui-pill").allInnerTexts(), isBar);
   // .ui-pill is text-transform: uppercase, and innerText applies it: a
   // cancelled bill reads back as "CANCELLED", not as the "Cancelled" in the JSX.
   check(barTypes.length > 0 && barTypes.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase())), `bar filter: ${barTypes.join(",")}`);
   await p.getByRole("tab", { name: "Cafe" }).click();
-  await p.waitForTimeout(700);
-  const cafeTypes = await p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts();
+  const isCafe = (xs) => xs.length > 0 && xs.every((x) => ["CAFE", "CANCELLED"].includes(x.toUpperCase()));
+  const cafeTypes = await untilList(() => p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts(), isCafe);
   check(cafeTypes.length > 0 && cafeTypes.every((x) => ["CAFE", "CANCELLED"].includes(x.toUpperCase())), `cafe filter: ${cafeTypes.join(",")}`);
   await p.getByRole("tab", { name: "All" }).click();
+  // "All" is back when a non-cafe bill shows again (the day has food bills).
+  await untilList(() => p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts(), (xs) => xs.some((x) => !["CAFE", "CANCELLED"].includes(x.toUpperCase())));
   const firstNo = await p.locator(".orders-no").first().innerText();
   await p.getByLabel("Search bill no, name or phone").fill(firstNo);
-  await p.waitForTimeout(800);
-  const found = await p.locator(".orders-no").allInnerTexts();
+  const found = await untilList(() => p.locator(".orders-no").allInnerTexts(), (xs) => xs.length === 1);
   check(found.length === 1 && found[0] === firstNo, `search by bill no -> ${found}`);
   await p.getByLabel("Search bill no, name or phone").fill("E2E Food");
   await p.waitForTimeout(800);
@@ -1158,7 +1189,7 @@ spec("failure: catalog toggle / staff deactivate / table regenerate report failu
   soft(!/unavailable|back on/.test(t1), `catalog toggle failed but toast said "${t1}"`);
   await p.goto(`${BASE}/staff`);
   await p.route("**/api/callable/staffAdmin/deactivateStaff", fail);
-  await p.locator(".stf-card", { hasText: "@cashier" }).getByRole("button", { name: "Deactivate" }).click();
+  await staffCard(p, "cashier").getByRole("button", { name: "Deactivate" }).click();
   const t2 = await toastText(p).catch(() => "");
   soft(!/can no longer sign in/.test(t2), `deactivate failed but toast said "${t2}"`);
   await p.goto(`${BASE}/tables`);
@@ -1208,6 +1239,38 @@ spec("responsive: no horizontal overflow, nav reachable", async ({ page }) => {
       await p.context().close();
     }
   }
+});
+
+/* T-09: at 360px the admin's 11 tabs were a 748px strip, most of it off-screen
+   with no sign that it scrolled. Now the bar fits and the rest sit behind More. */
+spec("responsive: T-09 admin phone nav at 360px fits, 44px targets, More reaches every section", async ({ page }) => {
+  const W = 360;
+  const p = await page({ user: "admin", viewport: { width: W, height: 740 } });
+  await p.goto(`${BASE}/dashboard`);
+  const nav = p.locator("nav.shell-tabs");
+  await nav.waitFor();
+  const fit = await nav.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  check(fit.scroll <= fit.client + 1, `tab bar fits 360px (${fit.scroll} > ${fit.client})`);
+  const tabs = nav.locator(":scope > a, :scope > button");
+  const n = await tabs.count();
+  check(n <= 5, `at most 5 tabs on the bar, got ${n}`);
+  for (let i = 0; i < n; i++) {
+    const b = await tabs.nth(i).boundingBox();
+    check(b && b.x >= -1 && b.x + b.width <= W + 1, `tab ${i} on screen: ${JSON.stringify(b)}`);
+    check(b && b.width >= 44 && b.height >= 44, `tab ${i} is at least 44×44: ${JSON.stringify(b)}`);
+  }
+  const onBar = await nav.locator(":scope > a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  await nav.getByRole("button", { name: "More" }).click();
+  const sheet = p.getByRole("dialog", { name: "More sections" });
+  await sheet.waitFor();
+  const inMore = await sheet.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  for (const path of ["/dashboard", "/billing", "/alcohol", "/cafe", "/qr-orders", "/kitchen", "/orders", "/menu", "/tables", "/staff", "/audit"]) {
+    check(onBar.includes(path) || inMore.includes(path), `${path} reachable from the phone nav`);
+  }
+  await sheet.getByRole("link", { name: /audit log/i }).click();
+  await p.waitForURL(/\/audit$/);
+  check(!(await sheet.isVisible().catch(() => false)), "the sheet closes after choosing a section");
+  check((await nav.getByRole("button", { name: "More" }).getAttribute("aria-current")) === "page", "More marks the current section");
 });
 
 spec("responsive: phone till — bill sheet and settle reachable at 375px", async ({ page }) => {
