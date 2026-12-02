@@ -4,20 +4,17 @@
  * reaches the kitchen (lib/kitchenCancel); other status steps are not audited
  * (matches the Firebase version).
  */
-import { randomUUID } from "crypto";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
 import { QR_STATUSES, legalQrTransition } from "../../lib/config";
-import { round2 } from "../../lib/money";
 import { withTransaction } from "../../lib/db";
 import { broadcast } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
 import { assertCancellable, cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
+import { appendLinesToOpenSession } from "../../lib/tableSession";
 
 const OPERATIONAL = ["billing", "manager", "admin"] as const;
 
-const sum = (rows: any[], f: string) => round2(rows.reduce((s, r) => s + Number(r[f] || 0), 0));
-const taxOf = (rows: any[]) => round2(rows.reduce((s, r) => s + (Number(r.lineTotal || 0) * Number(r.taxRate || 0)) / 100, 0));
 
 export const handler = dispatch({
   async setQrOrderStatus(body, event) {
@@ -71,24 +68,11 @@ export const handler = dispatch({
       const items: any[] = Array.isArray(order.items) ? order.items : [];
       if (items.length === 0) throw new HttpError(409, "failed-precondition", "This order has no items");
 
-      const openSnap = await client.query("SELECT * FROM table_sessions WHERE table_id=$1 AND status='open' LIMIT 1 FOR UPDATE", [order.table_id]);
-      let sessionId: string;
-      if (!openSnap.rowCount) {
-        sessionId = "sess_" + randomUUID();
-        await client.query(
-          `INSERT INTO table_sessions (id, table_id, table_no, customer_name, customer_phone, status, opened_at, opened_by_uid, items, subtotal, tax, grand_total)
-           VALUES ($1,$2,$3,$4,'-','open',now(),$5,$6,$7,$8,$9)`,
-          [sessionId, order.table_id, order.table_no ?? "", order.customer_name || "Walk-in", caller.uid, JSON.stringify(items), sum(items, "lineTotal"), taxOf(items), round2(sum(items, "lineTotal") + taxOf(items))],
-        );
-        await client.query("UPDATE restaurant_tables SET status='occupied', open_session_id=$2, updated_at=now() WHERE id=$1", [order.table_id, sessionId]);
-      } else {
-        sessionId = openSnap.rows[0].id;
-        const merged = [...(openSnap.rows[0].items || []), ...items];
-        await client.query(
-          "UPDATE table_sessions SET items=$2, subtotal=$3, tax=$4, grand_total=$5 WHERE id=$1",
-          [sessionId, JSON.stringify(merged), sum(merged, "lineTotal"), taxOf(merged), round2(sum(merged, "lineTotal") + taxOf(merged))],
-        );
-      }
+      const { sessionId } = await appendLinesToOpenSession(
+        client,
+        { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: order.customer_name || "Walk-in", openedByUid: caller.uid },
+        items,
+      );
       await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2, status='SERVED', updated_at=now() WHERE public_ref=$1", [ref, sessionId]);
       const after = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref]);
       return { ref, table_session_id: sessionId, ...after.rows[0] };
