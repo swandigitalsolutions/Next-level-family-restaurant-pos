@@ -24,23 +24,13 @@ import { broadcast } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
 import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
 import { waiterDisplayStatus } from "../../lib/waiterStatus";
+import { cleanText } from "../../lib/cleanText";
 
 /** The tablet's retry key for one submit: the same shape as a guest phone's. */
 const CLIENT_REF_RE = /^[A-Za-z0-9_-]{22,128}$/;
 
 const unprocessable = (message: string) => new HttpError(422, "invalid-argument", message);
 const notFound = () => new HttpError(404, "not-found", "Order not found");
-
-/** Free text from the tablet: control characters out, whitespace collapsed,
- * trimmed, at most `max` characters. Empty is null. */
-export function cleanText(raw: unknown, max: number, what: string): string | null {
-  if (raw === undefined || raw === null) return null;
-  // eslint-disable-next-line no-control-regex
-  const s = String(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
-  if (!s) return null;
-  if (s.length > max) throw unprocessable(`${what} can be at most ${max} characters.`);
-  return s;
-}
 
 /** What the tablet shows for one of its orders. Money is the waiter's own
  * order total (they quote it to the table); nothing about the table bill. */
@@ -69,6 +59,9 @@ async function placeOrder(caller: Caller, input: NewOrder): Promise<Record<strin
   const rawItems = Array.isArray(input.items) ? input.items : null;
   if (!rawItems || rawItems.length === 0) throw unprocessable("The order is empty.");
   if (rawItems.length > MAX_QR_LINES) throw unprocessable(`An order can have at most ${MAX_QR_LINES} different items.`);
+  // The tablet sends numbers. A quantity as text ("2") is not coerced here,
+  // unlike the older guest page (security R8).
+  if ((rawItems as any[]).some((r) => typeof r?.qty !== "number")) throw unprocessable("Each quantity must be a whole number.");
   const note = cleanText(input.note, MAX_WAITER_ORDER_NOTE, "The order note");
   const tableId = String(input.tableId ?? "").trim();
   if (!tableId) throw unprocessable("Choose a table.");

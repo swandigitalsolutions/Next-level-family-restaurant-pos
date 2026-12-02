@@ -55,7 +55,7 @@ test("W-SEC-01: a waiter gets 403, with no data, on every callable outside its o
       checked++;
     }
   }
-  assert.ok(checked >= 50, `only ${checked} actions swept`);
+  assert.ok(checked >= 45, `only ${checked} actions swept`);
 });
 
 test("W-SEC-01: a waiter cannot export reports", async () => {

@@ -195,7 +195,7 @@ test("a guest QR client_ref can never take the shape of a waiter key", async () 
     rawPath: "/api/qr/orders", requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } }, headers: {},
     body: JSON.stringify({ token, client_ref: guestKey, customer_name: "Guest", items: [{ id: tikka, qty: 1 }] }), isBase64Encoded: false,
   } as any);
-  assert.equal(res.statusCode, 200);
+  assert.equal(res.statusCode, 201, res.body);
   const keys = (await pool.query("SELECT client_ref FROM qr_orders WHERE origin='guest'")).rows.map((r) => r.client_ref);
   assert.deepEqual(keys, [null], "a key with ':' is not a guest retry key, so it is never stored");
 });
@@ -289,6 +289,26 @@ test("W-RJ-07/08 + correction 5/6: a REJECTED order cannot be accepted, rejected
   assert.equal((await call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref: o.body.ref, status: "ACCEPTED" })).status, 409);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM kitchen_tickets")).rows[0].n, 0);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM table_sessions")).rows[0].n, 0);
+});
+
+test("a waiter order cannot be stepped forward by hand (that would skip the KOT and the bill); only accept moves it", async () => {
+  const o = await call("waiter", "createOrder", w1, order());
+  for (const status of ["ACCEPTED", "PREPARING", "READY", "SERVED"]) {
+    const r = await call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref: o.body.ref, status });
+    assert.equal(r.status, 409, status);
+  }
+  assert.equal((await call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref: o.body.ref, status: "REJECTED" })).status, 422, "REJECTED only through rejectQrOrder");
+  assert.equal((await pool.query("SELECT status FROM qr_orders WHERE public_ref=$1", [o.body.ref])).rows[0].status, "NEW");
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM kitchen_tickets")).rows[0].n, 0);
+});
+
+test("a guest QR order cannot be rejected; it is cancelled as before", async () => {
+  const { handler: qrApi } = await import("../src/handlers/http/qrApi");
+  const token = (await pool.query("SELECT qr_token FROM restaurant_tables WHERE id=$1", [t5])).rows[0].qr_token;
+  const res: any = await qrApi({ rawPath: "/api/qr/orders", requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } }, headers: {}, body: JSON.stringify({ token, customer_name: "Guest", items: [{ id: tikka, qty: 1 }] }), isBase64Encoded: false } as any);
+  const ref = JSON.parse(res.body).data.public_ref;
+  assert.equal((await call("qrOrdersAdmin", "rejectQrOrder", cashier, { ref, reason: "no" })).status, 409);
+  assert.equal((await call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref, status: "CANCELLED" })).status, 200);
 });
 
 test("W-RJ-08: an ACCEPTED order cannot be rejected", async () => {
