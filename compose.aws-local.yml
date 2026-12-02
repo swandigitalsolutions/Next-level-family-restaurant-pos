@@ -1,0 +1,88 @@
+# Production-like local run of the EXACT container image the AWS tasks run:
+# PostgreSQL 16, the one-off migrate job, then two app replicas with
+# REALTIME_FANOUT=pg (as on ECS, two tasks behind the load balancer).
+#
+#   deploy/aws/local/up.sh            # builds the image, writes secrets, starts it all
+#   deploy/aws/local/down.sh          # stops it and removes the volumes
+#
+# Replica A: http://127.0.0.1:18081   Replica B: http://127.0.0.1:18082
+# Secrets live in deploy/aws/local/.env.app / .env.migrate (generated, git-ignored);
+# the app replicas never receive the database master password.
+name: nlpos-aws-local
+
+x-app: &app
+  image: ${POS_IMAGE:-nlpos:local}
+  env_file: deploy/aws/local/.env.app        # pos_app password + JWT only
+  environment: &appenv
+    NODE_ENV: production
+    REALTIME_FANOUT: pg
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_NAME: posdb
+    DB_SSL: "false"   # private compose network; RDS on AWS uses verify-full TLS
+    DB_POOL_MAX: "20"
+    ASSETS_DIR: /data/assets
+    RESTAURANT_TZ: Asia/Kolkata
+    RESTAURANT_NAME: Next Level Family Restaurant
+  volumes:
+    - assets:/data/assets
+  read_only: true
+  tmpfs:
+    - /tmp
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: posdb
+      POSTGRES_USER: posadmin
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=500"]
+    secrets: [db_admin_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U posadmin -d posdb"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: ${POS_IMAGE:-nlpos:local}
+    command: ["migrate"]
+    env_file: deploy/aws/local/.env.migrate    # master user + pos_app + first-admin secrets
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: posdb
+      DB_SSL: "false"
+      SEED_MENU: "true"
+      ASSETS_DIR: /data/assets
+    volumes:
+      - assets:/data/assets
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app-a:
+    <<: *app
+    ports: ["127.0.0.1:18081:8080"]
+  app-b:
+    <<: *app
+    ports: ["127.0.0.1:18082:8080"]
+
+secrets:
+  db_admin_password:
+    file: deploy/aws/local/.db_admin_password
+
+volumes:
+  pgdata:
+  assets:

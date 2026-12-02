@@ -263,11 +263,11 @@ test("an unauthenticated WebSocket is closed, not served", async () => {
 
 /* ── health ─────────────────────────────────────────────────────────────── */
 
-test("health reports the database and the live terminal count", async () => {
+test("health reports the database, and no terminal counts in public (SEC audit (d))", async () => {
   const res = await fetch(`${base}/api/health`);
   assert.equal(res.status, 200);
   const body = (await res.json()) as any;
   assert.equal(body.ok, true);
   assert.equal(body.db, "up");
-  assert.ok(body.realtime);
+  assert.equal(body.realtime, undefined, "connection counts are on /api/realtime/stats, staff only");
 });

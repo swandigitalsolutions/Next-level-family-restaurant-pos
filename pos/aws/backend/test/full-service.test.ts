@@ -280,7 +280,7 @@ test("a full website journey: order, 50% advance paid, reception rings, kitchen,
     // 3. Razorpay calls the webhook. This — and only this — confirms the order.
     const raw = JSON.stringify({
       event: "payment.captured",
-      payload: { payment: { entity: { id: "pay_full_service", order_id: order.payment.providerOrderId, amount: order.advancePaise } } },
+      payload: { payment: { entity: { id: "pay_full_service", order_id: order.payment.providerOrderId, amount: order.advancePaise, currency: "INR" } } },
     });
     const hook = await fetch(`${base}/api/razorpay/webhook`, {
       method: "POST",

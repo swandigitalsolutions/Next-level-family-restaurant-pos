@@ -1,0 +1,95 @@
+# Deploy: build the arm64 image, push to ECR, run the migration task, roll the
+# ECS service (circuit breaker), smoke-test through CloudFront.
+#
+# AWS access is OIDC only (no stored keys): the job assumes
+# pos-<env>-github-deploy, which trusts repo:<owner>/<repo>:environment:<env>.
+# GitHub setup (docs/aws-migration/AWS_DEPLOYMENT_GUIDE.md):
+#   environments "staging" and "prod"; prod with required reviewers (the manual
+#   approval); an environment variable AWS_ACCOUNT_ID in each.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, prod]
+        default: staging
+      bootstrap:
+        description: First deploy only - build, push and record the image tag; no migration, no service update
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  deploy:
+    name: deploy to ${{ inputs.environment || 'staging' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # The GitHub environment gates prod behind a manual approval, and it is
+    # part of the OIDC subject the AWS role trusts.
+    environment: ${{ inputs.environment || 'staging' }}
+    env:
+      ENV_NAME: ${{ inputs.environment || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/pos-${{ inputs.environment || 'staging' }}-github-deploy
+          role-session-name: gha-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Image name
+        id: img
+        run: echo "uri=${{ steps.ecr.outputs.registry }}/nextlevel-pos-${ENV_NAME}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push (linux/arm64, Graviton)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.img.outputs.uri }}
+          provenance: false
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,mode=max,scope=arm64
+
+      - name: Bootstrap - record the tag only
+        if: ${{ inputs.bootstrap }}
+        run: |
+          aws ssm put-parameter --name "/pos/${ENV_NAME}/app/image-tag" --value "${GITHUB_SHA}" --type String --overwrite
+          echo "Image ${GITHUB_SHA} recorded. Next: cdk deploy -c bootstrap=true, run the migrate task, cdk deploy again (AWS_DEPLOYMENT_GUIDE.md)."
+
+      - name: Migrate, then roll the service
+        if: ${{ !inputs.bootstrap }}
+        run: bash deploy/aws/ci/ecs-release.sh "$ENV_NAME" "${{ steps.img.outputs.uri }}"
+
+      - name: Smoke test through CloudFront
+        if: ${{ !inputs.bootstrap }}
+        run: |
+          url=$(aws cloudformation describe-stacks --stack-name "PosEdge-${ENV_NAME}" --query "Stacks[0].Outputs[?OutputKey=='Url'].OutputValue" --output text)
+          alb=$(aws cloudformation describe-stacks --stack-name "PosApp-${ENV_NAME}" --query "Stacks[0].Outputs[?OutputKey=='AlbDnsName'].OutputValue" --output text)
+          bash deploy/aws/ci/smoke.sh "$url" "$alb"
