@@ -52,12 +52,16 @@ if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(host) && process.env.POS_ALLOW_RE
   const bad = (await app.query(`
     WITH l AS (SELECT b.id, b.bill_no, b.subtotal, b.tax, b.discount, b.grand_total,
                  (SELECT coalesce(sum((i->>'lineTotal')::numeric),0) FROM jsonb_array_elements(b.items) i) lines,
-                 (SELECT coalesce(sum(round((i->>'lineTotal')::numeric * coalesce((i->>'taxRate')::numeric,0)/100, 2)),0) FROM jsonb_array_elements(b.items) i) ltax,
+                 -- T-06: an ALC line is taxed on (line − its share of the discount). Bills
+                 -- written before T-06 carry no line discount and were taxed on the full line.
+                 (SELECT coalesce(sum(round(((i->>'lineTotal')::numeric - coalesce((i->>'discount')::numeric,0)) * coalesce((i->>'taxRate')::numeric,0)/100, 2)),0) FROM jsonb_array_elements(b.items) i) ltax,
+                 (SELECT bool_or(i ? 'discount') FROM jsonb_array_elements(b.items) i) has_ldisc,
+                 (SELECT coalesce(sum((i->>'discount')::numeric),0) FROM jsonb_array_elements(b.items) i) ldisc,
                  (SELECT bool_and((i->>'lineTotal')::numeric = round((i->>'price')::numeric * (i->>'qty')::numeric,2)) FROM jsonb_array_elements(b.items) i) lines_ok
                FROM bills b)
-    SELECT * FROM l WHERE lines <> subtotal OR grand_total <> subtotal + tax - discount OR NOT lines_ok OR (tax <> ltax)`)).rows;
+    SELECT * FROM l WHERE lines <> subtotal OR grand_total <> subtotal + tax - discount OR NOT lines_ok OR (tax <> ltax) OR (has_ldisc AND ldisc <> discount)`)).rows;
   const n = (await app.query("select count(*)::int n from bills")).rows[0].n;
-  out.push(`${bad.length === 0 ? "PASS" : "FAIL"} ${n} bills: lines sum to subtotal, line = price×qty, tax = Σ line tax, grand = sub + tax − discount` + (bad.length ? " BAD: " + JSON.stringify(bad) : ""));
+  out.push(`${bad.length === 0 ? "PASS" : "FAIL"} ${n} bills: lines sum to subtotal, line = price×qty, tax = Σ line tax on the discounted value, line discounts = bill discount, grand = sub + tax − discount` + (bad.length ? " BAD: " + JSON.stringify(bad) : ""));
   const foodTax = (await app.query("select count(*)::int n from bills where type in ('FOOD','CAFE') and tax<>0")).rows[0].n;
   out.push(`${foodTax === 0 ? "PASS" : "FAIL"} no FOOD/CAFE bill carries tax (${foodTax})`);
   const orphan = (await app.query("select count(*)::int n from restaurant_tables t where status='occupied' and not exists (select 1 from table_sessions s where s.id=t.open_session_id and s.status='open')")).rows[0].n;

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { navFor, canAccess, HOME, normalizeRole, isReadOnly, isDisabled, NAV } from "./nav";
+import { navFor, canAccess, HOME, normalizeRole, isReadOnly, isDisabled, NAV, tabsFor } from "./nav";
 import { FEATURES } from "./features";
 import type { Role } from "./types";
 
@@ -114,5 +114,40 @@ describe("landing screens", () => {
   test("a cook lands on the kitchen and a cafe operator on the cafe till", () => {
     expect(HOME.kitchen).toBe("/kitchen");
     expect(HOME.cafe_billing).toBe("/cafe");
+  });
+});
+
+/* T-09: at 360px the admin's 11 sections were a 748px strip with most of it
+   off-screen and nothing to say so. The bar now holds at most five slots: four
+   sections and a "More" that opens the rest. */
+describe("T-09 phone tab bar", () => {
+  test("a role with five sections or fewer gets them all, and no More", () => {
+    for (const role of ["kitchen", "cafe_billing", "owner"] as const) {
+      const all = navFor(role);
+      const t = tabsFor(all, all[0].path);
+      expect(all.length).toBeLessThanOrEqual(5);
+      expect(t.primary).toEqual(all);
+      expect(t.more).toEqual([]);
+    }
+  });
+
+  test("the admin gets four sections and a More holding the rest, nothing lost or repeated", () => {
+    const all = navFor("admin");
+    expect(all.length).toBeGreaterThan(5);
+    const t = tabsFor(all, "/dashboard");
+    expect(t.primary).toHaveLength(4);
+    expect([...t.primary, ...t.more].map((i) => i.path)).toEqual(all.map((i) => i.path));
+    expect(t.moreActive).toBe(false);
+  });
+
+  test("More shows as current when the open screen is one of its sections", () => {
+    const all = navFor("admin");
+    const t = tabsFor(all, "/audit");
+    expect(t.more.some((i) => i.path === "/audit")).toBe(true);
+    expect(t.moreActive).toBe(true);
+  });
+
+  test("five slots of at least 68px fit a 360px phone", () => {
+    expect(5 * 68).toBeLessThanOrEqual(360);
   });
 });

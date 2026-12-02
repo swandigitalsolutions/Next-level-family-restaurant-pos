@@ -14,6 +14,7 @@ import { Link, useParams } from "react-router-dom";
 import { money } from "../lib/format";
 import { Button, EmptyState, Field, Input, Sheet, Spinner, NumberStepper } from "../components/ui";
 import { DishPhoto } from "../components/DishPhoto";
+import { previewBills } from "../lib/billMath";
 import "./GuestMenu.css";
 import { newOrderKey } from "../lib/guestOrderKey";
 
@@ -169,7 +170,16 @@ export function GuestMenuScreen() {
         .filter((l): l is { item: MenuItem; qty: number } => !!l.item && l.qty > 0),
     [cart, allItems],
   );
-  const total = lines.reduce((a, l) => a + l.item.price * l.qty, 0);
+  /* T-12: what the guest is told is what the server stores. Only alcohol is
+     taxed, per line, rounded half-up — the same helper the tills use
+     (lib/billMath, mirroring the server's lib/money). QR orders carry no discount. */
+  const bills = previewBills(
+    lines.map((l) => ({ kind: l.item.kind, lineTotal: l.item.price * l.qty, taxRate: l.item.kind === "alcohol" ? l.item.tax_rate : 0 })),
+    0,
+  );
+  const subtotal = bills.reduce((a, b) => a + b.subtotal, 0);
+  const tax = bills.reduce((a, b) => a + b.tax, 0);
+  const total = Math.round(bills.reduce((a, b) => a + b.total, 0) * 100) / 100;
   const count = lines.reduce((a, l) => a + l.qty, 0);
 
   const setQty = useCallback((id: string, qty: number) => {
@@ -381,6 +391,23 @@ export function GuestMenuScreen() {
             </li>
           ))}
         </ul>
+
+        <dl className="guest-totals" role="list" aria-label="Order total">
+          <div role="listitem">
+            <dt>Subtotal</dt>
+            <dd className="num">{money(subtotal)}</dd>
+          </div>
+          {tax > 0 && (
+            <div role="listitem">
+              <dt>Tax on alcohol</dt>
+              <dd className="num">{money(tax)}</dd>
+            </div>
+          )}
+          <div role="listitem" className="is-total">
+            <dt>Total</dt>
+            <dd className="num">{money(total)}</dd>
+          </div>
+        </dl>
 
         <Field label="Your name">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
