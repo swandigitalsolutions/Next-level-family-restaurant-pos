@@ -26,7 +26,8 @@ npx cdk bootstrap aws://<ACCOUNT>/ap-south-1 aws://<ACCOUNT>/us-east-1
 | `account` | yes for deploy | `<ACCOUNT>` | Without it synth is environment-agnostic |
 | `githubRepo` | yes | `<OWNER>/<REPO>` | OIDC trust: `repo:<OWNER>/<REPO>:environment:<ENV>` |
 | `alarmEmail` | recommended | `ops@restaurant.example` | SNS email for alarms (confirm the subscription email) |
-| `domainName`, `hostedZoneId`, `hostedZoneName` | optional | `pos.example.com`, `Z0123…`, `example.com` | Custom domain (Route 53 zone must already exist in the account) |
+| `domainName`, `hostedZoneId`, `hostedZoneName` | **yes** | `pos.example.com`, `Z0123…`, `example.com` | Custom domain (Route 53 zone must already exist in the account). Gives the ALB a certificate so CloudFront → ALB is HTTPS-only; synth refuses without it (SEC-04-H1) |
+| `allowHttpOrigin` | never for real data | `true` | Staging-only opt-out of the domain requirement (plain-HTTP CloudFront → ALB hop). Ignored for prod, which always refuses |
 | `bootstrap` | first deploy only | `true` | ECS service at 0 tasks, no autoscaling |
 | `createOidcProvider` | when needed | `true` | The GitHub OIDC provider is one per account; staging creates it by default |
 | `cloudfrontPrefixListId` | optional | `pl-…` | Skip the deploy-time lookup of the CloudFront origin-facing prefix list |
