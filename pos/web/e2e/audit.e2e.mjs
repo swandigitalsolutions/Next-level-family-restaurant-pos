@@ -16,7 +16,8 @@
  *   Budweiser              250      18         2     (the "bar stock limit" spec)
  *
  * No other bar item with stock above 5 may sort before them, and no kitchen
- * ticket may be left open for table T5 (the QR spec takes the first one).
+ * T5 ticket left open by an earlier run gets in the way (the QR spec advances
+ * the ticket whose ref is its own order number).
  *
  * Playwright's own Chromium is not required: on a machine with Edge, launch
  * through a wrapper that sets `channel: "msedge"` before importing this file.
@@ -862,7 +863,9 @@ spec("qr: guest orders, reception accepts, kitchen advances, guest sees status",
 
   const k = await page({ user: "cook", viewport: { width: 1280, height: 800 } });
   await k.goto(`${BASE}/kitchen`);
-  const ticket = k.locator(".kds-ticket", { hasText: "TABLE T5" }).first();
+  /* This order's own ticket (its ref is the guest's order number), not the
+     first T5 ticket: one left open by an interrupted run was advanced instead. */
+  const ticket = k.locator(".kds-ticket", { has: k.locator(".kds-ticket-ref", { hasText: new RegExp(`^${orderNo}$`) }) });
   await ticket.waitFor();
   check(!(await k.locator("body").innerText()).includes("₹"), "kitchen shows no money");
   const api = await call("cook", "queries", "listKitchenTickets", { scope: "open" });
