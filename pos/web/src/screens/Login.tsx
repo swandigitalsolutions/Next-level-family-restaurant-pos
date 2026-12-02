@@ -6,7 +6,7 @@
  * placeholder-only, which strands anyone who mistypes), and the password can
  * be revealed — a cashier in a hurry with wet hands mistypes constantly.
  */
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, useId } from "react";
 import { useSession } from "../lib/session";
 import { ApiError } from "../lib/api";
 import { Button, Field, Input } from "../components/ui";
@@ -17,6 +17,7 @@ export function LoginScreen() {
   const { signIn } = useSession();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const pwId = useId();
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,9 +98,16 @@ export function LoginScreen() {
           />
         </Field>
 
-        <Field label="Password">
+        {/* Not <Field>: that wraps everything in one <label>, and with the
+            show/hide button inside it the input was announced as "Password
+            Show password" (T-10). Same classes, so it looks identical. */}
+        <div className="ui-field">
+          <label className="ui-field-label" htmlFor={pwId}>
+            Password
+          </label>
           <div className="login-pw">
             <Input
+              id={pwId}
               type={reveal ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -107,11 +115,11 @@ export function LoginScreen() {
               required
               disabled={busy || lockedFor > 0}
             />
-            <button type="button" onClick={() => setReveal((v) => !v)} aria-label={reveal ? "Hide password" : "Show password"}>
+            <button type="button" onClick={() => setReveal((v) => !v)} aria-label="Show password" aria-pressed={reveal} aria-controls={pwId}>
               <Icon name={reveal ? "eye-off" : "eye"} size={18} />
             </button>
           </div>
-        </Field>
+        </div>
 
         {error && (
           <p className="login-error" role="alert">
