@@ -9,12 +9,12 @@
  */
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { randomUUID, createHash } from "crypto";
-import { RESTAURANT_NAME, RESTAURANT_TZ, QR_STATUSES, MAX_QR_LINE_QTY, MAX_QR_LINES } from "../../lib/config";
+import { RESTAURANT_NAME, RESTAURANT_TZ, QR_STATUSES, MAX_QR_LINES } from "../../lib/config";
 import { getPool, withTransaction } from "../../lib/db";
 import { peekCounter, commitCounter } from "../../lib/counters";
-import { dateKey, round2, ValidationError, lineTaxPaise, toPaise } from "../../lib/money";
+import { dateKey, ValidationError } from "../../lib/money";
 import { broadcast } from "../../lib/broadcastClient";
-import { posImageUrl } from "../../lib/assetUrl";
+import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
 import { issueGuestSession, verifyGuestSession, guestSessionHash, guestSessionFrom } from "../../lib/guestSession";
 
 function ok(data: unknown, status = 200): APIGatewayProxyResultV2 {
@@ -85,24 +85,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       const table = await tableByToken(parts[1]);
       if (!table) return err("This table code is not valid. Please ask our staff.", 404);
 
-      const [foodItems, alcItems] = await Promise.all([
-        pool.query("SELECT * FROM catalog WHERE kind='food' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
-        pool.query("SELECT * FROM catalog WHERE kind='alcohol' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
-      ]);
-      const groups = new Map<string, { category: string; sort: [number, number]; items: any[] }>();
-      const inStock = (r: any) => r.stock_qty === null || r.stock_qty === undefined || Number(r.stock_qty) > 0;
-      const bucket = (name: string, sort: [number, number]) => {
-        if (!groups.has(name)) groups.set(name, { category: name, sort, items: [] });
-        return groups.get(name)!;
-      };
-      for (const r of foodItems.rows) {
-        bucket(r.category_name, [0, r.category_sort ?? 0]).items.push({ id: r.id, kind: "food", name: r.name, price: round2(Number(r.price)), tax_rate: 0, brand: null, bottle_size: null, image_url: posImageUrl(r.image_path), available: r.status === "active" && inStock(r) });
-      }
-      for (const r of alcItems.rows) {
-        bucket(r.category_name, [1, r.category_sort ?? 0]).items.push({ id: r.id, kind: "alcohol", name: r.name, price: round2(Number(r.price)), tax_rate: Number(r.tax_rate) || 0, brand: r.brand ?? null, bottle_size: r.bottle_size ?? null, image_url: posImageUrl(r.image_path), available: r.status === "active" && inStock(r) });
-      }
-      const categories = [...groups.values()].sort((a, b) => a.sort[0] - b.sort[0] || a.sort[1] - b.sort[1])
-        .map((g) => ({ category: g.category, items: g.items.sort((a, b) => String(a.name).localeCompare(b.name)) }));
+      const categories = await buildQrMenu(pool);
       return ok({ restaurant: RESTAURANT_NAME, table: { id: table.id, label: table.table_no, token: parts[1] }, categories });
     }
 
@@ -167,35 +150,14 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       const earlier = await replay();
       if (earlier) return earlier;
 
-      const clean: any[] = []; let subtotal = 0; let taxTotal = 0;
-      for (const raw of rawItems) {
-        if (!raw || typeof raw !== "object") return err("That order contains an invalid item.");
-        const itemId = String(raw.id || "");
-        const qty = Number(raw.qty);
-        // Integer, not merely finite: a qty of 2.5 priced a real line at half a
-        // portion and put a fractional quantity on the kitchen ticket. Track A
-        // parses this with int(); matching it keeps the two in step.
-        if (!itemId || !Number.isInteger(qty)) return err("That order contains an invalid item.");
-        if (qty <= 0 || qty > MAX_QR_LINE_QTY) return err(`Quantity must be between 1 and ${MAX_QR_LINE_QTY}.`);
-        const r = (await pool.query("SELECT * FROM catalog WHERE id=$1", [itemId])).rows[0];
-        // The QR menu offers only restaurant food and bar items; a cafe-till
-        // product is not on it, so an id for one is not a real order.
-        if (!r || r.status !== "active" || r.kind === "cafe") return err("One of the items is no longer available. Please refresh the menu.");
-        // The catalog decides what a line is, never the browser. Trusting the
-        // client's `kind` let a guest send a beer as "food": no tax on it, and
-        // it settled onto the FOOD bill series (README rule 2).
-        const kind = r.kind === "alcohol" ? "alcohol" : "food";
-        if (r.stock_qty !== null && r.stock_qty !== undefined && Number(r.stock_qty) <= 0) return err(`${r.name} just sold out. Please remove it and try again.`);
-        const price = round2(Number(r.price));
-        const taxRate = kind === "alcohol" ? Number(r.tax_rate) || 0 : 0;
-        const lineTotal = round2(price * qty);
-        // Per line, half-up in whole paise: the one rule shared with the tills,
-        // the bills and the guest's cart (lib/money lineTaxPaise, web lib/billMath).
-        subtotal += lineTotal; taxTotal += lineTaxPaise(toPaise(lineTotal), taxRate) / 100;
-        clean.push({ kind, itemId, itemName: r.name, brand: kind === "alcohol" ? r.brand ?? "" : "", bottleSize: kind === "alcohol" ? r.bottle_size ?? "" : "", price, qty, taxRate, lineTotal });
+      let priced;
+      try {
+        priced = await priceQrLines(pool, rawItems);
+      } catch (e) {
+        if (e instanceof QrLineError) return err(e.message);
+        throw e;
       }
-      subtotal = round2(subtotal); taxTotal = round2(taxTotal);
-      const grandTotal = round2(subtotal + taxTotal);
+      const clean = priced.lines; const subtotal = priced.subtotal; const taxTotal = priced.tax; const grandTotal = priced.grandTotal;
       const publicRef = randomUUID().replace(/-/g, "");
       const now = new Date();
 
