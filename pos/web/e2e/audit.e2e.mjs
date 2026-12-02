@@ -392,9 +392,12 @@ spec("catalog: create, price change (confirm + audit), disable/enable", async ({
   const conf = p.getByRole("dialog", { name: "Confirm the price change" });
   check((await conf.innerText()).includes("₹199.00") && (await conf.innerText()).includes("₹249.00"), "confirm shows old and new");
   await conf.getByRole("button", { name: "Change the price" }).click();
-  await toastText(p);
-  item = (await catalog("food")).find((i) => i.name === name);
-  check(item.price === 249, "price now 249");
+  /* The "added" toast from the create step can still be on screen, so a toast
+     alone does not mean the price change has been saved: the catalog was read
+     20 ms before the save returned (QA run on c1fbb3d). Wait for the save. */
+  const find = async () => (await catalog("food")).find((i) => i.name === name);
+  item = await untilList(find, (i) => i?.price === 249);
+  check(item?.price === 249, "price now 249");
 
   await p.getByRole("button", { name: `Mark ${name} unavailable` }).click();
   await toastText(p);
