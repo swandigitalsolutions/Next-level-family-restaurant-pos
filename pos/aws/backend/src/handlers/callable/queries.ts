@@ -18,6 +18,7 @@ import { getPool, withTransaction } from "../../lib/db";
 import { computeRolling } from "../../lib/statsService";
 import { posImageUrl } from "../../lib/assetUrl";
 import { priceFromCatalog } from "../../lib/catalogPrices";
+import { taxOf } from "../../lib/tableSession";
 import { guestStatus } from "../http/qrApi";
 import { listOrders as listOrdersQuery } from "../../lib/billSearch";
 
@@ -48,7 +49,7 @@ const withVoid = (r: any) => ({
 const sessionRow = (r: any) => {
   const items = (r.items || []).map((it: any) => ({ item_kind: it.kind, item_id: it.itemId ?? null, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) }));
   const subtotal = round2(items.reduce((s: number, i: any) => s + i.line_total, 0));
-  const tax = round2(items.reduce((s: number, i: any) => s + (i.line_total * i.tax_rate) / 100, 0));
+  const tax = taxOf(items.map((i: any) => ({ lineTotal: i.line_total, taxRate: i.tax_rate })));
   return { id: r.id, table_id: r.table_id, table_no: r.table_no, customer_name: r.customer_name, customer_phone: r.customer_phone, status: r.status, opened_at: r.opened_at ? new Date(r.opened_at).toISOString() : null, settled_at: r.settled_at ? new Date(r.settled_at).toISOString() : null, items, subtotal, tax, grand_total: round2(subtotal + tax) };
 };
 const websiteOrderRow = (r: any) => ({
@@ -129,7 +130,7 @@ export const handler = dispatch({
       const s = byTable.get(t.id);
       const items = s ? s.items || [] : [];
       const subtotal = round2(items.reduce((a: number, i: any) => a + Number(i.price) * Number(i.qty), 0));
-      const tax = round2(items.reduce((a: number, i: any) => a + (Number(i.price) * Number(i.qty) * (Number(i.taxRate) || 0)) / 100, 0));
+      const tax = taxOf(items.map((i: any) => ({ lineTotal: round2(Number(i.price) * Number(i.qty)), taxRate: Number(i.taxRate) || 0 })));
       return { id: t.id, table_no: t.table_no, seats: t.seats, status: s ? "open" : "available", session_id: s ? s.id : null, customer_name: s ? s.customer_name : null, customer_phone: s ? s.customer_phone : null, opened_at: s ? new Date(s.opened_at).toISOString() : null, subtotal, tax, grand_total: round2(subtotal + tax), item_count: items.reduce((a: number, i: any) => a + Number(i.qty), 0) };
     });
   },
@@ -167,7 +168,9 @@ export const handler = dispatch({
     const subtotal = round2(clean.reduce((a: number, i: any) => a + i.lineTotal, 0));
     // Per line, as the settled bill is taxed (lib/money taxAfterDiscount). No
     // discount exists yet while a table is open, so this is the full-value tax.
-    const tax = round2(clean.reduce((a: number, i: any) => a + round2((i.lineTotal * i.taxRate) / 100), 0));
+    // Half-up in whole paise per line (T-12), the rule every order on the
+    // table was priced by, so the bill equals the sum of its orders.
+    const tax = taxOf(clean);
     if (subtotal + tax > MAX_BILL_AMOUNT) throw new ValidationError("This table's bill is too large — please check the prices and quantities");
 
     /* Locked, and only while the table is still open. Without the lock a save
