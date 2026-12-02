@@ -13,7 +13,7 @@ server with a managed PostgreSQL. Details:
 ```
 .
 ├── pos/aws/backend   the server (the folder name is historical; nothing runs on AWS)
-├── pos/aws/db        migrations 001–011 with rollbacks, menu loaders
+├── pos/aws/db        migrations 001–012 with rollbacks, menu loaders
 ├── pos/web           the React staff app and guest QR menu
 ├── pos/tools         verification and security tools for test servers
 ├── docs/audit        audit reports, cloud sizing, load tests

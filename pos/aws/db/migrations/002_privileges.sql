@@ -38,6 +38,11 @@ BEGIN
   IF to_regclass('public.bill_voids') IS NOT NULL THEN
     EXECUTE 'REVOKE UPDATE, DELETE ON bill_voids FROM pos_app';
   END IF;
+  -- The migration ledger (created by migrate.sh before this file runs) is not
+  -- the application's: see 012_revoke_schema_migrations.sql.
+  IF to_regclass('public.schema_migrations') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON schema_migrations FROM pos_app';
+  END IF;
 END $$;
 
 -- NOTE: the app must never take a row lock (SELECT ... FOR UPDATE / FOR SHARE)

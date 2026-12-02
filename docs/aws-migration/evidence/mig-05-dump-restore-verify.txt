@@ -1,0 +1,115 @@
+# MIG-05 dump -> restore -> migrate -> verify, 2026-11-30T10:46:41Z
+# source: compose.aws-local.yml db (PG16) after migrate + menu seeds + 242 bills made through the API (2 replicas) + 3 voids
+# target: empty PostgreSQL 16 container mig-pg-b (127.0.0.1:55436)
+## db-dump
+[db-dump 2026-11-30T10:42:33Z] pg_dump 16.16 -> /work/source.dump
+[db-dump 2026-11-30T10:42:34Z] done: 100K, sha256 43e10bf2ed96c3d16773edd26e87fbf4c0cbf0ebd1a4c60a3a99e19cbd3bba9e
+[db-dump] 22 tables with data in the archive
+## db-restore (re-run after the extension-list fix)
+[db-restore 2026-11-30T10:44:15Z] checksum OK
+[db-restore 2026-11-30T10:44:18Z] pg_restore 16.16
+[db-restore 2026-11-30T10:44:26Z] restore complete; now run db-verify.mjs (SOURCE_URL + TARGET_URL), then the migrate job
+## migrate job on the target
+[ops 2026-11-30T10:45:46.125Z] target host.docker.internal:55436/posdb as postgres (TLS off)
+[ops 2026-11-30T10:45:46.350Z] migration lock held
+[ops 2026-11-30T10:45:46.387Z] updated role pos_app (password from its secret)
+[ops 2026-11-30T10:45:46.437Z] migrations: up to date
+[ops 2026-11-30T10:45:46.446Z] PASS migrations 001-004, 006-011 recorded
+[ops 2026-11-30T10:45:46.454Z] PASS no invalid indexes
+[ops 2026-11-30T10:45:46.462Z] PASS pg_trgm installed
+[ops 2026-11-30T10:45:46.476Z] PASS 21 application tables
+[ops 2026-11-30T10:45:46.484Z] PASS pos_app cannot update or delete bills
+[ops 2026-11-30T10:45:46.492Z] PASS pos_app is not a superuser
+[ops 2026-11-30T10:45:46.555Z] PASS pos_app logs in with its secret and can read bills
+[ops 2026-11-30T10:45:46.577Z] menu seeds: already loaded once (schema_migrations 'seed:menu-card'); skipped
+[ops 2026-11-30T10:45:46.603Z] migrate: done
+## db-verify (untouched target)
+source: postgres://posadmin:***@db:5432/posdb?sslmode=disable
+target: postgres://postgres:***@host.docker.internal:55436/posdb?sslmode=disable
+PASS server major version — source 16, target 16
+PASS extensions installed — 4 identical
+PASS schema_migrations — 11 identical
+PASS tables — 22 identical
+PASS columns (name, type, nullability, default, position) — 282 identical
+PASS row counts — 22 tables, every count equal
+PASS row content checksums — 22 tables, every checksum equal
+PASS primary keys — 22 identical
+PASS foreign keys — 14 identical
+PASS unique constraints — 1 identical
+PASS check constraints — 21 identical
+PASS exclusion constraints — 0 identical
+PASS indexes — 63 identical
+PASS no invalid indexes on target — 0 invalid
+PASS sequence positions — 1 identical
+PASS table and sequence grants — 92 identical
+PASS column grants — 0 identical
+PASS application role attributes — 1 identical
+PASS target: pos_app cannot UPDATE/DELETE bills — false
+PASS bills per series (count, max number, gaps) — 2 identical
+PASS gap check CAFE — 60 bills, numbers 1..60, 0 missing
+PASS gap check FOOD — 182 bills, numbers 1..182, 0 missing
+PASS target counters are not behind the highest bill number
+PASS bills total per type (paise) — 2 identical
+PASS money sums in paise — 24 columns equal (bill_voids.grand_total=233000, bills.discount=24000, bills.grand_total=12741500, bills.subtotal=12765500, catalog.price=3227000, qr_orders.grand_total=40000, qr_orders.subtotal=40000)
+RESULT: PASS (25 checks, 0 failed, 0 warnings)
+exit code 0
+## tamper 1: UPDATE bills SET grand_total = grand_total + 1 WHERE bill_no = 'FOOD-000042'
+source: postgres://posadmin:***@db:5432/posdb?sslmode=disable
+target: postgres://postgres:***@host.docker.internal:55436/posdb?sslmode=disable
+PASS server major version — source 16, target 16
+PASS extensions installed — 4 identical
+PASS schema_migrations — 11 identical
+PASS tables — 22 identical
+PASS columns (name, type, nullability, default, position) — 282 identical
+FAIL row content bills — 242 rows each but their contents differ
+PASS row counts — 22 tables, every count equal
+PASS primary keys — 22 identical
+PASS foreign keys — 14 identical
+PASS unique constraints — 1 identical
+PASS check constraints — 21 identical
+PASS exclusion constraints — 0 identical
+PASS indexes — 63 identical
+PASS no invalid indexes on target — 0 invalid
+PASS sequence positions — 1 identical
+PASS table and sequence grants — 92 identical
+PASS column grants — 0 identical
+PASS application role attributes — 1 identical
+PASS target: pos_app cannot UPDATE/DELETE bills — false
+PASS bills per series (count, max number, gaps) — 2 identical
+PASS gap check CAFE — 60 bills, numbers 1..60, 0 missing
+PASS gap check FOOD — 182 bills, numbers 1..182, 0 missing
+PASS target counters are not behind the highest bill number
+FAIL money bills.grand_total — source 12741500 paise, target 12741600 paise
+FAIL bills total per type (paise) — only in source: {"type":"FOOD","n":182,"paise":"10131000"}; only in target: {"type":"FOOD","n":182,"paise":"10131100"}
+RESULT: FAIL (25 checks, 3 failed, 0 warnings)
+exit code 1
+## tamper 2 (tamper 1 undone): REVOKE INSERT ON bill_voids FROM pos_app; one catalog name changed by a trailing space
+source: postgres://posadmin:***@db:5432/posdb?sslmode=disable
+target: postgres://postgres:***@host.docker.internal:55436/posdb?sslmode=disable
+PASS server major version — source 16, target 16
+PASS extensions installed — 4 identical
+PASS schema_migrations — 11 identical
+PASS tables — 22 identical
+PASS columns (name, type, nullability, default, position) — 282 identical
+FAIL row content catalog — 257 rows each but their contents differ
+PASS row counts — 22 tables, every count equal
+PASS primary keys — 22 identical
+PASS foreign keys — 14 identical
+PASS unique constraints — 1 identical
+PASS check constraints — 21 identical
+PASS exclusion constraints — 0 identical
+PASS indexes — 63 identical
+PASS no invalid indexes on target — 0 invalid
+PASS sequence positions — 1 identical
+FAIL table and sequence grants — only in source: {"obj":"bill_voids","kind":"r","grantee":"pos_app","priv":"INSERT"}
+PASS column grants — 0 identical
+PASS application role attributes — 1 identical
+PASS target: pos_app cannot UPDATE/DELETE bills — false
+PASS bills per series (count, max number, gaps) — 2 identical
+PASS gap check CAFE — 60 bills, numbers 1..60, 0 missing
+PASS gap check FOOD — 182 bills, numbers 1..182, 0 missing
+PASS target counters are not behind the highest bill number
+PASS bills total per type (paise) — 2 identical
+PASS money sums in paise — 24 columns equal (bill_voids.grand_total=233000, bills.discount=24000, bills.grand_total=12741500, bills.subtotal=12765500, catalog.price=3227000, qr_orders.grand_total=40000, qr_orders.subtotal=40000)
+RESULT: FAIL (25 checks, 2 failed, 0 warnings)
+exit 1
