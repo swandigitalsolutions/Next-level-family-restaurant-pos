@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.stubGlobal("location", { protocol: "http:", host: "pos.local" } as Location);
   ring = vi.spyOn(alarmEngine, "ring").mockImplementation(() => {});
   ring.mockClear();
-  waiting = { live_orders: [], kitchen: [], website_orders: [] };
+  waiting = { live_orders: [], kitchen: [], website_orders: [], waiter: [] };
   fetchPending = vi.fn(async (channel: ServerChannel) => waiting[channel]);
   live = new RealtimeClient(fetchPending as never);
   events = [];
@@ -296,5 +296,21 @@ describe("restarts and repeated failures", () => {
     await greet(["kitchen"]);
     quiet.mockRestore();
     expect(after).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* FEAT-W: the waiter tablet's channel is caught up on reconnect like the
+   others, and the tablet refreshes - but nothing on it ever rings. */
+describe("the waiter channel", () => {
+  test("a waiter's own order updates never ring, live or after an outage", async () => {
+    await greet(["waiter"]);
+    FakeSocket.last!.push({ channel: "waiter", type: "waiter_order.accepted", ref: "r1", serverTime: at(5) });
+    await flush();
+    waiting.waiter = [{ key: "waiter_order.accepted:r2", createdAt: at(10) }];
+    await dropAndReturn(["waiter"], 20);
+    expect(fetchPending).toHaveBeenCalledWith("waiter");
+    expect(ring).not.toHaveBeenCalled();
+    expect(resyncs().length).toBeGreaterThanOrEqual(2);
+    expect(events.some((e) => e.type === "waiter_order.accepted")).toBe(true);
   });
 });

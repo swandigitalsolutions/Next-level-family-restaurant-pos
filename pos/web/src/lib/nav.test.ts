@@ -24,7 +24,9 @@ describe("role normalisation", () => {
 
 describe("the role matrix", () => {
   test("admin reaches every screen", () => {
-    expect(navFor("admin")).toHaveLength(NAV.length);
+    // Every section except the waiter tablet, which is the waiter's alone (FEAT-W).
+    expect(navFor("admin")).toHaveLength(NAV.length - 1);
+    expect(navFor("admin").map((n) => n.path)).not.toContain("/waiter");
   });
 
   test("manager gets everything EXCEPT staff and the audit log", () => {
@@ -149,5 +151,31 @@ describe("T-09 phone tab bar", () => {
 
   test("five slots of at least 68px fit a 360px phone", () => {
     expect(5 * 68).toBeLessThanOrEqual(360);
+  });
+});
+
+/* FEAT-W: the waiter tablet (WAITER_ACCEPTANCE_TESTS.md W-HP-02, W-SEC-09). */
+describe("the waiter role", () => {
+  test("lands on the waiter screen, which is all its nav holds", () => {
+    expect(normalizeRole("Waiter")).toBe("waiter");
+    expect(HOME.waiter).toBe("/waiter");
+    expect(navFor("waiter").map((n) => n.path)).toEqual(["/waiter"]);
+  });
+
+  test("every other screen is closed to a waiter, and the waiter screen to everyone else", () => {
+    for (const path of ["/billing", "/alcohol", "/dashboard", "/menu", "/kitchen", "/orders", "/qr-orders", "/staff", "/audit", "/cafe", "/tables", "/waiter-activity"]) {
+      expect(canAccess("waiter", path)).toBe(false);
+    }
+    expect(canAccess("waiter", "/waiter")).toBe(true);
+    for (const role of ["admin", "manager", "owner", "billing", "kitchen", "cafe_billing"] as const) {
+      expect(canAccess(role, "/waiter")).toBe(false);
+    }
+  });
+
+  test("waiter activity is for admin, manager and owner", () => {
+    expect(canAccess("admin", "/waiter-activity")).toBe(true);
+    expect(canAccess("manager", "/waiter-activity")).toBe(true);
+    expect(canAccess("owner", "/waiter-activity")).toBe(true);
+    expect(canAccess("billing", "/waiter-activity")).toBe(false);
   });
 });

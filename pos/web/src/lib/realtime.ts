@@ -55,10 +55,12 @@ function eventKey(event: RealtimeEvent): string {
   return alarmKey(event.type, id);
 }
 
-const ALARM_FOR_CHANNEL: Record<ServerChannel, AlarmChannel> = {
+const ALARM_FOR_CHANNEL: Record<ServerChannel, AlarmChannel | null> = {
   live_orders: "qr",
   website_orders: "website",
   kitchen: "kitchen",
+  // The waiter tablet is told about its own orders; nothing there rings.
+  waiter: null,
 };
 
 /** Far more than a tab can have waiting; stops a tablet left on for weeks growing. */
@@ -328,8 +330,8 @@ export class RealtimeClient {
             if (!this.seen.has(order.key) && created >= since) count += 1;
             this.remember(order.key);
           }
-          if (count > 0) {
-            const alarm = ALARM_FOR_CHANNEL[channel];
+          const alarm = ALARM_FOR_CHANNEL[channel];
+          if (count > 0 && alarm) {
             missed[alarm] = count;
             alarmEngine.ring(alarm); // one alarm however many orders were missed
           }
