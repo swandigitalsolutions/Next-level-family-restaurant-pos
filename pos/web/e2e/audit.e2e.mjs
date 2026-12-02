@@ -188,6 +188,12 @@ async function openSettle(page) {
   await page.locator(".till-cart-foot button").click();
   await page.getByRole("dialog", { name: "Settle" }).waitFor();
 }
+/* The staff card for exactly this username. `hasText: "@cashier"` is a
+   substring match, so it also hit cashier_968695 left by the smoke run. */
+function staffCard(page, username) {
+  const exact = new RegExp(`^@${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  return page.locator(".stf-card", { has: page.locator(".stf-username", { hasText: exact }) });
+}
 async function toastText(page) {
   const t = page.locator(".ui-toast");
   await t.waitFor({ timeout: 8000 });
@@ -570,7 +576,7 @@ spec("staff: create, edit role, reset password, deactivate, reactivate", async (
   await card.getByRole("button", { name: "Reactivate" }).click();
   await card.getByRole("button", { name: "Deactivate" }).waitFor();
 
-  const self = p.locator(".stf-card", { hasText: "@admin" });
+  const self = staffCard(p, "admin");
   check(await self.getByRole("button", { name: "Deactivate" }).isDisabled(), "cannot deactivate self");
 
   // weak password / duplicate username
@@ -1180,7 +1186,7 @@ spec("failure: catalog toggle / staff deactivate / table regenerate report failu
   soft(!/unavailable|back on/.test(t1), `catalog toggle failed but toast said "${t1}"`);
   await p.goto(`${BASE}/staff`);
   await p.route("**/api/callable/staffAdmin/deactivateStaff", fail);
-  await p.locator(".stf-card", { hasText: "@cashier" }).getByRole("button", { name: "Deactivate" }).click();
+  await staffCard(p, "cashier").getByRole("button", { name: "Deactivate" }).click();
   const t2 = await toastText(p).catch(() => "");
   soft(!/can no longer sign in/.test(t2), `deactivate failed but toast said "${t2}"`);
   await p.goto(`${BASE}/tables`);
