@@ -133,7 +133,7 @@ async function main() {
         failed = true;
       }
     };
-    await check("migrations 001-004, 006-012 recorded", "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[0-2])_'", 11);
+    await check("migrations 001-004, 006-013 recorded", "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[0-3])_'", 12);
     await check("pos_app has no privilege on schema_migrations",
       "SELECT has_table_privilege('pos_app','schema_migrations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')", false);
     await check("no invalid indexes", "SELECT count(*) FROM pg_index WHERE NOT indisvalid", 0);
