@@ -166,7 +166,7 @@ function hook(raw: string, signature?: string) {
 
 const sign = (raw: string) => signWebhookBody("test-webhook-secret", raw);
 const captured = (orderId: string, amount: number, payId = "pay_" + randomUUID().slice(0, 8)) =>
-  ({ event: "payment.captured", payload: { payment: { entity: { id: payId, order_id: orderId, amount } } } });
+  ({ event: "payment.captured", payload: { payment: { entity: { id: payId, order_id: orderId, amount, currency: "INR" } } } });
 
 async function orderRow(ref: string) {
   const pool = await getPool();
@@ -215,7 +215,7 @@ test("QA-W3 payment.captured then order.paid for the same order, plus five dupli
   assert.ok(statuses.every(([code]) => code === 200), JSON.stringify(statuses));
   assert.equal(statuses.filter(([, s]) => s === "confirmed").length, 1, JSON.stringify(statuses));
 
-  const paid = JSON.stringify({ event: "order.paid", payload: { order: { entity: { id: o.payment.providerOrderId, amount_paid: o.advancePaise } } } });
+  const paid = JSON.stringify({ event: "order.paid", payload: { order: { entity: { id: o.payment.providerOrderId, amount_paid: o.advancePaise, currency: "INR" } } } });
   const second = await hook(paid, sign(paid));
   assert.equal(second.status, 200);
   assert.equal(((await second.json()) as any).status, "already-confirmed");
