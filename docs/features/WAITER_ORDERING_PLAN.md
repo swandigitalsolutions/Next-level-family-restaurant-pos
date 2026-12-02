@@ -66,6 +66,11 @@ PENDING_APPROVAL = `NEW` · ACCEPTED = `ACCEPTED` · PREPARING / READY = kitchen
 
 ## Corrections after checking the code (approved by the manager, 2 Dec 2026)
 
+**Sequencing.** `main` still prices QR lines with the old tax rounding;
+`qa/regression` has the T-12 per-line paise rule. Migration 013, roles and the
+failing tests come first; the `qrLines.ts` and `tableSession.ts` extractions
+follow once `qa/regression` is merged into `main` and then into this branch.
+
 Where this section and the text above disagree, this section wins.
 
 1. **Pricing.** `lib/pricing.ts` (`priceCart`) is the website path only. QR
@@ -118,12 +123,63 @@ Where this section and the text above disagree, this section wins.
   admin, owner and manager. It returns only `waiter_order.*` entries plus
   per-waiter counts (orders, accepted, rejected) for a date range. The general
   audit log is **not** opened to the manager.
-- **No waiter cancel in v1.** Billing rejects with a reason.
 - **Waiters see prices** and the server-quoted total; the Tables screen shows
   no bill money.
-- **Push-to-bill stays manual** by billing. "Completed" in the waiter UI means
-  `SERVED`.
-- **`WTR-` numbers stay off receipts.**
+- **`WTR-` numbers stay off customer receipts** (the KOT shows them).
+
+### Change 1: the waiter cancels their own pending order (manager, 2 Dec 2026)
+
+Supersedes "no waiter cancel in v1". As in captain apps, nothing has reached
+the kitchen while an order is NEW, so no approval is needed.
+
+- `waiter.cancelOrder { ref, reason? }`: owner only, NEW only. Row lock,
+  `NEW → CANCELLED`. Accepted, rejected or cancelled orders → 409. The reason
+  is optional here. Audited as `waiter_order.cancel` with the role and reason.
+  Broadcast on `live_orders` with a type that does not ring, so the billing
+  card disappears.
+- After ACCEPTED the waiter cannot cancel; billing/manager/admin cancel
+  through the existing path (below).
+
+### Change 2: accept puts the lines on the table bill (manager, 2 Dec 2026)
+
+Supersedes "push-to-bill stays manual" **for waiter orders only**. In a real
+POS the KOT and the running table bill are created together; a manual push
+step lets accepted food never reach a bill.
+
+- `acceptOrderToKitchen` for `origin='waiter'`, in **one transaction**: lock
+  the order, create the KOT (unique index as today), append the lines to the
+  table's open `table_sessions` row (opening one if the table is free, or if
+  its last bill was settled), set `pushed_to_bill=true` and
+  `table_session_id`, keep status ACCEPTED. All or nothing. A repeat accept
+  (`created:false`) adds nothing.
+- The open-or-append code moves out of `pushQrOrderToBill` into
+  `lib/tableSession.ts`, in its own commit with the QR suites green, and both
+  paths call it.
+- Each appended line is tagged `src: {kind:"qr", ref}`. **The tag never
+  reaches a printed bill or receipt** (tested).
+- Waiter-facing COMPLETED = kitchen DONE. The table grid shows "pending" while
+  a table has only NEW orders, and occupied once a session is open.
+- **Guest QR orders are unchanged**: manual push-to-bill, untagged lines.
+
+### Cancelling an accepted, auto-billed waiter order (approved)
+
+Today `lib/kitchenCancel.ts` refuses once the ticket is DONE and otherwise
+closes the ticket; it never touches `table_sessions`. That was safe because a
+pushed guest order is SERVED and cannot be cancelled. An auto-billed waiter
+order stays ACCEPTED, so without this a cancel would leave its lines charged.
+
+1. Cancel (`setQrOrderStatus → CANCELLED`, billing/manager/admin) of an
+   ACCEPTED waiter order whose ticket isn't DONE: in the **same transaction**,
+   lock the session, remove exactly the lines tagged with this ref, recompute
+   the totals with the existing helpers, close the KOT, and audit
+   `qr_order.cancel` with the caller's role, a **required** reason,
+   `lines_removed` and `amount_removed`.
+2. Refused with a clear 409, changing nothing, when: the ticket is DONE (the
+   existing message); the session is no longer open ("already on a settled
+   bill; a manager can void that bill"); or the tagged lines are not all still
+   on the session exactly as added ("the table bill has been changed… remove
+   its items on the table bill, then cancel"). Nothing is guessed.
+3. A settled bill is voided with the existing manager `voidBill`, unchanged.
 - **Rounding:** the existing T-06/T-12 helper; no new rule.
 - **Tests:** `WAITER_ACCEPTANCE_TESTS.md` (next to this file) is the
   checklist. The waiter 403 matrix is generated from the dispatcher's action
