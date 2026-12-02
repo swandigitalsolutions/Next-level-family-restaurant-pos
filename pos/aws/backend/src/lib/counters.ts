@@ -14,7 +14,7 @@
 import type { PoolClient } from "pg";
 import { formatBillNo } from "./money";
 
-export type CounterName = "foodBill" | "alcoholBill" | "cafeBill" | "qrOrder" | "website";
+export type CounterName = "foodBill" | "alcoholBill" | "cafeBill" | "qrOrder" | "website" | "waiterOrder";
 
 const PREFIX: Record<CounterName, string> = {
   foodBill: "FOOD",
@@ -22,6 +22,7 @@ const PREFIX: Record<CounterName, string> = {
   cafeBill: "CAFE",
   qrOrder: "QR",
   website: "WEB",
+  waiterOrder: "WTR",
 };
 export { PREFIX as COUNTER_PREFIX };
 

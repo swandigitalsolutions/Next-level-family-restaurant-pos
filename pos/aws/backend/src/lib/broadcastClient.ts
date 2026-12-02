@@ -13,7 +13,7 @@
 import { ApiGatewayManagementApiClient, PostToConnectionCommand, GoneException } from "@aws-sdk/client-apigatewaymanagementapi";
 import { getPool } from "./db";
 
-export type BroadcastChannel = "kitchen" | "live_orders" | "website_orders";
+export type BroadcastChannel = "kitchen" | "live_orders" | "website_orders" | "waiter";
 
 /**
  * Where a broadcast actually goes. Default is the API Gateway path below.
@@ -44,6 +44,9 @@ export async function broadcast(channel: BroadcastChannel, payload: unknown): Pr
     await sink(channel, payload);
     return;
   }
+  // The legacy API Gateway socket list is per channel, not per user, so it
+  // cannot keep one waiter's frames from another: send none (fail closed).
+  if (channel === "waiter") return;
   const cli = getClient();
   if (!cli) return; // never throws in an environment with no WebSocket API deployed yet
   const pool = await getPool();
@@ -60,4 +63,12 @@ export async function broadcast(channel: BroadcastChannel, payload: unknown): Pr
       }
     }
   }));
+}
+
+/** Tell one waiter that one of their orders changed. The frame carries only
+ * {type, ref}; the tablet refetches through waiter.listMyOrders, which checks
+ * ownership. Never throws: a missed frame is caught up on reconnect. */
+export async function notifyWaiter(waiterUid: string | null | undefined, type: string, ref: string): Promise<void> {
+  if (!waiterUid) return;
+  await broadcast("waiter", { type, ref, to: waiterUid }).catch((e) => console.error("broadcast failed (non-fatal)", e));
 }

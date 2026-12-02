@@ -14,6 +14,7 @@ import { handler as qrOrdersAdmin } from "../handlers/callable/qrOrdersAdmin";
 import { handler as websiteOrdersAdmin } from "../handlers/callable/websiteOrdersAdmin";
 import { handler as dashboard } from "../handlers/callable/dashboard";
 import { handler as queries } from "../handlers/callable/queries";
+import { handler as waiter } from "../handlers/callable/waiter";
 
 export const CALLABLE_MODULES: Readonly<Record<string, CallableHandler>> = Object.freeze({
   staffAdmin,
@@ -25,4 +26,5 @@ export const CALLABLE_MODULES: Readonly<Record<string, CallableHandler>> = Objec
   websiteOrdersAdmin,
   dashboard,
   queries,
+  waiter,
 });
