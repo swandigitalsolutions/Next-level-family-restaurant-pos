@@ -192,6 +192,17 @@ export function defaultRateRules(): RateRule[] {
       },
     },
     { name: "website", stage: "ip", method: "*", path: /^\/api\/website\//, max: envInt("RATE_WEBSITE_PER_MIN", 600), windowMs: M },
+    // A waiter order rings reception like a guest one. Counted per signed-in
+    // waiter (every tablet shares the restaurant's address), placing and
+    // resubmitting together (security R11). Reads are not counted.
+    {
+      name: "waiter-order-user", stage: "fine", method: "POST", path: /^\/api\/callable\/waiter\/(createOrder|resubmitOrder)\/?$/,
+      max: envInt("RATE_WAITER_ORDER_PER_MIN", 30), windowMs: M,
+      key: (req) => {
+        const uid = (req as FastifyRequest & { caller?: { uid?: string } }).caller?.uid;
+        return uid ? "u:" + uid : null;
+      },
+    },
   ];
 }
 
