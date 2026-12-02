@@ -14,17 +14,18 @@ export const RESTAURANT_NAME =
   process.env.RESTAURANT_NAME || "Next Level Family Restaurant";
 
 /**
- * The 6 application roles.
+ * The 7 application roles.
  *   admin        — everything (incl. staff/role/password management)
  *   owner        — dashboard + audit log, strictly view-only
  *   manager      — all operations + catalog/table CRUD + reports; NOT staff mgmt, NOT audit log
  *   billing      — food/bar billing, table sessions, QR + Website order boards, receipts
  *   kitchen      — the kitchen screen only (accepted tickets)
  *   cafe_billing — the outside-cafe till only
+ *   waiter       — the waiter tablet only: places table orders, sees its own
  * Claims/records are stored lowercase. `staff`→`billing` and `cafe`→`cafe_billing`
  * are accepted as legacy aliases (normalised at every boundary).
  */
-export const VALID_ROLES = ["admin", "manager", "owner", "billing", "kitchen", "cafe_billing"] as const;
+export const VALID_ROLES = ["admin", "manager", "owner", "billing", "kitchen", "cafe_billing", "waiter"] as const;
 export type Role = (typeof VALID_ROLES)[number];
 
 /** Carried-over accounts / claims that used an old name. */
@@ -44,6 +45,18 @@ export const BILLING_ROLES: Role[] = ["admin", "manager", "billing"];
 export const CAFE_ROLES: Role[] = ["admin", "manager", "cafe_billing"];
 /** Kitchen screen (accepted tickets). */
 export const KITCHEN_ROLES: Role[] = ["admin", "manager", "kitchen"];
+/** The waiter tablet: place, list, resubmit and cancel its OWN orders. A waiter
+ * is in no other role list, so every other callable answers it 403. */
+export const WAITER_ROLES: Role[] = ["waiter"];
+/** Read-only support view of the waiter screens (tables, menu). */
+export const WAITER_SUPPORT_ROLES: Role[] = ["waiter", "manager", "admin"];
+/** Waiter activity report: admin, owner and manager - never the general audit log. */
+export const WAITER_ACTIVITY_ROLES: Role[] = ["admin", "owner", "manager"];
+/** Waiter order limits (security R8/R11). */
+export const MAX_WAITER_ORDER_NOTE = 300;
+export const MAX_REASON = 300;
+export const WAITER_ORDERS_PER_MINUTE = 30;
+
 /** Audit log read — admin + owner ONLY (manager is deliberately excluded). */
 export const AUDIT_ROLES: Role[] = ["admin", "owner"];
 /** Dashboard (sales figures) — the roles the web nav shows it to. The kitchen
