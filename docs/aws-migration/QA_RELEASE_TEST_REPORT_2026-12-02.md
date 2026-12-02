@@ -5,7 +5,18 @@ and QA-05. Run on 2 Dec 2026 against `main` @ `e91e46a`, then re-run against
 `main` @ `cff05a7` after the `qa/regression` merge (section 8). No application
 code was changed. All testing was local: no external system was touched._
 
-> **Latest result (`main` @ `cff05a7`):**
+> **Latest result: M-05 on integrated `main` @ `0edc6e9`** (`qa/regression`
+> and `sec/audit` merged; section 9):
+>
+> - **Backend 375/375 pass**, with 0 skipped (the `app-role` tests included).
+> - **e2e 62/62 pass, unmodified**, on the hardened production image.
+> - **Smoke 21/21 pass.**
+> - Realtime alarms ring end to end across replicas, with the 4 KiB
+>   WebSocket frame cap in place.
+> - `/api/qr/%6frders` is rate-limited from the same budget as the plain path.
+> - **0 console errors. No open product defects.**
+>
+> **Previous result (`main` @ `cff05a7`):**
 >
 > - **e2e 62/62 pass, unmodified**, on the production image.
 > - **Smoke 21/21 pass.**
@@ -339,3 +350,80 @@ Everything is under
 | e2e suite | `e2e-run.txt`, `e2e-out\` |
 | Browser re-verification | `reverify-run.txt` (T-10, T-09, T-05 at 360), `reverify-run2.txt` (T-06, T-12, T-05 at 1440, QA-D3) |
 | Screenshots | `shots\` |
+
+## 9. M-05: full regression on integrated `main` @ `0edc6e9`
+
+`0edc6e9` is the merge of `sec/audit` (SEC-04 and SEC-05) on top of the
+`qa/regression` merge. This is the single full backend run allowed on the
+integrated build. The backend suite ran alone on the machine, before the image
+was rebuilt, so that load would not cause false failures.
+
+**Environment.** This is the same as section 2, with these differences:
+
+- a fresh `git archive 0edc6e9` export, at `…\scratchpad\qa3\src`;
+- `posdb_test` on `tester-pg` (55437) dropped and re-created, then migrations
+  001 to 012 applied, with 005 skipped;
+- `TEST_APP_DATABASE_URL` set, so the `app-role` tests run against `pos_app`;
+- the `tester` stack torn down with its volumes, `nlpos:tester` rebuilt from the
+  export, and the stack re-seeded through the API.
+
+### 9.1 Results
+
+| Suite | Result | Notes |
+|---|---|---|
+| **Backend** (`node --test`, 51 files) | **375 tests: 375 pass, 0 fail, 0 skipped, 0 todo**, in 40.5 min | `app-role` ran as `pos_app` and passed. The known flaky test (counters-concurrency `nextNumber`) **did not fail**, so nothing needed a re-run. Exit code 0. Log: `backend-tests.tap` |
+| **Image build** | pass | The migrate job's checks all pass: no `pos_app` privilege on `schema_migrations`, no invalid indexes, `pg_trgm`, 21 tables, `pos_app` cannot UPDATE or DELETE bills and is not a superuser |
+| **Image hardening** (SEC-05-M1) | **npm, npx, corepack, yarn and pnpm are all absent.** Runs as `uid=1000(node)` | Observation (low): `apt`, `apt-get` and `dpkg` are still present. The commit is titled "no package managers at runtime", but its body and the Security report scope the change to the Node package managers, which were the source of every Node finding in the scan. As uid 1000 on a read-only root filesystem, apt cannot install anything. A wording note, not a defect. Evidence: `image-check.txt` |
+| **Smoke test** (`deploy/aws/local/smoke.mjs`) | **21 of 21 pass** | The cross-replica alarms ring exactly once each, with no money in the kitchen message. The counters: A published 3 and ignoredOwn 3; B received 3; dropped 0 |
+| **e2e** (`pos/web/e2e/audit.e2e.mjs`), **unmodified** | **62 of 62 pass** | This includes the QR guest → reception → kitchen → guest spec, the WebSocket offline-banner spec and the kitchen-never-shows-money spec |
+
+### 9.2 Realtime with the 4 KiB WebSocket frame cap (SEC-05-H1)
+
+| Check | Result |
+|---|---|
+| A signed-in cashier sends a **1 KiB** frame | The connection stays open |
+| Sends a **5 KiB** frame (replica A) | Closed, **code 1009** (message too big) |
+| Sends a **64 KiB** frame (replica B) | Closed, **code 1009** |
+| A fresh socket on B after the cap test, with a QR order placed through A | Received `live_orders:qr_order.created`, so the cross-replica alarm works |
+| **Browser, 360 and 1440 px**: guest and reception on B, kitchen on A (QR-000029 and QR-000030) | Reception rings (6 oscillator calls) while the kitchen stays silent and shows nothing. After Accept on B, the kitchen on A rings (7 calls), shows no ₹, and reception does not ring again. Kitchen steps reach the guest (Received > Accepted > Cooking > Ready > Served) and the reception board (PREPARING → READY → SERVED) live. The database holds ACCEPTED / DONE / ₹280.00. **0 console errors, 0 horizontal overflow** |
+
+### 9.3 Spot check: rate limits see the decoded path (SEC-04-H2)
+
+Each run sent 13 QR orders to one table on replica A. The per-table limit,
+`RATE_QR_ORDER_TABLE_PER_MIN`, defaults to 10.
+
+| Path | Status codes for the 13 requests |
+|---|---|
+| `/api/qr/orders` (plain, table G2) | 201 × 10, then **429 × 3** |
+| `/api/qr/%6frders` (table T9) | 404 × 10, then **429 × 3** |
+| `/api/%71r/orders` (table T10) | 404 × 10, then **429 × 3** |
+| `/api/qr/orders/` (trailing slash, table T6) | 201 × 10, then **429 × 3** |
+| **Plain and encoded alternating on one table** (T5) | plain 201 / encoded 404, alternating, for 10 requests, then **429** from the 11th, for both forms |
+
+**Result: pass.** An encoded path counts against the **same** per-table
+budget as the plain path and gets 429 after the limit, so encoding cannot be
+used to double the allowance.
+
+Note for Security: the encoded forms are now answered with **404**. They don't
+reach the handler; before SEC-04-H2 they did. That is the safer outcome, but
+`SECURITY_AUDIT_REPORT.md` should say so explicitly. The 404s still use up
+rate-limit budget, as intended.
+
+### 9.4 Defects
+
+There are **no new defects.** One low wording note: the SEC-05-M1 commit title
+says "no package managers", while apt and dpkg remain (9.1).
+
+### 9.5 Evidence
+
+Everything is under
+`C:\Users\dell\AppData\Local\Temp\claude\d27a46d9ab5e8d43\5c5ab89a-c444-4b6a-b9b5-e237d09a89ec\scratchpad\qa3\`:
+
+| What | Files |
+|---|---|
+| Backend | `backend-tests.tap` |
+| Image | `image-build.txt`, `image-check.txt` |
+| Smoke test | `smoke.txt` |
+| e2e suite | `e2e-run.txt`, `e2e-out\` |
+| WebSocket and rate-limit spot checks | `spot-run.txt` |
+| Browser alarm flow | `browser-qr.txt`, `shots\` |
