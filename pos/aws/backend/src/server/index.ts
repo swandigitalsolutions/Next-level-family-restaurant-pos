@@ -41,15 +41,7 @@ import { verifySession } from "./jwt";
 import { revokeSessions } from "../lib/repo";
 
 /* ── handlers, reused byte-for-byte ────────────────────────────────────── */
-import { handler as staffAdmin } from "../handlers/callable/staffAdmin";
-import { handler as catalogAdmin } from "../handlers/callable/catalogAdmin";
-import { handler as tablesAdmin } from "../handlers/callable/tablesAdmin";
-import { handler as billing } from "../handlers/callable/billing";
-import { handler as kitchen } from "../handlers/callable/kitchen";
-import { handler as qrOrdersAdmin } from "../handlers/callable/qrOrdersAdmin";
-import { handler as websiteOrdersAdmin } from "../handlers/callable/websiteOrdersAdmin";
-import { handler as dashboard } from "../handlers/callable/dashboard";
-import { handler as queries } from "../handlers/callable/queries";
+import { CALLABLE_MODULES } from "./callableModules";
 
 import { handler as websiteApi } from "../handlers/http/websiteApi";
 import { handler as websiteMenu } from "../handlers/http/websiteMenu";
@@ -59,18 +51,6 @@ import { billsCsvStream, localStamp } from "../lib/csvExport";
 import { writeAudit } from "../lib/audit";
 import { PHOTO_CREDIT_NOTICE, photoCredits } from "../lib/photoCredits";
 
-/** Callable modules, keyed exactly as the CDK api-stack routed them. */
-const CALLABLE_MODULES: Record<string, (event: any) => Promise<any>> = {
-  staffAdmin,
-  catalogAdmin,
-  tablesAdmin,
-  billing,
-  kitchen,
-  qrOrdersAdmin,
-  websiteOrdersAdmin,
-  dashboard,
-  queries,
-};
 
 export interface ServerOptions {
   /** Directory of the built front-end. Omit to run API-only. */
