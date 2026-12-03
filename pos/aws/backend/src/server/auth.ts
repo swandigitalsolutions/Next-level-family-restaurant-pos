@@ -19,6 +19,9 @@ import { checkPasswordHash, generatePasswordHash, needsRehash } from "../lib/wer
 import { signSession, verifySession, bearerFrom } from "./jwt";
 import type { CallerIdentity } from "./event";
 
+/** A waiter tablet signs in for one shift (security R11). */
+export const WAITER_SESSION_SECONDS = 8 * 60 * 60;
+
 export interface LoginOutcome {
   ok: boolean;
   status: number;
@@ -107,7 +110,8 @@ export async function login(
     }
   }
 
-  const { token, expiresIn } = signSession(profile.uid);
+  // The tills keep the long default; a waiter's tablet gets one shift.
+  const { token, expiresIn } = role === "waiter" ? signSession(profile.uid, WAITER_SESSION_SECONDS) : signSession(profile.uid);
 
   return {
     ok: true,

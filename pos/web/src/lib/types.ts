@@ -1,7 +1,7 @@
 /** Shapes returned by the POS server. Mirrors the row mappers in
  *  aws/backend/src/handlers/callable/queries.ts — keep the two in step. */
 
-export type Role = "admin" | "manager" | "owner" | "billing" | "kitchen" | "cafe_billing";
+export type Role = "admin" | "manager" | "owner" | "billing" | "kitchen" | "cafe_billing" | "waiter";
 
 export type Kind = "food" | "alcohol" | "cafe";
 
@@ -56,6 +56,11 @@ export interface SessionLine {
   qty: number;
   tax_rate: number;
   line_total: number;
+  /** The waiter order this line came from (FEAT-W). The till sends it back on
+   * save, so a cancel can take exactly that order's lines off. Never printed. */
+  order_ref?: string | null;
+  /** A waiter's note on this line (on QR order lines). */
+  note?: string | null;
 }
 
 export interface TableSession {
@@ -125,7 +130,7 @@ export interface OrderSummary {
   voided_at?: string | null;
 }
 
-export type QrStatus = "NEW" | "ACCEPTED" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
+export type QrStatus = "NEW" | "ACCEPTED" | "PREPARING" | "READY" | "SERVED" | "CANCELLED" | "REJECTED";
 
 export interface QrOrder {
   id: string;
@@ -148,6 +153,11 @@ export interface QrOrder {
   table_session_id: string | null;
   created_at: string | null;
   items: SessionLine[];
+  /** FEAT-W: who placed it. Optional so an older server still renders. */
+  origin?: "guest" | "waiter";
+  waiter_username?: string | null;
+  reject_reason?: string | null;
+  resubmitted_from?: string | null;
 }
 
 export type WebsiteStatus =
@@ -195,6 +205,8 @@ export interface KitchenTicket {
   status: TicketStatus;
   note: string;
   accepted_by: string;
+  /** The waiter who took the order; null for guest and website orders. */
+  ordered_by?: string | null;
   created_at: string | null;
   ready_at: string | null;
   done_at: string | null;
@@ -250,4 +262,56 @@ export interface QrAdminTable {
   open_orders: number;
   new_orders: number;
   menu_url: string;
+}
+
+/* ── waiter tablet (FEAT-W) ─────────────────────────────────────────────── */
+
+/** What the waiter sees: labels only, from the order and its kitchen ticket. */
+export type WaiterStatus = "PENDING" | "ACCEPTED" | "PREPARING" | "READY" | "COMPLETED" | "REJECTED" | "CANCELLED";
+
+export interface WaiterTable {
+  id: string;
+  table_no: string;
+  seats: number;
+  state: "free" | "pending" | "occupied";
+  my_orders: Array<{ ref: string; order_no: string; display_status: WaiterStatus }>;
+}
+
+export interface WaiterMenuItem {
+  id: string;
+  kind: "food" | "alcohol";
+  name: string;
+  price: number;
+  tax_rate: number;
+  brand: string | null;
+  bottle_size: string | null;
+  image_url: string | null;
+  available: boolean;
+}
+
+export interface WaiterOrder {
+  ref: string;
+  order_no: string;
+  table_id: string;
+  table_no: string;
+  status: QrStatus;
+  kitchen_status: string | null;
+  display_status: WaiterStatus;
+  items: Array<{ id: string; name: string; kind: string; qty: number; price: number; tax_rate: number; line_total: number; note: string | null }>;
+  note: string | null;
+  subtotal: number;
+  tax: number;
+  grand_total: number;
+  reject_reason: string | null;
+  resubmitted_from: string | null;
+  resubmitted_from_no: string | null;
+  created_at: string | null;
+  deduplicated?: boolean;
+}
+
+export interface WaiterActivity {
+  from: string;
+  to: string;
+  waiters: Array<{ uid: string; username: string; full_name: string; orders: number; accepted: number; rejected: number; cancelled: number; pending: number }>;
+  entries: Array<{ id: number; actor_username: string | null; action: string; entity_id: string | null; details: Record<string, unknown> | null; created_at: string }>;
 }

@@ -120,11 +120,12 @@ who just walked out — takes effect on their next tap, with no re-login.
 docker run -d --name nlfr-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=postgres -e POSTGRES_DB=posdb -p 55432:5432 postgres:16-alpine
 
-# schema: 001, the app role, then 002–004 and 006–011 (005 is Supabase-only)
+# schema: 001, the app role, then 002–004 and 006–013 (005 is Supabase-only)
 docker exec -i nlfr-pg psql -U postgres -d posdb < aws/db/migrations/001_init.sql
 docker exec nlfr-pg psql -U postgres -d posdb -c "CREATE ROLE pos_app LOGIN PASSWORD 'dev';"
 for f in 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session \
-         008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key; do
+         008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key \
+         012_revoke_schema_migrations 013_waiter_orders; do
   docker exec -i nlfr-pg psql -U postgres -d posdb -v ON_ERROR_STOP=1 < aws/db/migrations/$f.sql || break
 done
 
@@ -159,6 +160,7 @@ passwords from the git-ignored `pos/tools/verify/dev-logins.json`):
 | `cashier` | `cashier123` | billing | Dashboard — tills and boards |
 | `cook` | `cook1234` | kitchen | Kitchen screen only, never sees money |
 | `cafe` | `cafe1234` | cafe_billing | Cafe till only |
+| `waiter1` | `Waiter#2026a` | waiter | Waiter tablet only (the e2e specs also expect `waiter2` / `Waiter#2026b`) |
 | `owner` | `owner123` | owner | Dashboard, bills and audit — read-only |
 
 > **These are development passwords and must not reach the restaurant.**
@@ -178,8 +180,8 @@ For a real install (Pi or Linux server), see
 ## Tests
 
 ```bash
-cd aws/backend && npm test      # 368 tests, against posdb_test — see the note
-cd web && npm run check         # 266 tests + typecheck + build
+cd aws/backend && npm test      # 470 tests, against posdb_test — see the note
+cd web && npm run check         # 306 tests + typecheck + build
 ```
 
 > **The backend suite TRUNCATES every table it can reach**, as the superuser —

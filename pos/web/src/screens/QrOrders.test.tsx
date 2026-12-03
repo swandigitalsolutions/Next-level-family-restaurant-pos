@@ -4,7 +4,7 @@
  * as two orders.
  */
 import { describe, test, expect, beforeEach, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderScreen, makeCallable } from "../test/render";
 import type { QrOrder } from "../lib/types";
@@ -163,5 +163,99 @@ describe("QR orders board", () => {
     });
     renderScreen(<QrOrdersScreen />);
     expect(await screen.findByRole("button", { name: /^cancel$/i })).toBeEnabled();
+  });
+});
+
+/* FEAT-W: waiter orders on the billing board (WAITER_ACCEPTANCE_TESTS.md W-UI-01/02, W-RJ-01). */
+describe("waiter orders on the board", () => {
+  const waiterOrder = (over: Partial<QrOrder> = {}) =>
+    order({
+      public_ref: "w1", id: "w1", order_no: "WTR-000001", origin: "waiter", waiter_username: "waiter1", customer_name: "Waiter One",
+      items: [{ item_kind: "food", item_id: "i1", item_name: "Chicken Tikka", brand: "", bottle_size: "", price: 200, qty: 2, tax_rate: 0, line_total: 400, note: "less spicy" }],
+      ...over,
+    });
+
+  test("a waiter order names the waiter and shows the line note; the Waiter orders view lists only those", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [order(), waiterOrder()] } });
+    renderScreen(<QrOrdersScreen />);
+    // The full name the waiter is known by, not the login (N1).
+    expect(await screen.findByText("Waiter: Waiter One")).toBeInTheDocument();
+    expect(screen.getByText(/less spicy/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Waiter orders/ }));
+    expect(screen.queryByText("QR-000001")).not.toBeInTheDocument();
+    expect(screen.getByText("WTR-000001")).toBeInTheDocument();
+  });
+
+  test("a waiter order is never put on the bill by hand", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [waiterOrder()] } });
+    renderScreen(<QrOrdersScreen />);
+    await screen.findByText("WTR-000001");
+    expect(screen.queryByRole("button", { name: /add to table bill/i })).not.toBeInTheDocument();
+  });
+
+  test("Reject needs a reason before it can be confirmed, and sends it", async () => {
+    const spy = makeCallable({
+      "queries.qrAdminOrders": { orders: [waiterOrder()] },
+      "qrOrdersAdmin.rejectQrOrder": { ref: "w1", status: "REJECTED" },
+    });
+    callable.fn = spy;
+    renderScreen(<QrOrdersScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog", { name: /Reject WTR-000001/ });
+    const confirm = within(dialog).getByRole("button", { name: "Reject order" });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/Reason/), "   ");
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/Reason/), "Dal Fry finished");
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("qrOrdersAdmin", "rejectQrOrder", { ref: "w1", reason: "Dal Fry finished" }));
+  });
+
+  test("cancelling an accepted waiter order asks for a reason; Escape closes the sheet without cancelling", async () => {
+    const spy = makeCallable({ "queries.qrAdminOrders": { orders: [waiterOrder({ status: "ACCEPTED", kitchen_ticket_id: "kt", kitchen_status: "PREPARING", pushed_to_bill: 1 })] } });
+    callable.fn = spy;
+    renderScreen(<QrOrdersScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("dialog", { name: /Cancel WTR-000001/ })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(spy).not.toHaveBeenCalledWith("qrOrdersAdmin", "setQrOrderStatus", expect.anything());
+  });
+});
+
+/* FW-01: a cancelled or rejected order leaves the working board (as in a real
+   POS); it stays findable under Closed. Guest and waiter orders alike. */
+describe("closed orders", () => {
+  const closedBoard = () => makeCallable({
+    "queries.qrAdminOrders": {
+      orders: [
+        order({ public_ref: "live", id: "live", order_no: "QR-000010" }),
+        order({ public_ref: "gc", id: "gc", order_no: "QR-000011", status: "CANCELLED" }),
+        order({ public_ref: "wr", id: "wr", order_no: "WTR-000012", status: "REJECTED", origin: "waiter", waiter_username: "w1", reject_reason: "No stock" }),
+        order({ public_ref: "wc", id: "wc", order_no: "WTR-000013", status: "CANCELLED", origin: "waiter", waiter_username: "w1" }),
+      ],
+    },
+  });
+
+  test("are not on the All, Waiter or Guest views", async () => {
+    callable.fn = closedBoard();
+    renderScreen(<QrOrdersScreen />);
+    expect(await screen.findByText("QR-000010")).toBeInTheDocument();
+    for (const no of ["QR-000011", "WTR-000012", "WTR-000013"]) expect(screen.queryByText(no)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Waiter orders/ }));
+    expect(screen.queryByText("WTR-000012")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Guest QR/ }));
+    expect(screen.queryByText("QR-000011")).not.toBeInTheDocument();
+  });
+
+  test("are listed under Closed, with the reject reason", async () => {
+    callable.fn = closedBoard();
+    renderScreen(<QrOrdersScreen />);
+    await screen.findByText("QR-000010");
+    await userEvent.click(screen.getByRole("tab", { name: /Closed/ }));
+    for (const no of ["QR-000011", "WTR-000012", "WTR-000013"]) expect(screen.getByText(no)).toBeInTheDocument();
+    expect(screen.queryByText("QR-000010")).not.toBeInTheDocument();
+    expect(screen.getByText(/No stock/)).toBeInTheDocument();
   });
 });

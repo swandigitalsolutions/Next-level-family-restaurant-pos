@@ -20,6 +20,8 @@ import { StaffScreen } from "./screens/Staff";
 import { AuditScreen } from "./screens/Audit";
 import { GuestMenuScreen } from "./screens/GuestMenu";
 import { PhotoCreditsScreen } from "./screens/PhotoCredits";
+import { WaiterScreen } from "./screens/Waiter";
+import { WaiterActivityScreen } from "./screens/WaiterActivity";
 
 import "./styles/fonts.css";
 import "./styles/tokens.css";
@@ -101,6 +103,8 @@ export default function App() {
             <Route path="/tables" element={<TablesScreen />} />
             <Route path="/staff" element={<StaffScreen />} />
             <Route path="/audit" element={<AuditScreen />} />
+            <Route path="/waiter" element={<WaiterScreen />} />
+            <Route path="/waiter-activity" element={<WaiterActivityScreen />} />
           </Route>
 
             <Route path="/" element={<RootRedirect />} />

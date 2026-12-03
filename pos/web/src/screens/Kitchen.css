@@ -80,3 +80,9 @@
   .kds-qty { font-size: 2.1rem; }
   .kds-ticket-where { font-size: 1.3rem; }
 }
+
+/* FEAT-W: who took the order at the table. */
+.kds-ticket-waiter {
+  font-weight: 600;
+  opacity: 0.85;
+}
