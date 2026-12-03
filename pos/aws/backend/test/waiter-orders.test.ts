@@ -428,3 +428,16 @@ test("security L2: waiterActivity refuses an impossible date or a range over 92 
   }
   assert.equal((await call("queries", "waiterActivity", admin, { from: "2026-09-02", to: "2026-12-02" })).status, 200, "92 days is allowed");
 });
+
+test("security L6: only today's NEW orders make a table 'pending'; a stale one from yesterday does not", async () => {
+  const o = await call("waiter", "createOrder", w1, order());
+  await pool.query("UPDATE qr_orders SET date_key='2000-01-01' WHERE public_ref=$1", [o.body.ref]);
+  const r = await call("waiter", "listTables", w1);
+  assert.equal(r.body.tables.find((t: any) => t.table_no === "T05").state, "free");
+});
+
+test("N4: tables are listed in natural order (T1, T2 ... T10), not T1, T10, T2", async () => {
+  for (const no of ["T10", "T2", "T1", "G1", "T11"]) await seedTable(pool, no);
+  const r = await call("waiter", "listTables", w1);
+  assert.deepEqual(r.body.tables.map((t: any) => t.table_no), ["G1", "T1", "T2", "T05", "T10", "T11"]);
+});
