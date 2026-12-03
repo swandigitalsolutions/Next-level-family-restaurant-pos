@@ -146,6 +146,9 @@ cd web && npm install && npm run dev
 
 ### Development sign-ins
 
+> **Local development only.** Never create these accounts or passwords on a
+> deployed system; production staff get their own strong passwords.
+
 A local database needs staff before anything can be used. No script creates
 them: make the first admin as in `DEPLOYMENT_GUIDE.md` §7.1, then add the rest
 from the Staff screen. The browser tests and `pos/tools/verify` expect one
