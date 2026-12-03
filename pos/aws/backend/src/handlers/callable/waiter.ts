@@ -269,6 +269,8 @@ export const handler = dispatch({
     });
     // Billing's card goes away; the type does not ring.
     await broadcast("live_orders", { type: "qr_order.status", ref, status: "CANCELLED" }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    // The same waiter's other tablets update too.
+    await notifyWaiter(caller.uid, "waiter_order.cancelled", ref);
     return out;
   },
 });
