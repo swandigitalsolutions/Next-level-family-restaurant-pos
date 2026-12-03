@@ -160,6 +160,7 @@ passwords from the git-ignored `pos/tools/verify/dev-logins.json`):
 | `cashier` | `cashier123` | billing | Dashboard — tills and boards |
 | `cook` | `cook1234` | kitchen | Kitchen screen only, never sees money |
 | `cafe` | `cafe1234` | cafe_billing | Cafe till only |
+| `waiter1` | `Waiter#2026a` | waiter | Waiter tablet only (the e2e specs also expect `waiter2` / `Waiter#2026b`) |
 | `owner` | `owner123` | owner | Dashboard, bills and audit — read-only |
 
 > **These are development passwords and must not reach the restaurant.**
@@ -179,8 +180,8 @@ For a real install (Pi or Linux server), see
 ## Tests
 
 ```bash
-cd aws/backend && npm test      # 368 tests, against posdb_test — see the note
-cd web && npm run check         # 266 tests + typecheck + build
+cd aws/backend && npm test      # 470 tests, against posdb_test — see the note
+cd web && npm run check         # 306 tests + typecheck + build
 ```
 
 > **The backend suite TRUNCATES every table it can reach**, as the superuser —

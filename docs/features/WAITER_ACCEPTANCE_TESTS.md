@@ -1,6 +1,6 @@
 # Waiter tablet ordering (FEAT-W): acceptance tests
 
-_Tester, session next-level-family-restaurant-pos-main-11. Written 2 Dec 2026
+_Written by the tester on 2 Dec 2026
 from the developer's `WAITER_ORDERING_PLAN.md`, to run when the developer
 reports that `feat/waiter-ordering` is complete. Every case is checked three
 ways where it applies: in the UI, in the API response and in the database._
@@ -153,7 +153,13 @@ only while it is NEW (pending).
 | W-AB-06 | **Two waiters, same table:** waiter1 and waiter2 each submit on T08, and both orders are accepted | M, D | 2 orders, each tagged with its own waiter. Both ring billing. After both accepts, **one** `table_sessions` row for T08 holds all the lines, and the settled bill total = the sum of both orders |
 | W-AB-07 | **Several orders on one table:** waiter1 submits 3 orders on T09 over time (Chicken Tikka ×1 = ₹200; Veg Roll ×2 = ₹160; Dal Fry ×1 = ₹100), accepted one by one | D, M | 3 orders, 3 tickets and **one** open bill for T09 that grows after each accept: ₹200 → ₹360 → ₹460. The settled bill = **₹460.00** = the sum of the 3 orders, checked by hand. Re-accepting any of them adds nothing |
 | W-AB-08 | Waiter order **and QR guest order** on the same table | D | The waiter order's lines go onto the bill **on accept**. The guest order still needs billing's **manual "Add to table bill"**, and accepting it alone adds **no** lines (the QR behaviour is unchanged). After both, one session, and the settled total = the sum. The kitchen tickets show "Waiter: …" only on the waiter's ticket |
-| W-AB-20 | **An accepted waiter order is cancelled in the kitchen** (kitchen ticket cancel, as in migration 006) | D, M | Its lines are **no longer on the table bill**, and the table's open total drops by exactly that order's amount. Other orders' lines on the same table are untouched. Audited. The waiter sees the order as Cancelled live. _The exact mechanism (lines removed, or a negating line) is for the developer to confirm. The test asserts the settled bill excludes the cancelled order either way_ |
+| W-AB-20 | **An accepted waiter order is cancelled in the kitchen.** T05 holds waiter order A (Chicken Tikka ×2 = ₹400) and order B (Veg Roll ×1 = ₹80), both accepted. The cook cancels A with the reason "customer left" | M, D | **Exactly A's lines are removed** from the open T05 bill (matched by their order-ref tag) **in the same transaction** as closing A's KOT. The T05 total drops from ₹480 to **₹80**, and B's line is untouched. A's ticket is CANCELLED, and the waiter sees A as Cancelled live. Audited with the reason. Settling T05 gives a ₹80.00 bill |
+| W-AB-20a | Kitchen cancel **without a reason** (blank, or all spaces) | A, M | **422**. The cancel control requires a reason. The ticket, the order and the bill lines are unchanged |
+| W-AB-20b | Kitchen cancel when the **ticket is already DONE** | A | **409**. Nothing changes: the ticket stays DONE and the bill lines stay |
+| W-AB-20c | Kitchen cancel after the **table bill is already settled** | A, M | **409** with the message "manager can void that bill" (or equivalent). The settled `bills` row is unchanged (append-only), and the ticket and order are unchanged |
+| W-AB-20d | The **cashier edits or removes A's lines** on the table bill (qty 2 → 1, or the line deleted), then the cook cancels A | A, M | **409** with the message "remove its items on the table bill, then cancel" (or equivalent). The bill keeps exactly what the cashier left, and the ticket and order are unchanged. After the cashier removes the rest of A's lines, the cancel succeeds and removes nothing extra |
+| W-AB-20e | **Cancel racing settle:** the cook cancels A while the cashier settles T05 (`Promise.all`, 10 repetitions) | A, D | Exactly one wins each time. Either the cancel succeeds and the bill is ₹80, or the settle succeeds at ₹480 and the cancel returns 409 (case c). Never a settled bill that excludes A while A's KOT stays open, or the reverse |
+| W-AB-20f | **The internal order-ref tag never leaks**: inspect the settled bill (`bills.items`, the Bill history detail, the printed receipt in print media, the CSV export) and the guest QR menu | D, M | The `src` / order-ref tag on table-bill lines **does not appear** on any settled bill line, receipt, bill-history screen or CSV. Lines show only name, qty, price and line total, exactly as for a till-entered line |
 | W-AB-21 | **The table's bill is settled while a waiter order is still NEW**, then billing accepts it | D | The accept opens a **new** table session holding only the new order's lines. It never adds lines to the settled bill, and it never changes an existing `bills` row (bills are append-only) |
 | W-AB-22 | **Accept fails halfway** (the DB statement timeout is forced, or the server is killed during accept) | D | All or nothing: either ACCEPTED, with 1 KOT and the lines on the bill, or still NEW with neither. Never a KOT without bill lines, or bill lines without a KOT |
 | W-AB-09 | **Item made unavailable mid-cart:** waiter adds Veg Roll; admin marks it unavailable; waiter submits | M, A | **422** with a message naming Veg Roll. The cart stays intact for editing, and no order is created. The menu refresh shows Veg Roll disabled |
@@ -260,8 +266,8 @@ specs:
    covers W-SEC-04, W-AB-15.
 7. `waiter: cancel own NEW order; cancel vs accept race → exactly one wins`
    covers W-CN-01 to W-CN-07.
-8. `waiter: 3 orders on one table → one bill = the sum; kitchen cancel removes that order from the bill`
-   covers W-AB-07, W-AB-20.
+8. `waiter: 3 orders on one table → one bill = the sum; kitchen cancel removes exactly that order; 409 when DONE / settled / edited; no src tag on the receipt`
+   covers W-AB-07, W-AB-20 to W-AB-20f.
 9. `waiter: responsive — no overflow, targets ≥ 44px at 360/768/1024/1366/1440, both orientations`
    covers W-VP-01 to W-VP-03.
 
@@ -282,12 +288,15 @@ Each spec should create its own table and order and advance only the ticket
    transaction as the KOT. Waiter orders have no manual push; guest QR
    orders keep the manual "Add to table bill" (W-REG-01, W-AB-08).
    "Completed" in the waiter UI means kitchen **DONE** (W-HP-12). An accepted
-   order cancelled in the kitchen must leave the bill (W-AB-20; the exact
-   mechanism is for the developer to confirm).
+   order cancelled in the kitchen has exactly its tagged lines removed from
+   the open bill, in the same transaction as closing its KOT, with a reason
+   required. It is refused (409) when the ticket is DONE, when the bill is
+   settled, or when the cashier has already edited those lines
+   (W-AB-20 to W-AB-20f).
 4. **`WTR-` numbers stay off receipts.** Receipts and bill history show only
    bill numbers, as in W-HP-13 and W-HP-14.
 5. **Rounding:** the existing T-06/T-12 shared helper (largest-remainder
    allocation of the discount in paise, tax rounded half-up per line). It is
    asserted three ways in W-HP-14.
-6. **Reporting:** all results go to the manager hub (`-f5`), which relays
-   them. Session names differ between sessions' lists.
+6. **Reporting:** all results go to the project manager, who relays
+   them to the developer and security review.

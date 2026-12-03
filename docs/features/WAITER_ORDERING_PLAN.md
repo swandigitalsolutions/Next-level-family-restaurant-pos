@@ -1,6 +1,6 @@
 # Waiter tablet ordering: implementation plan (FEAT-W)
 
-Owner: Developer (`-ca`). Reviewers: Security (`-61`), Tester (`-d9`). Manager: `-f5`.
+Owner: developer. Reviewers: security review, tester. Coordination: project manager.
 Branch: `feat/waiter-ordering` in a new worktree `wt/waiter`, cut from `main` **after** qa/regression and sec/audit are merged. Until then, read the code and write failing tests only.
 
 ## Core decision: reuse the QR order pipeline, don't build a second one
