@@ -381,3 +381,13 @@ test("the table grid: pending while only NEW orders, occupied once a bill is ope
   await accept(ref);
   assert.equal(await state(), "occupied");
 });
+
+test("security L5: a table bill opened by a waiter order is for a Walk-in, never the waiter's name", async () => {
+  await pool.query("UPDATE users SET full_name='Ravi Kumar' WHERE uid=$1", [w1.uid]);
+  const ref = await place(w1, t8, [{ id: tikka, qty: 1 }]);
+  assert.equal((await accept(ref)).status, 200);
+  const [sess] = await openSession(t8);
+  assert.equal(sess.customer_name, "Walk-in");
+  // The order keeps the waiter's name: the board and the KOT show it as "Waiter: ...".
+  assert.equal((await orderRow(ref)).customer_name, "Ravi Kumar");
+});
