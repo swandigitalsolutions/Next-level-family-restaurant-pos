@@ -18,7 +18,7 @@ import { getPool, withTransaction } from "../../lib/db";
 import { computeRolling } from "../../lib/statsService";
 import { posImageUrl } from "../../lib/assetUrl";
 import { priceFromCatalog } from "../../lib/catalogPrices";
-import { taxOf } from "../../lib/tableSession";
+import { taxOf, lockSessionById, TABLE_TX } from "../../lib/tableSession";
 import { guestStatus } from "../http/qrApi";
 import { listOrders as listOrdersQuery } from "../../lib/billSearch";
 
@@ -185,8 +185,11 @@ export const handler = dispatch({
        that raced a settle landed AFTER it, rewriting the lines of a session
        whose bills had already been printed; without the status check a stale
        tab could do the same at leisure. */
+    // READ COMMITTED in the one lock order (lib/tableSession): the table, then
+    // the session. SERIALIZABLE made saves on unrelated tables conflict (QA-C9).
     return withTransaction(async (client) => {
-      const cur = await client.query("SELECT status FROM table_sessions WHERE id=$1 FOR UPDATE", [id]);
+      const locked = await lockSessionById(client, id);
+      const cur = { rowCount: locked ? 1 : 0, rows: locked ? [locked] : [] };
       if (!cur.rowCount) throw new HttpError(404, "not-found", "Table session not found");
       if (cur.rows[0].status !== "open") throw new HttpError(409, "failed-precondition", "This table has already been settled");
       /* Keep a line's waiter-order tag only when that order really is a waiter
@@ -200,7 +203,7 @@ export const handler = dispatch({
       await client.query("UPDATE table_sessions SET items=$2, customer_name=$3, customer_phone=$4, subtotal=$5, tax=$6, grand_total=$7 WHERE id=$1", [id, JSON.stringify(clean), String(body?.customer_name || "Walk-in").trim() || "Walk-in", String(body?.customer_phone || "-").trim() || "-", subtotal, tax, round2(subtotal + tax)]);
       const res = await client.query("SELECT * FROM table_sessions WHERE id=$1", [id]);
       return sessionRow(res.rows[0]);
-    });
+    }, TABLE_TX);
   },
 
   async listBills(body, event) {
