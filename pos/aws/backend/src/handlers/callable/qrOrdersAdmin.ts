@@ -18,7 +18,7 @@ import { withTransaction } from "../../lib/db";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
 import { assertCancellable, cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
-import { appendLinesToOpenSession, sessionTotals } from "../../lib/tableSession";
+import { appendLinesToOpenSession, sessionTotals, lockSessionById, TABLE_TX } from "../../lib/tableSession";
 import { cleanText } from "../../lib/cleanText";
 
 const OPERATIONAL = ["billing", "manager", "admin"] as const;
@@ -89,7 +89,7 @@ export const handler = dispatch({
       }
       const after = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref]);
       return { ref, ...after.rows[0] };
-    });
+    }, TABLE_TX);
     await broadcast("live_orders", { type: "qr_order.status", ref, status }).catch((e) => console.error("broadcast failed (non-fatal)", e));
     if (closedTicket) {
       await broadcast("kitchen", { type: "ticket.updated", ticket: { id: closedTicket, status: "CANCELLED" } }).catch((e) => console.error("broadcast failed (non-fatal)", e));
@@ -127,7 +127,7 @@ export const handler = dispatch({
         details: { order_no: o.order_no, table_no: o.table_no, waiter_uid: o.waiter_uid, from: "NEW", reason, grand_total: Number(o.grand_total) },
       });
       return { ref, status: "REJECTED", waiterUid: o.waiter_uid as string };
-    });
+    }, TABLE_TX);
     await broadcast("live_orders", { type: "qr_order.status", ref, status: "REJECTED" }).catch((e) => console.error("broadcast failed (non-fatal)", e));
     await notifyWaiter(out.waiterUid, "waiter_order.rejected", ref);
     return { ref: out.ref, status: out.status };
@@ -158,7 +158,7 @@ export const handler = dispatch({
       await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2, status='SERVED', updated_at=now() WHERE public_ref=$1", [ref, sessionId]);
       const after = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref]);
       return { ref, table_session_id: sessionId, ...after.rows[0] };
-    });
+    }, TABLE_TX);
   },
 });
 
@@ -172,7 +172,8 @@ export const handler = dispatch({
  * The session row is locked, so a settle racing this waits or wins cleanly.
  */
 async function takeOffTheBill(client: any, order: any): Promise<{ lines: number; amount: number }> {
-  const sess = (await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [order.table_session_id])).rows[0];
+  // The order is already locked; then the table, then the session (the one lock order).
+  const sess = order.table_session_id ? await lockSessionById(client, order.table_session_id) : null;
   if (!sess || sess.status !== "open") {
     throw new HttpError(409, "failed-precondition", "This order is already on a settled bill. A manager can void that bill.");
   }

@@ -13,6 +13,7 @@
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { round2, lineTaxPaise, toPaise } from "./money";
+import { HttpError } from "./authz";
 
 export const sumOf = (rows: any[], f: string) => round2(rows.reduce((s, r) => s + Number(r[f] || 0), 0));
 /** Per line, half-up in whole paise (T-12): the rule the orders on the bill
@@ -25,6 +26,38 @@ export function sessionTotals(items: any[]): { subtotal: number; tax: number; gr
   const tax = taxOf(items);
   return { subtotal, tax, grandTotal: round2(subtotal + tax) };
 }
+
+/*
+ * ONE LOCK ORDER for everything that touches a table's bill:
+ *     the order (qr_orders)  ->  the table (restaurant_tables)  ->  its session
+ * Accept, push-to-bill, cancel, open, save, settle and release all take them
+ * in this order, so two of them can only queue, never deadlock. They run at
+ * READ COMMITTED with these explicit row locks: each waits for the row, then
+ * reads its latest committed state - a session the winner just opened or
+ * settled is visible - instead of failing a SERIALIZABLE check and retrying.
+ */
+
+/** Lock a table row, then its open session (if any). Throws 404 if the table is gone. */
+export async function lockTableAndOpenSession(client: PoolClient, tableId: string) {
+  const t = await client.query("SELECT id FROM restaurant_tables WHERE id=$1 FOR UPDATE", [tableId]);
+  if (!t.rowCount) throw new HttpError(404, "not-found", "Table not found");
+  return client.query("SELECT * FROM table_sessions WHERE table_id=$1 AND status='open' LIMIT 1 FOR UPDATE", [tableId]);
+}
+
+/**
+ * Lock a session by id in the one lock order: its table first, then the
+ * session itself. Returns the session's latest row, or null if it is gone.
+ */
+export async function lockSessionById(client: PoolClient, sessionId: string): Promise<any | null> {
+  const peek = await client.query("SELECT table_id FROM table_sessions WHERE id=$1", [sessionId]);
+  if (!peek.rowCount) return null;
+  await client.query("SELECT id FROM restaurant_tables WHERE id=$1 FOR UPDATE", [peek.rows[0].table_id]);
+  const row = (await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [sessionId])).rows[0];
+  return row ?? null;
+}
+
+/** Isolation for every transaction above (see the lock order). */
+export const TABLE_TX = { isolation: "READ COMMITTED" as const };
 
 export interface SessionTarget {
   tableId: string;
@@ -40,7 +73,7 @@ export interface SessionTarget {
  * opened here.
  */
 export async function appendLinesToOpenSession(client: PoolClient, target: SessionTarget, lines: any[]): Promise<{ sessionId: string; opened: boolean }> {
-  const openSnap = await client.query("SELECT * FROM table_sessions WHERE table_id=$1 AND status='open' LIMIT 1 FOR UPDATE", [target.tableId]);
+  const openSnap = await lockTableAndOpenSession(client, target.tableId);
   if (!openSnap.rowCount) {
     const sessionId = "sess_" + randomUUID();
     const t = sessionTotals(lines);

@@ -21,7 +21,7 @@ import { dateKey } from "../../lib/money";
 import { auditInTx } from "../../lib/audit";
 import { withTransaction } from "../../lib/db";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
-import { appendLinesToOpenSession } from "../../lib/tableSession";
+import { appendLinesToOpenSession, TABLE_TX } from "../../lib/tableSession";
 
 interface TicketItem { name: string; kind: string; qty: number; note: string }
 
@@ -102,7 +102,10 @@ export const handler = dispatch({
         ? (order.status === "NEW" ? "ACCEPTED" : order.status)
         : (order.status === "CONFIRMED" ? "PREPARING" : order.status);
       return { ticket: ticketRow(ticketId, { source, source_id: id, ref, table_label: tableLabel, customer_name: customerName, items, status: "QUEUED", note: order.note ?? "", accepted_by_username: caller.username || null, ordered_by_username: isWaiter ? order.waiter_username ?? null : null, created_at: now }), created: true, orderStatus, waiterUid: isWaiter ? (order.waiter_uid as string) : null };
-    });
+      // READ COMMITTED with explicit locks, in the one lock order (lib/tableSession):
+      // the order row first (re-read after the lock: a ticket another accept just
+      // made is visible, so a repeat returns it), then the table, then its session.
+    }, TABLE_TX);
 
     // Ring the kitchen only for a ticket that is genuinely new. Accepting is
     // idempotent, and a cashier double-tapping "Accept" on a slow tablet must
