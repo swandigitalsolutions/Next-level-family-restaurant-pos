@@ -245,6 +245,9 @@ export class RealtimeClient {
 
       const channel = ALARM_FOR[event.type];
       if (channel && isNew) alarmEngine.ring(channel);
+      // A quiet status change (a cancel, a reject, an accept on another till)
+      // may have left nothing to answer on a channel that is still ringing.
+      else if (!channel && event.channel && event.channel !== "sync") void this.quietIfNothingWaits(event.channel);
 
       for (const listener of this.eventListeners) listener(event);
     };
@@ -405,6 +408,23 @@ export class RealtimeClient {
   onEvent(listener: EventListener): () => void {
     this.eventListeners.add(listener);
     return () => this.eventListeners.delete(listener);
+  }
+
+  /**
+   * FW-02: stop a ringing alarm once nothing is waiting on its channel. The
+   * repeat loop rang every 20 s until a local tap, so a cancel by the waiter or
+   * a reject on another till left reception ringing for an empty board. Asks
+   * the server only while that alarm is actually ringing.
+   */
+  private async quietIfNothingWaits(channel: ServerChannel): Promise<void> {
+    const alarm = ALARM_FOR_CHANNEL[channel];
+    if (!alarm || !alarmEngine.isRinging(alarm)) return;
+    try {
+      const waiting = await this.fetchPending(channel);
+      if (waiting.length === 0) alarmEngine.acknowledge(alarm);
+    } catch {
+      /* Unreachable server: keep ringing; the next frame or resync tries again. */
+    }
   }
 
   onState(listener: StateListener): () => void {

@@ -232,6 +232,11 @@ export class AlarmEngine {
     }, intervalSeconds * 1000);
   }
 
+  /** Is this channel ringing and not yet acknowledged? */
+  isRinging(channel: AlarmChannel): boolean {
+    return this.pending.has(channel);
+  }
+
   /** The staff member has seen it. Stop ringing this channel. */
   acknowledge(channel: AlarmChannel): void {
     const entry = this.pending.get(channel);
