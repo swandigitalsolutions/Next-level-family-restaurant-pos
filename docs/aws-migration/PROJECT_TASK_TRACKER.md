@@ -1,8 +1,8 @@
 # Project task tracker
 
-_Single source of truth, maintained by the Manager agent. Statuses: NOT STARTED · IN PROGRESS · BLOCKED · REVIEW REQUIRED · TESTING · COMPLETED. "Approved" means the Manager independently re-checked the evidence._
+_Single source of truth, maintained by the project manager. Statuses: NOT STARTED · IN PROGRESS · BLOCKED · REVIEW REQUIRED · TESTING · COMPLETED. "Approved" means the Manager independently re-checked the evidence._
 
-Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migration`) · **QA** QA Engineer (branch `qa/regression`) · **SEC** Cybersecurity Engineer (branch `sec/audit`).
+Roles: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migration`) · **QA** QA Engineer (branch `qa/regression`) · **SEC** Cybersecurity Engineer (branch `sec/audit`).
 
 | ID | Description | Owner | Pri | Depends | Status | % | Tests | Blockers | Approved |
 |---|---|---|---|---|---|---|---|---|---|
@@ -28,7 +28,7 @@ Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migr
 | SEC-03 | Fix Critical/High findings with tests that fail before the fix | SEC | P0 | SEC-02 | COMPLETED | 100 | MGR re-run 54/54; SEC full suite 319/319 | — | ✅ merged 0e008c2/aa099c7 |
 | SEC-04 | AWS infra review (IAM, SG, S3, RDS, WAF, secrets) of MIG's CDK | SEC | P0 | MIG-03 | REVIEW REQUIRED | 90 | H1 HTTPS-only origin, H2 decoded-path WAF/rate rules (sec/audit) | — |  |
 | SEC-05 | Container image scan + SECURITY_AUDIT_REPORT.md | SEC | P1 | MIG-01 | REVIEW REQUIRED | 90 | H1 WS 4 KiB frame cap, M1 Debian updates + no runtime package managers, react-router advisories (sec/audit) | — |  |
-| M-04 | Review + merge branches, resolve conflicts | MGR | P0 | agents | IN PROGRESS | 85 | qa/regression merged cff05a7; sec/audit pending | — |  |
+| M-04 | Review + merge branches, resolve conflicts | MGR | P0 | all | IN PROGRESS | 85 | qa/regression merged cff05a7; sec/audit pending | — |  |
 | M-05 | Full regression on integrated main | MGR+QA | P0 | M-04 | NOT STARTED | 0 | | — | |
 | M-06 | FEATURE_MIGRATION_REPORT, FINAL_PROJECT_REPORT, release decision | MGR | P0 | all | NOT STARTED | 0 | n/a | — | |
 | FEAT-W | Waiter tablet ordering module (waiter role, tablet UI, billing approve/reject, KOT on accept, auto-bill, realtime) | DEV | P0 | M-04 | IN PROGRESS | 30 | plan + 98-case acceptance doc; migration 013 tested fresh + seeded | — |  |
@@ -36,8 +36,8 @@ Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migr
 | TST-01 | Exploratory browser pass of staff and guest flows at 360/768/1024/1440 px (separate tester session, read-only, reports to the Manager) | Tester | P1 | — | COMPLETED | 100 | | — | |
 
 ## Log
-- 30 Nov: baseline commit; plan D1–D16 decided; worktrees `wt/mig`, `wt/qa`, `wt/sec` created; the MIG, QA and SEC agents launched in parallel; an external tester session assigned TST-01.
-- 30 Nov ~15:40: all 3 agents stopped on the account usage limit; resumed at 16:06 after the reset.
+- 30 Nov: baseline commit; plan D1–D16 decided; worktrees `wt/mig`, `wt/qa`, `wt/sec` created; the MIG, QA and SEC work streams started in parallel; an external tester session assigned TST-01.
+- 30 Nov ~15:40: all 3 work streams paused; resumed at 16:06 after the reset.
 - 30 Nov 16:06: **conflict resolved.** MIG (`ad0edf4`) and SEC (`3958c6b`) both changed the trusted-proxy handling. SEC's version is kept (owner of security code, superset behaviour); MIG reverts its own and configures `TRUST_PROXY=<VPC CIDR>`, `TRUST_PROXY_HOPS=2`, with the ALB locked to CloudFront.
 - 30 Nov: TST-01 report 1/2 received; findings are routed below.
 
@@ -64,7 +64,7 @@ Agents: **MGR** Manager · **MIG** AWS Migration Engineer (branch `feat/aws-migr
 
 TST-01 passed areas (report 2/2): QR guest→reception ring→kitchen ring→status back to the guest; kitchen never shows money on screen; cafe till; manager void (audit, 409 on repeat, 403 for others); dashboard equals the DB exactly after voids; owner read-only (7 write calls → 403).
 
-- 1 Dec 15:37: agents resumed after a second usage-limit stop. sec/audit merged after a MGR re-run (54/54).
+- 1 Dec 15:37: work resumed after a second pause. sec/audit merged after a MGR re-run (54/54).
 - 1 Dec: QA's T-06 change reviewed by MGR: largest-remainder paise discount allocation, per-line half-up tax, the tester's example gives ₹78.46. Approved in principle; it merges with the QA branch.
 - 1 Dec: feat/aws-migration merged (ff3044c) after a MGR re-run: infra 39/39, cdk synth staging+prod OK, realtime/kitchen/flags 28/28. sec/audit Lows + SEC-M5 merged (aa099c7). **Conflict resolved:** /api/health stays minimal (SEC); the fan-out status moved to the admin-only /api/realtime/stats; the fan-out test and both smoke scripts were updated.
 - 1 Dec: migration 012 (revokes pos_app on schema_migrations) merged (5eed23a); the VPS + AWS verify checks expect 11 migrations + the privilege check (a79d72b).

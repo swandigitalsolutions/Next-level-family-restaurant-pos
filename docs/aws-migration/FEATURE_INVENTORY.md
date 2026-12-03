@@ -1,6 +1,6 @@
 # Feature inventory: Next Level Family Restaurant POS
 
-_Owner: QA agent. Built 30 Nov 2026 from the **source**, not from earlier documents:
+_Owner: QA. Built 30 Nov 2026 from the **source**, not from earlier documents:
 the routes in `pos/aws/backend/src/server/index.ts`, the callable handlers in
 `src/handlers/callable/*.ts` and `src/handlers/http/*.ts`, the role lists in
 `src/lib/config.ts`, the web routes in `pos/web/src/App.tsx`, the screens in
@@ -32,7 +32,7 @@ the routes in `pos/aws/backend/src/server/index.ts`, the callable handlers in
 | ID | Feature | Roles | Endpoint(s) | Screen | Existing coverage | AWS migration impact | Test status |
 |---|---|---|---|---|---|---|---|
 | F-01 | Staff sign-in (Werkzeug scrypt/pbkdf2 hashes in Postgres, 12-hour JWT) | any staff | `POST /api/auth/login` | `/login` (Login.tsx) | B:server-e2e, staff-lifecycle; W:Screens "login"; E:login ×4 | `JWT_SECRET` from Secrets Manager. It must be **the same value on every task**, or a session signed by one task fails on the other | Pass |
-| F-02 | Account lockout and sign-in rate limits (per person, per address, spraying ceiling) | public | `POST /api/auth/login` | `/login` | B:login-guard (13), security-server, scalability | Lockout state is in Postgres (`auth_throttle`), so it is shared across tasks. The **address** comes from `X-Forwarded-For`: behind CloudFront + ALB this needs `TRUST_PROXY` hops set correctly (Security agent owns this). The per-minute route limits live **in memory per task**, so 2 tasks double the ceiling | Pass (locally, 1 hop) |
+| F-02 | Account lockout and sign-in rate limits (per person, per address, spraying ceiling) | public | `POST /api/auth/login` | `/login` | B:login-guard (13), security-server, scalability | Lockout state is in Postgres (`auth_throttle`), so it is shared across tasks. The **address** comes from `X-Forwarded-For`: behind CloudFront + ALB this needs `TRUST_PROXY` hops set correctly (owned by the security review). The per-minute route limits live **in memory per task**, so 2 tasks double the ceiling | Pass (locally, 1 hop) |
 | F-03 | Session check / who am I | any staff | `GET /api/auth/me` | app shell | B:server-e2e; E:session ×2 | None | Pass |
 | F-04 | Server-side sign-out (revokes every older token) | any staff | `POST /api/auth/logout` | shell menu | B:security-server; E:logout | None (cut-off stored in Postgres) | Pass |
 | F-05 | Role read fresh from Postgres on every request (promotion/deactivation takes effect on the next tap) | any staff | all callables | — | B:staff-lifecycle, server-e2e, customer-journey; Q:QA-R5 | None | Pass |

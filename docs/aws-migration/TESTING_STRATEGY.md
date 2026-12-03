@@ -1,6 +1,6 @@
 # Testing strategy: AWS migration
 
-_Owner: QA agent, 30 Nov 2026. Companion to `FEATURE_INVENTORY.md` (what exists)
+_Owner: QA, 30 Nov 2026. Companion to `FEATURE_INVENTORY.md` (what exists)
 and `QA_TEST_REPORT.md` (what was run and what it found)._
 
 The migration changes **where** the POS runs, not what it does. So the
@@ -140,5 +140,5 @@ Run against the **same image tag** that will be pushed to ECR, locally, before a
 
 No AWS credentials on this machine: stage 3 cannot be run here. Razorpay live
 keys, the restaurant's printers and Wi-Fi, and a domain are also unavailable.
-Stages 1 and 2 (except the image itself, which the Migration agent is building)
+Stages 1 and 2 (except the image itself, which the migration work is building)
 are fully runnable locally.

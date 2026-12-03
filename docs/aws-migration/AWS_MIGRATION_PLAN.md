@@ -1,6 +1,6 @@
 # AWS migration plan: Next Level Family Restaurant POS
 
-_Owner: Manager agent. Started 30 Nov 2026. Region: **ap-south-1 (Mumbai)**._
+_Owner: project manager. Started 30 Nov 2026. Region: **ap-south-1 (Mumbai)**._
 
 ## 1. What is being migrated (from discovery)
 

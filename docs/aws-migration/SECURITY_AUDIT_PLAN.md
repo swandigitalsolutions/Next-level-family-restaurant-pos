@@ -1,6 +1,6 @@
 # Security audit plan: Next Level Family Restaurant POS (AWS migration)
 
-_Owner: Agent 4 (Cybersecurity Engineer). Branch `sec/audit`. Started 30 Nov 2026._
+_Owner: Security engineer. Branch `sec/audit`. Started 30 Nov 2026._
 _Results are in [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md)._
 
 ## 1. Scope
@@ -67,7 +67,7 @@ rule-pack downloads for semgrep.
 | 16 | CSP and headers | Every HTML response, HSTS, cache control on `/api` | `server/security.ts`; live headers |
 | 17 | CORS | No `Access-Control-*` headers; preflight behaviour | Live requests |
 | 18 | Error leakage | No SQL or stack in 4xx/5xx bodies | `installErrorHandler`, handler catch blocks |
-| 19 | WebSocket | Handshake auth, sign-out sweep, per-role channels, token in logs | `/ws` route, `wsHub.ts` (review only, owned by the Migration agent) |
+| 19 | WebSocket | Handshake auth, sign-out sweep, per-role channels, token in logs | `/ws` route, `wsHub.ts` (review only, owned by the migration work) |
 | 20 | `TRUST_PROXY` behind CloudFront + ALB | Which hop becomes `req.ip`; X-Forwarded-For spoofing against the rate limits and the login guard | `trustProxySetting`, Fastify `trustProxy` semantics, tests that simulate the AWS chain |
 | 21 | Logs | Injection, tokens and PII in logs | `logSafeRequest`, `console.*` calls |
 | 22 | SQL | Any query built by string concatenation with input | grep for template literals in `query(` |
@@ -88,6 +88,6 @@ rule-pack downloads for semgrep.
   No other container or port is touched. Both are removed at the end.
 - No real secret is printed. Test secrets are random and kept in the
   scratchpad, outside the repository.
-- Files changed only within this agent's ownership (see the task brief).
+- Files changed only within this role's ownership (see the task brief).
   `src/server/wsHub.ts` and `src/lib/broadcastClient.ts` are reported on, not
   edited.

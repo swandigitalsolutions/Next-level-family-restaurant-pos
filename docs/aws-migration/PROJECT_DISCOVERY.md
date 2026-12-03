@@ -1,6 +1,6 @@
 # Project discovery
 
-_Manager agent, 30 Nov 2026. Read from the source, not assumed._
+_Project manager, 30 Nov 2026. Read from the source, not assumed._
 
 ## Repository
 
@@ -46,8 +46,8 @@ browsers (tills, tablets, kitchen screen)     guests' phones (QR)
 1. **Nothing is in production.** There's no live database to move, so the cutover is a first load plus verified dump/restore tooling for later.
 2. The app is **same-origin by design** (server-set CSP, guest URL routes, WebSocket), so it's served from one origin behind CloudFront (plan D2).
 3. **Single-instance assumptions** (WebSocket hub, uploads on local disk) must be resolved before running 2 tasks (D4, D5).
-4. The existing audit claims no open Critical/High security issues. That claim is being **independently re-verified** by the Security agent, not trusted.
-5. Dormant Cognito/API Gateway code is still imported. It's left in place unless the Security agent shows it is reachable and dangerous.
+4. The existing audit claims no open Critical/High security issues. That claim is being **independently re-verified** by the security review, not trusted.
+5. Dormant Cognito/API Gateway code is still imported. It's left in place unless the security review shows it is reachable and dangerous.
 6. Local tooling: Docker 29 and Node 24 are present. **No AWS CLI and no AWS credentials**, so a live deployment is externally blocked.
 
 Detailed inventories: [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) (QA), [API_INVENTORY.md](API_INVENTORY.md) and [DATABASE_SCHEMA_AUDIT.md](DATABASE_SCHEMA_AUDIT.md) (Migration), [SECURITY_AUDIT_PLAN.md](SECURITY_AUDIT_PLAN.md) (Security), [TESTING_STRATEGY.md](TESTING_STRATEGY.md) (QA). The current architecture in full: [../audit/PROJECT_ARCHITECTURE.md](../audit/PROJECT_ARCHITECTURE.md). The target: [AWS_MIGRATION_PLAN.md](AWS_MIGRATION_PLAN.md).

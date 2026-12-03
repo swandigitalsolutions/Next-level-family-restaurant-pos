@@ -1,6 +1,6 @@
 # Security audit report: Next Level Family Restaurant POS (AWS migration)
 
-_Agent 4 (Cybersecurity Engineer), branch `sec/audit`, 30 Nov 2026. Plan and
+_Security engineer, branch `sec/audit`, 30 Nov 2026. Plan and
 method: [SECURITY_AUDIT_PLAN.md](SECURITY_AUDIT_PLAN.md). All testing was
 local: PostgreSQL 16 in container `sec-pg`, the server on `127.0.0.1:18434`,
 the app connected as `pos_app`. No external system was touched._
@@ -85,7 +85,7 @@ query string**, so live staff tokens would land in S3. Browsers cannot set an
 query strings for `/ws` (CloudFront logging v2 without `cs-uri-query`, or no
 access logging on that behaviour; ALB access logs either off or treated as
 secret, short retention). App change (pass the token in `Sec-WebSocket-Protocol` or as the first
-message): assigned to the Security agent, to start after the Migration agent's
+message): assigned to the security review, to start after the migration work's
 realtime changes are merged (Manager decision, 30 Nov). Until then the
 infrastructure keeps query strings out of the CloudFront and ALB logs.
 

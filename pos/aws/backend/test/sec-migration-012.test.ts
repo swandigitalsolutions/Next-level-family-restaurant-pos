@@ -1,6 +1,6 @@
 /**
  * Migration 012: pos_app has no privilege on schema_migrations (finding from
- * the Migration agent, Manager decision 1 Dec 2026).
+ * migration work, project-manager decision 1 Dec 2026).
  *
  * migrate.sh and deploy/aws/ops/migrate.mjs create schema_migrations BEFORE
  * they run 002_privileges.sql, whose blanket GRANT then handed pos_app
