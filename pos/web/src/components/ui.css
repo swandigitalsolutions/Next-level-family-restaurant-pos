@@ -531,3 +531,7 @@ textarea.ui-input {
 .qr-code svg { width: 100%; height: 100%; display: block; }
 .qr-placeholder { background: var(--surface-dim); border-radius: var(--r-sm); }
 .qr-fallback { font-size: .78rem; color: var(--text-soft); word-break: break-all; }
+
+/* Field: the label wraps only its text and the control; the hint or error
+   sits after it (see Field). display: contents keeps the old column layout. */
+.ui-field-wrap { display: contents; }
