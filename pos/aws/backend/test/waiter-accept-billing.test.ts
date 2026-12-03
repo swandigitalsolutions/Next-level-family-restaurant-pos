@@ -391,3 +391,26 @@ test("security L5: a table bill opened by a waiter order is for a Walk-in, never
   // The order keeps the waiter's name: the board and the KOT show it as "Waiter: ...".
   assert.equal((await orderRow(ref)).customer_name, "Ravi Kumar");
 });
+
+test("W-AB-22: a failure AFTER the KOT is written (the bill append fails) undoes the KOT too; a retry then succeeds", async () => {
+  // A bill is already open on the table, so accept writes the KOT first and then
+  // UPDATEs the session; make that UPDATE fail.
+  const first = await place(w1, t8, [{ id: tikka, qty: 1 }]);
+  assert.equal((await accept(first)).status, 200);
+  const ref = await place(w1, t8, [{ id: roll, qty: 1 }]);
+  await pool.query(`CREATE OR REPLACE FUNCTION waiter_test_fail_upd() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'bill append refused'; END $$`);
+  await pool.query("CREATE TRIGGER waiter_test_fail_upd BEFORE UPDATE ON table_sessions FOR EACH ROW EXECUTE FUNCTION waiter_test_fail_upd()");
+  try {
+    assert.equal((await accept(ref)).status, 500);
+  } finally {
+    await pool.query("DROP TRIGGER waiter_test_fail_upd ON table_sessions");
+    await pool.query("DROP FUNCTION waiter_test_fail_upd()");
+  }
+  assert.equal((await tickets(ref)).length, 0, "the KOT written before the failure is gone");
+  const o = await orderRow(ref);
+  assert.deepEqual([o.status, o.pushed_to_bill, o.kitchen_ticket_id], ["NEW", false, null]);
+  assert.deepEqual((await openSession(t8))[0].items.map((l: any) => l.src.ref), [first], "the bill is untouched");
+  assert.equal((await accept(ref)).status, 200, "a retry succeeds");
+  assert.equal((await tickets(ref)).length, 1);
+  assert.deepEqual((await openSession(t8))[0].items.map((l: any) => l.src.ref), [first, ref]);
+});
