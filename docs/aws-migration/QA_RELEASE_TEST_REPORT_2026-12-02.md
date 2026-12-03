@@ -1,6 +1,6 @@
 # QA test report: Next Level Family Restaurant POS
 
-_Tester (session next-level-family-restaurant-pos-main-11), tasks QA-01, QA-04
+_Tester, tasks QA-01, QA-04
 and QA-05. Run on 2 Dec 2026 against `main` @ `e91e46a`, then re-run against
 `main` @ `cff05a7` after the `qa/regression` merge (section 8). No application
 code was changed. All testing was local: no external system was touched._
@@ -61,7 +61,7 @@ across two replicas.
   - `REALTIME_FANOUT=pg`;
   - fresh random secrets, written by `deploy/aws/local/up.sh` and never printed.
   The only change to the compose file was the ports, moved from 18081/18082
-  because another agent's stack already held them.
+  because another team member's stack already held them.
 - **Test data, seeded through the API:**
   - the README development accounts, with `cook1234` and `cafe1234`;
   - a deactivated account, `gone`;
@@ -276,7 +276,7 @@ The voided ₹100 card bills are correctly left out.
 ## 7. Evidence files
 
 All are under
-`C:\Users\dell\AppData\Local\Temp\claude\d27a46d9ab5e8d43\5c5ab89a-c444-4b6a-b9b5-e237d09a89ec\scratchpad\qa\`.
+the tester's local evidence folder (`qa`).
 
 | What | Files |
 |---|---|
@@ -342,7 +342,7 @@ test stack.
 ### 8.4 Evidence
 
 Everything is under
-`C:\Users\dell\AppData\Local\Temp\claude\d27a46d9ab5e8d43\5c5ab89a-c444-4b6a-b9b5-e237d09a89ec\scratchpad\qa2\`:
+the tester's local evidence folder (`qa2`):
 
 | What | Files |
 |---|---|
@@ -417,7 +417,7 @@ says "no package managers", while apt and dpkg remain (9.1).
 ### 9.5 Evidence
 
 Everything is under
-`C:\Users\dell\AppData\Local\Temp\claude\d27a46d9ab5e8d43\5c5ab89a-c444-4b6a-b9b5-e237d09a89ec\scratchpad\qa3\`:
+the tester's local evidence folder (`qa3`):
 
 | What | Files |
 |---|---|

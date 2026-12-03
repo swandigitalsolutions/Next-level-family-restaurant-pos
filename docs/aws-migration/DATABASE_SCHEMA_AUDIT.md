@@ -56,7 +56,7 @@ All referencing columns used in joins are indexed (008 added the two missing ses
 
 ## Findings
 
-1. **`pos_app` can modify `schema_migrations`** (it exists before 002 grants ALL TABLES; identical on the VPS kit). Low risk (the app never touches it) but it is the migration ledger. Recommendation: a new migration `REVOKE ALL ON schema_migrations FROM pos_app` applied to every environment (not done here to keep VPS/AWS parity and because migrations are not owned by this agent).
+1. **`pos_app` can modify `schema_migrations`** (it exists before 002 grants ALL TABLES; identical on the VPS kit). Low risk (the app never touches it) but it is the migration ledger. Recommendation: a new migration `REVOKE ALL ON schema_migrations FROM pos_app` applied to every environment (not done here to keep VPS/AWS parity and because migrations are not owned by this review).
 2. `ws_connections` is dead on this server (in-process hub + pg fan-out replace it). Harmless; drop only in a later cleanup migration.
 3. Money: `bills`/`catalog`/`qr_orders`/`bill_voids` use numeric(10,2) rupees; `website_*` use integer paise. `db-verify` sums both in paise exactly (`round(x*100)`).
 4. `REALTIME_FANOUT=pg` needs no schema: `LISTEN/NOTIFY` requires no privilege, and no table was added.

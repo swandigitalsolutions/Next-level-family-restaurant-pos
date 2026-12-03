@@ -1,6 +1,6 @@
 # QA test report: AWS migration (pre-migration baseline and regression)
 
-_QA agent, 30 Nov 2026, branch `qa/regression`. Every number here was **executed
+_QA, 30 Nov 2026, branch `qa/regression`. Every number here was **executed
 in this run**; nothing is copied from `docs/audit/*`. Laptop: Windows 11, Docker
 Desktop, Node 24.13.1 (system), PostgreSQL 16 in container `qa-pg`
 (127.0.0.1:55433, random local passwords), Playwright 1.63 with its own Chromium
@@ -23,7 +23,7 @@ Desktop, Node 24.13.1 (system), PostgreSQL 16 in container `qa-pg`
 Node: the web package declares `^22.22.2 || >=24.15.0`, but vitest ran cleanly on
 24.13.1, so no portable Node download was needed.
 
-**Not run**: stage 2 (container image: not yet delivered by the Migration agent)
+**Not run**: stage 2 (container image: not yet delivered by the migration work)
 and stage 3 (no AWS credentials). See `TESTING_STRATEGY.md`.
 
 ## 2. Defects
@@ -142,7 +142,7 @@ Evidence for all backend rows: `node --require ts-node/register --test --test-re
   catalog zero price accepted (`stored 0`: a free item is allowed); the photo
   button's accessible name is its whole wrapping label; opening a table "to look"
   occupies it (now releasable, F-14).
-- **Not run**: the container image (stage 2, pending the Migration agent);
+- **Not run**: the container image (stage 2, pending the migration work);
   anything on AWS (stage 3, no credentials); real printers, Pi hardware,
   Razorpay live keys.
 
