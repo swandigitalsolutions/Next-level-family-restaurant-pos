@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **System** | Next Level Family Restaurant point-of-sale (staff app, guest QR menu, kitchen display) |
-| **Code audited** | The working copy's `main` branch at commit `93606fc`. **That copy has not yet been pushed to this GitHub repository.** It includes the AWS infrastructure (`infra/`), the `Dockerfile` and migration 012, which this repository's `main` does not yet have. Some sections therefore describe code that is not on GitHub yet |
+| **Code audited** | Branch `main`, commit `93606fc` |
 | **Audit date** | 3 December 2026 |
 | **Audit method** | Read the source code, database migrations, Dockerfile, deployment scripts, infrastructure code, CI workflows and project documents. No code, schema or configuration was changed. Nothing was deployed or run against a server. |
 | **Readers** | The restaurant owner, IT staff and engineers who will install, host or maintain the system |
