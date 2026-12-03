@@ -237,7 +237,11 @@ test("W-CN: the owner cancels a NEW order; audited; billing is told without a ri
   assert.equal((await pool.query("SELECT status FROM qr_orders WHERE public_ref=$1", [o.body.ref])).rows[0].status, "CANCELLED");
   const a = (await pool.query("SELECT actor_role, details FROM audit_log WHERE action='waiter_order.cancel'")).rows;
   assert.equal(a.length, 1); assert.equal(a[0].actor_role, "waiter");
-  assert.deepEqual(frames, [{ channel: "live_orders", payload: { type: "qr_order.status", ref: o.body.ref, status: "CANCELLED" } }]);
+  assert.deepEqual(frames, [
+    { channel: "live_orders", payload: { type: "qr_order.status", ref: o.body.ref, status: "CANCELLED" } },
+    // and the same waiter's other tablets update (as for a new order, FW-03)
+    { channel: "waiter", payload: { type: "waiter_order.cancelled", ref: o.body.ref, to: w1.uid } },
+  ]);
 });
 
 test("W-CN: another waiter cannot cancel it (404, says nothing); a non-NEW order cannot be cancelled (409)", async () => {
