@@ -90,8 +90,10 @@ export const handler = dispatch({
       let sessionId: string | null = null;
       if (isWaiter) {
         const tagged = (order.items || []).map((l: any) => ({ ...l, src: { kind: "qr", ref: id } }));
+        // The guest is a walk-in: the waiter's name is on the order (and the
+        // KOT), never on the bill a session prints (security L5).
         sessionId = (await appendLinesToOpenSession(client,
-          { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: order.customer_name || "Walk-in", openedByUid: caller.uid },
+          { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: "Walk-in", openedByUid: caller.uid },
           tagged)).sessionId;
         await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2 WHERE public_ref=$1", [id, sessionId]);
       }
