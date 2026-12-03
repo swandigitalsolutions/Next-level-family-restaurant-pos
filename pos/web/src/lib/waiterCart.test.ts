@@ -89,3 +89,31 @@ describe("a draft survives a reload or a lost reply (W-AB-12)", () => {
     expect(loadDraft("u_a", "tbl_5").lines).toEqual([]);
   });
 });
+
+/* Security L1: invisible characters can disguise a note or a reason (a
+   right-to-left override turns "less spicy" into something else on screen). */
+describe("invisible characters", () => {
+  test("bidi controls, zero-width characters and the BOM are stripped from notes and reasons", async () => {
+    const { cleanNote } = await import("./waiterCart");
+    const sneaky = "less\u200B spicy\u202E\u2066 x\uFEFF\u200F\u2069\u2060";
+    expect(cleanNote(sneaky, 140)).toBe("less spicy x");
+    expect(reasonError("\u200B\u202E\uFEFF")).toMatch(/required/i);
+  });
+});
+
+/* Security L4: tablets are shared between shifts. Signing out leaves no
+   cart, note or retry key behind for the next person. */
+describe("signing out", () => {
+  test("clears every waiter draft and nothing else", async () => {
+    const { logout } = await import("./api");
+    localStorage.setItem("nlfr.session.token", "tok");
+    saveDraft("u_a", "tbl_1", { ...loadDraft("u_a", "tbl_1"), note: "window" });
+    saveDraft("u_b", "tbl_2", loadDraft("u_b", "tbl_2"));
+    localStorage.setItem("nlfr.theme", "dark");
+    globalThis.fetch = (async () => new Response("{}")) as typeof fetch;
+    logout();
+    const left = Object.keys(localStorage);
+    expect(left.filter((k) => k.startsWith("nlfr:waiter-draft:"))).toEqual([]);
+    expect(localStorage.getItem("nlfr.theme")).toBe("dark");
+  });
+});
