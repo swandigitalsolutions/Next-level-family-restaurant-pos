@@ -39,6 +39,11 @@ const TONE: Record<QrStatus, PillTone> = {
 };
 
 type Source = "all" | "waiter" | "guest";
+const SUBTITLE: Record<Source, string> = {
+  all: "Guest QR and waiter orders waiting for the kitchen.",
+  waiter: "Orders waiters took at the table on their tablets.",
+  guest: "Orders guests placed by scanning the code on their table.",
+};
 const isWaiter = (o: QrOrder) => o.origin === "waiter";
 
 /** A reject or cancel that needs a reason (FEAT-W). */
@@ -129,7 +134,7 @@ export function QrOrdersScreen() {
     <div className="board">
       <header className="board-head">
         <h1>QR orders</h1>
-        <p>Orders guests placed by scanning the code on their table.</p>
+        <p>{SUBTITLE[source]}</p>
       </header>
 
       {alarm.settings.muted && (
@@ -187,7 +192,7 @@ export function QrOrdersScreen() {
                 </div>
 
                 {isWaiter(order) ? (
-                  <p className="board-customer">Waiter: {order.waiter_username ?? order.customer_name}</p>
+                  <p className="board-customer">Waiter: {order.customer_name || order.waiter_username}</p>
                 ) : (
                   order.customer_name && <p className="board-customer">{order.customer_name}</p>
                 )}

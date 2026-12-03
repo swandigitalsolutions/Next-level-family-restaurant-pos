@@ -178,7 +178,8 @@ describe("waiter orders on the board", () => {
   test("a waiter order names the waiter and shows the line note; the Waiter orders view lists only those", async () => {
     callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [order(), waiterOrder()] } });
     renderScreen(<QrOrdersScreen />);
-    expect(await screen.findByText("Waiter: waiter1")).toBeInTheDocument();
+    // The full name the waiter is known by, not the login (N1).
+    expect(await screen.findByText("Waiter: Waiter One")).toBeInTheDocument();
     expect(screen.getByText(/less spicy/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: /Waiter orders/ }));
     expect(screen.queryByText("QR-000001")).not.toBeInTheDocument();

@@ -130,11 +130,11 @@ describe("waiter tickets", () => {
   test("show who took the order, and its line notes, still without money", async () => {
     callable.fn = makeCallable({
       "queries.listKitchenTickets": {
-        tickets: [ticket({ id: "kt_w", ordered_by: "waiter1", items: [{ name: "Chicken Tikka", kind: "food", qty: 2, note: "less spicy" }] })],
+        tickets: [ticket({ id: "kt_w", ordered_by: "waiter1", customer_name: "Ravi Kumar", items: [{ name: "Chicken Tikka", kind: "food", qty: 2, note: "less spicy" }] })],
       },
     });
     renderScreen(<KitchenScreen />);
-    expect(await screen.findByText("Waiter: waiter1")).toBeInTheDocument();
+    expect(await screen.findByText("Waiter: Ravi Kumar")).toBeInTheDocument(); // full name (N1)
     expect(screen.getByText("less spicy")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/₹|price|total/i);
   });
