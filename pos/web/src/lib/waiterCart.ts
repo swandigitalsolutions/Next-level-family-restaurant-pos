@@ -32,10 +32,15 @@ export interface CartLine {
 }
 export type Cart = CartLine[];
 
-/** Control characters out, whitespace collapsed, trimmed, capped. */
+/** Invisible characters that can disguise text: zero-width spaces and joiners,
+ * direction marks and overrides/isolates, word joiner, BOM (security L1). */
+const INVISIBLE = /[​-‏‪-‮⁠-⁩﻿]/g;
+
+/** Invisible characters removed, control characters out, whitespace
+ * collapsed, trimmed, capped. The server applies the same rule. */
 export function cleanNote(raw: string, max: number): string {
   // eslint-disable-next-line no-control-regex
-  return raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return raw.replace(INVISIBLE, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 export function addItem(cart: Cart, item: WaiterMenuItem): Cart {
@@ -118,5 +123,14 @@ export function clearDraft(uid: string, tableId: string): void {
     localStorage.removeItem(keyFor(uid, tableId));
   } catch {
     /* nothing to clear */
+  }
+}
+
+/** Remove every waiter draft on this device (sign-out on a shared tablet). */
+export function clearAllDrafts(): void {
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith("nlfr:waiter-draft:")) localStorage.removeItem(k);
+  } catch {
+    /* storage unavailable: nothing was kept */
   }
 }
