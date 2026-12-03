@@ -20,7 +20,7 @@ import { WAITER_ROLES, WAITER_SUPPORT_ROLES, MAX_QR_LINES, MAX_WAITER_ORDER_NOTE
 import { dateKey } from "../../lib/money";
 import { getPool, withTransaction } from "../../lib/db";
 import { peekCounter, commitCounter } from "../../lib/counters";
-import { broadcast } from "../../lib/broadcastClient";
+import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
 import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
 import { waiterDisplayStatus } from "../../lib/waiterStatus";
@@ -158,6 +158,9 @@ async function placeOrder(caller: Caller, input: NewOrder): Promise<Record<strin
     throw new HttpError(409, "already-exists", "This order was already sent. Check My orders.");
   }
   await broadcast("live_orders", { type: "qr_order.created", ref: publicRef }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+  // The same waiter's other tablets refetch their orders (FW-03). Only a
+  // genuinely new order: a retry returned above and tells no one.
+  await notifyWaiter(caller.uid, "waiter_order.created", publicRef);
   const row = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1", [publicRef])).rows[0];
   return waiterOrderView(row);
 }
