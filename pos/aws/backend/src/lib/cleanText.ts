@@ -3,7 +3,9 @@ import { HttpError } from "./authz";
 /** Invisible characters that can disguise text on screen: zero-width spaces
  * and joiners, direction marks, bidi embeddings/overrides/isolates, the word
  * joiner and the BOM (security L1). Written as escapes so it stays reviewable;
- * the web's lib/waiterCart uses the same class. */
+ * the web's lib/waiterCart uses the same class.
+ * For .replace() ONLY: it is a /g regex, so .test() would carry lastIndex
+ * from one call to the next and alternate between true and false. */
 export const INVISIBLE_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 
 /** Free text from a till or tablet (a note, a reason): invisible characters

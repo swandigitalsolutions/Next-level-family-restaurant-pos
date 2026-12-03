@@ -173,7 +173,9 @@ export const handler = dispatch({
     const [tables, open, pending, mine] = await Promise.all([
       pool.query("SELECT id, table_no, seats FROM restaurant_tables ORDER BY table_no LIMIT 500"),
       pool.query("SELECT table_id FROM table_sessions WHERE status='open'"),
-      pool.query("SELECT DISTINCT table_id FROM qr_orders WHERE status='NEW'"),
+      // Today's pending orders only: a NEW order left from another day must not
+      // mark a table pending for ever, nor make this a scan of history (L6).
+      pool.query("SELECT DISTINCT table_id FROM qr_orders WHERE status='NEW' AND date_key=$1", [today]),
       pool.query("SELECT * FROM qr_orders WHERE waiter_uid=$1 AND date_key=$2 ORDER BY created_at", [caller.uid, today]),
     ]);
     const openSet = new Set(open.rows.map((r) => r.table_id));
@@ -184,6 +186,9 @@ export const handler = dispatch({
       list.push({ ref: o.public_ref, order_no: o.order_no, display_status: waiterDisplayStatus(o) });
       myByTable.set(o.table_id, list);
     }
+    // Natural order, as the floor is numbered: T1, T2 ... T10 (N4).
+    const natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+    tables.rows.sort((a, b) => natural.compare(String(a.table_no), String(b.table_no)));
     return {
       tables: tables.rows.map((t) => ({
         id: t.id, table_no: t.table_no, seats: Number(t.seats),
