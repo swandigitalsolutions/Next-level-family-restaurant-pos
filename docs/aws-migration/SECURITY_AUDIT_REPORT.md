@@ -12,7 +12,11 @@ the app connected as `pos_app`. No external system was touched._
 | Critical | 0 | – | – |
 | High | 4 | 4 (SEC-H1; 2 Dec: SEC-04-H1, SEC-04-H2, SEC-05-H1) | 0 |
 | Medium | 9 | 5 (T-03, T-01, SEC-M1, SEC-M5; 2 Dec: SEC-05-M1) | 4 (SEC-M2 scheduled after the realtime merge; SEC-M3 infra rules in place, product part open; SEC-M4 business backlog; SEC-04-M1 GitHub environment protection) |
-| Low | 26 | 9 (T-02, T-08, T-14, SEC-L1, SEC-L2, SEC-L4, SEC-L10, SEC-L11, SEC-L13) | 17 (accepted or recommended: section 2 table incl. SEC-L14, SEC-04-L1…L7, SEC-05-L1, L2) |
+| Low | 32 | 9 (T-02, T-08, T-14, SEC-L1, SEC-L2, SEC-L4, SEC-L10, SEC-L11, SEC-L13) | 23 (accepted or recommended: section 2 table incl. SEC-L14, SEC-04-L1…L7, SEC-05-L1, L2; 3 Dec: FEAT-W-L1…L6, with the Developer) |
+
+**3 Dec (FEAT-W):** the waiter tablet ordering branch was reviewed against
+the twelve security requirements set before it was built: all met, no
+Critical/High/Medium, six Lows being fixed (section 9).
 
 **2 Dec (SEC-04/SEC-05):** three new Highs, all fixed with tests that fail
 before the fix. (1) CloudFront → ALB was plain HTTP unless a custom domain was
@@ -277,7 +281,7 @@ unacknowledged finding). No AWS account was used; nothing was deployed._
 | Risk | Fastify routes on the decoded path, so `POST /api/qr/%6frders` is the QR order handler and `POST /api/auth/%6cogin` the sign-in handler, but neither the server's rules nor the WAF rules counted them. One address could place unlimited QR orders (each rings reception; SEC-M3's only throttles were these rules) and skip the sign-in rate limits (the Postgres sign-in lockout still applies) |
 | Reproduction | Probe with the real `installRateLimits`: plain path `200,200,429,429,429`; `/api/auth/%6cogin` and `/api/qr/%6frders` `200,200,200,200,200`. Test file `test/sec-ratelimit-encoding.test.ts` (3 of 4 red before) |
 | Fix | `ratePath()` decodes the path once (a malformed escape stays raw; Fastify answers it 400). Rules match, and `qr-read-key` keys, on the decoded path. WAF: `URL_DECODE` then `LOWERCASE` before the path match |
-| Retest | 4/4 new + `security-server`, `login-guard`, `sec-audit-2026-11-30`, `scalability`, `qr-privacy` 60/60; infra `SEC-04-H2` (staging, prod) |
+| Retest | 4/4 new + `security-server`, `login-guard`, `sec-audit-2026-11-30`, `scalability`, `qr-privacy` 60/60; infra `SEC-04-H2` (staging, prod). Independent retest (Tester M-05 on integrated `main` `0edc6e9`): an encoded QR path such as `/api/qr/%6frders` now answers 404 at the handler **and still counts against the rate budget**, so it can neither place orders nor be used to probe without limit |
 | Commit | `c4be51d` |
 
 ### Medium and Low findings (infrastructure)
@@ -361,3 +365,61 @@ two replicas): `smoke.mjs` **RESULT: PASS** (sign-in, staff, a real bill,
 idempotent retry across replicas, QR order → reception ring → accept → kitchen
 ring exactly once over `/ws` with the 4 KiB cap, no money in the kitchen alarm).
 `docker history --no-trunc`: no secret in any layer command.
+
+Scope of "no package managers at runtime" (Tester M-05): it means Node's
+(npm, npx, corepack, yarn). Debian's `apt`/`dpkg` stay in the image, as in
+every Debian base. That is harmless here: the process runs as uid 1000, which
+cannot install packages, on a read-only root filesystem, with no shell entry
+point.
+
+## 9. FEAT-W waiter tablet ordering: code review (3 Dec 2026)
+
+Scope: `feat/waiter-ordering`, `git diff 0edc6e9..310806d` (backend `c1acfc4`,
+web up to `310806d`), reviewed against the security design requirements R1–R12
+given before coding. Read-only review; fixes are the Developer's.
+
+**Verdict: no Critical, High or Medium finding.** Every requirement is met in
+code. Six Lows, none blocking.
+
+| Req | Result |
+|---|---|
+| R1 accept allow-lists status | Waiter order: `NEW` only; guest: `NEW/ACCEPTED/PREPARING/READY`. A `REJECTED` order can never reach the kitchen |
+| R2 bill allow-lists status | `pushQrOrderToBill` refuses every waiter order (it reaches the bill only at accept, in the KOT transaction); guest orders use an allow-list |
+| R3 one way into `REJECTED` | Not in `QR_STATUSES` / `legalQrTransition`; `rejectQrOrder` is one conditional `UPDATE … WHERE status='NEW' AND kitchen_ticket_id IS NULL`, so it loses cleanly to a racing accept; nothing leaves `REJECTED` |
+| R4 retry key not an IDOR | Keys stored as `w:<uid>:<key>` (a guest key cannot contain `:`), plus an origin/uid/hash re-check; a mismatch is 409 with no order data |
+| R5 tables projection | Table id, number, seats, state, and the caller's own order refs/statuses; no `qr_token`, money or customer data |
+| R6 default deny | A waiter is in no existing role list; the 403 sweep is generated from `CALLABLE_MODULES` × `actionNames`. HTTP routes are allow-listed but not in the sweep (FEAT-W-L3) |
+| R7 ownership | `waiter_uid = caller` in the SQL for list, resubmit and cancel (another waiter's order is a 404); resubmit under `FOR UPDATE` + `UNIQUE(resubmitted_from)`, re-priced on the server |
+| R8 pricing and bounds | Shared `priceQrLines`: catalog price and tax, integer qty 1..50, ≤ 40 lines, notes ≤ 140/300, reason ≤ 300, control characters stripped, cafe items refused |
+| R9 realtime | Per-user delivery: the hub sends `{type, ref}` only to sockets of the named uid (across pg fan-out); the legacy API Gateway path fails closed; the tablet refetches through the ownership-checked `listMyOrders`, so a forged ref yields nothing |
+| R10 audit | `waiter_order.create/resubmit/cancel`, `qr_order.reject`, `qr_order.cancel` (reason, lines and amount removed), `kitchen.accept` |
+| R11 abuse limits | 30 orders/min per waiter uid (after authentication, on the decoded path); waiter sessions last 8 h, with no refresh to the long TTL |
+| R12 migration 013 | CHECKs tie `origin='waiter'` to `waiter_uid` and `REJECTED` to reason/by/at; rollback refuses while waiter data exists; the `pos_app` append-only/lockdown probe re-run |
+
+The design change that puts a waiter order on the table bill at accept was
+reviewed too. Lines are tagged with their order. The till keeps a tag only for
+a waiter order on that same bill, so forged or foreign tags are dropped. A
+cancel removes the lines only while they are still exactly as added; otherwise
+it returns 409, and a settled bill must be voided. Web: notes and reasons render
+as text (no `innerHTML`/`dangerouslySetInnerHTML`); `/waiter` and
+`/waiter-activity` are backed by server role checks.
+
+| ID | Severity | Finding | Recommendation / status |
+|---|---|---|---|
+| FEAT-W-L1 | Low | Note/reason cleaning keeps bidi and zero-width characters (U+200B–200F, U+202A–202E, U+2060–2069, U+FEFF), so a KOT note or reason can render reversed or hidden | Strip them in `cleanText`, `cleanLineNote` and the web `cleanNote`; test. Open (Developer) |
+| FEAT-W-L2 | Low | `waiterActivity` accepts any date range, and an impossible date (`2026-13-45`) passes the format check | Real date validation, range ≤ 92 days, 422. Open (Developer) |
+| FEAT-W-L3 | Low | The waiter 403 sweep covers callables, not the HTTP routes or the socket | Add `/api/reports/export`, `/api/realtime/stats` and the WS channel assertion. Open (Developer) |
+| FEAT-W-L4 | Low | Waiter cart drafts (no PII or secrets; the retry key is useless to another uid) stay on a shared tablet after sign-out | Clear `nlfr:waiter-draft:*` in `logout()`. Open (Developer) |
+| FEAT-W-L5 | Low | An accept that opens a table session names the waiter as the customer, so a staff name prints on the guest bill | Open the session as "Walk-in"; keep the waiter in `ordered_by`. Open (Developer) |
+| FEAT-W-L6 | Low | The tables screen's "pending" query has no date filter: a stale `NEW` order marks a table pending forever and scans history | Filter on today's `date_key`. Open (Developer) |
+
+Info: the stock check runs outside the transaction (the same as the guest QR
+path); a till save re-prices tagged lines, so a later cancel can return 409
+(a safe failure).
+
+Tools on the branch: semgrep (`p/typescript`, `p/javascript`, `p/react`,
+`p/nodejsscan`, `p/sql-injection`, `p/secrets`, `p/owasp-top-ten`; 181 files)
+24 results, **0 in FEAT-W code** (one `regex_dos` on an anchored fixed-length
+date regex is a false positive; the rest are the section 4 false positives).
+`npm audit` production 0 in backend, web and db; backend dev-only 7 moderate
+(esbuild, minimatch), unchanged from `main`. The branch changes no lockfile.
