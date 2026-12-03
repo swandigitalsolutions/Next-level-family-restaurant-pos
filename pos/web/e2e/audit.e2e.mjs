@@ -35,7 +35,7 @@ const OUT = process.env.OUT || "e2e-out";
 const FILTER = process.argv[2] || "";
 mkdirSync(OUT, { recursive: true });
 
-const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234", owner: "owner123" };
+const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234", owner: "owner123", waiter1: "Waiter#2026a" };
 const DESKTOP = { width: 1366, height: 768 };
 
 /* ── API helpers ─────────────────────────────────────────────────────── */
@@ -218,13 +218,14 @@ async function noHorizontalOverflow(page) {
 }
 
 /* ═════════════════ 1. login & session ═════════════════ */
-const LANDING = { admin: "/dashboard", manager: "/dashboard", owner: "/dashboard", cashier: "/dashboard", cook: "/kitchen", cafe: "/cafe" };
+const LANDING = { admin: "/dashboard", manager: "/dashboard", owner: "/dashboard", cashier: "/dashboard", cook: "/kitchen", cafe: "/cafe", waiter1: "/waiter" };
 const NAV_EXPECTED = {
-  admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log"],
-  manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR"],
-  owner: ["Dashboard", "Bill history", "Audit log"],
+  admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log", "Waiter activity"],
+  manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Waiter activity"],
+  owner: ["Dashboard", "Bill history", "Audit log", "Waiter activity"],
   cashier: ["Dashboard", "Food billing", "Bar billing", "QR orders", "Bill history"],
   cafe: ["Cafe billing"],
+  waiter1: ["Tables & orders"],
 };
 
 for (const user of Object.keys(PW)) {
@@ -1616,7 +1617,8 @@ spec("waiter: happy path tablet → billing → KOT once → kitchen → waiter 
   await card.getByRole("button", { name: /Accepted/ }).waitFor();
   await w.getByText("Accepted").first().waitFor({ timeout: 5000 });
 
-  const kt = await ticketsFor(mine.ref);
+  // The board shows Accepted before the server answers; wait for the ticket itself.
+  const kt = await untilList(() => ticketsFor(mine.ref), (l) => l.length >= 1);
   check(kt.length === 1, `exactly one KOT (${kt.length})`);
   check(kt[0].ordered_by === "waiter1", "the KOT names the waiter");
   const sess = await openSessionOf(t.id);
