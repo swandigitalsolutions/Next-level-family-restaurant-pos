@@ -73,6 +73,8 @@ const kitchenTicketRow = (r: any) => ({
   ordered_by: r.ordered_by_username ?? null,
   created_at: r.created_at ? new Date(r.created_at).toISOString() : null, ready_at: r.ready_at ? new Date(r.ready_at).toISOString() : null, done_at: r.done_at ? new Date(r.done_at).toISOString() : null,
 });
+/** The longest waiterActivity range, in days (security L2). */
+const MAX_ACTIVITY_DAYS = 92;
 const qrOrderRow = (r: any) => ({
   id: r.public_ref, order_no: r.order_no, public_ref: r.public_ref, table_id: r.table_id, table_label: r.table_no,
   customer_name: r.customer_name, note: r.note ?? null, status: r.status, kitchen_ticket_id: r.kitchen_ticket_id ?? null, kitchen_status: r.kitchen_status ?? null,
@@ -307,10 +309,22 @@ export const handler = dispatch({
     assertRole(event as any, WAITER_ACTIVITY_ROLES as any);
     const pool = await getPool();
     const today = dateKey(new Date(), RESTAURANT_TZ);
-    const day = /^\d{4}-\d{2}-\d{2}$/;
-    const from = day.test(String(body?.from ?? "")) ? String(body.from) : today;
-    const to = day.test(String(body?.to ?? "")) ? String(body.to) : from;
+    /* A date that is given must be a real calendar day (2026-13-45 reached
+       Postgres as ::date and came back a 500), and the range is capped so one
+       request cannot scan years of the audit log (security L2). */
+    const realDay = (raw: unknown, name: string): string | null => {
+      if (raw === undefined || raw === null || raw === "") return null;
+      const s = String(raw);
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+      if (!m || new Date(t).toISOString().slice(0, 10) !== s) throw new HttpError(422, "invalid-argument", `${name} must be a real date, YYYY-MM-DD`);
+      return s;
+    };
+    const from = realDay(body?.from, "from") ?? today;
+    const to = realDay(body?.to, "to") ?? from;
     if (to < from) throw new HttpError(422, "invalid-argument", "to must not be before from");
+    const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
+    if (days > MAX_ACTIVITY_DAYS) throw new HttpError(422, "invalid-argument", `Choose at most ${MAX_ACTIVITY_DAYS} days`);
     const [counts, entries] = await Promise.all([
       pool.query(
         `SELECT o.waiter_uid, max(o.waiter_username) AS username, max(u.full_name) AS full_name,

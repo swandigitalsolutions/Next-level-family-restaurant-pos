@@ -416,3 +416,15 @@ test("security L1: invisible characters never reach a stored note or reason", as
   const o2 = await call("waiter", "createOrder", w1, order());
   assert.equal((await call("qrOrdersAdmin", "rejectQrOrder", cashier, { ref: o2.body.ref, reason: "\u200B\u202E\uFEFF" })).status, 422);
 });
+
+test("security L2: waiterActivity refuses an impossible date or a range over 92 days with 422, never 500", async () => {
+  const admin = { role: "admin", uid: await seedUser(pool, "admin", "boss") };
+  for (const body of [
+    { from: "2026-13-45", to: "2026-13-45" }, { from: "2026-02-30" }, { from: "2026-12-02", to: "2026-00-10" },
+    { from: "2026-12-02", to: "2026-12-01" }, { from: "2026-01-01", to: "2026-12-01" }, { from: "2026-09-01", to: "2026-12-03" },
+  ]) {
+    const r = await call("queries", "waiterActivity", admin, body);
+    assert.equal(r.status, 422, `${JSON.stringify(body)} -> ${r.status} ${JSON.stringify(r.body).slice(0, 80)}`);
+  }
+  assert.equal((await call("queries", "waiterActivity", admin, { from: "2026-09-02", to: "2026-12-02" })).status, 200, "92 days is allowed");
+});
