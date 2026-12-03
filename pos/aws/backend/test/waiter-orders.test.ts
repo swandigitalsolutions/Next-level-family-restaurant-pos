@@ -441,3 +441,17 @@ test("N4: tables are listed in natural order (T1, T2 ... T10), not T1, T10, T2",
   const r = await call("waiter", "listTables", w1);
   assert.deepEqual(r.body.tables.map((t: any) => t.table_no), ["G1", "T1", "T2", "T05", "T10", "T11"]);
 });
+
+test("FW-03: the waiter's other tablets hear about a new or resubmitted order ({type, ref} only); a retry is not news", async () => {
+  const body = order();
+  const o = await call("waiter", "createOrder", w1, body);
+  const created = frames.filter((f) => f.channel === "waiter");
+  assert.deepEqual(created, [{ channel: "waiter", payload: { type: "waiter_order.created", ref: o.body.ref, to: w1.uid } }]);
+  frames.length = 0;
+  await call("waiter", "createOrder", w1, body); // the same submit again
+  assert.equal(frames.filter((f) => f.channel === "waiter").length, 0);
+  await call("qrOrdersAdmin", "rejectQrOrder", cashier, { ref: o.body.ref, reason: "No" });
+  frames.length = 0;
+  const again = await call("waiter", "resubmitOrder", w1, { ref: o.body.ref, clientRef: ref(), items: [{ id: roll, qty: 1 }] });
+  assert.deepEqual(frames.filter((f) => f.channel === "waiter"), [{ channel: "waiter", payload: { type: "waiter_order.created", ref: again.body.ref, to: w1.uid } }]);
+});

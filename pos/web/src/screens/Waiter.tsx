@@ -41,7 +41,7 @@ const TABLE_STATE: Record<WaiterTable["state"], { label: string; tone: PillTone 
   pending: { label: "Order pending", tone: "new" },
   occupied: { label: "Occupied", tone: "working" },
 };
-const WAITER_EVENTS = ["waiter_order.accepted", "waiter_order.status", "waiter_order.rejected", "waiter_order.cancelled", RESYNC_EVENT];
+const WAITER_EVENTS = ["waiter_order.created", "waiter_order.accepted", "waiter_order.status", "waiter_order.rejected", "waiter_order.cancelled", RESYNC_EVENT];
 
 type Tab = "tables" | "orders";
 
