@@ -5,8 +5,9 @@
  *
  *   BASE_URL=http://localhost:8080 OUT=/tmp/e2e node e2e/audit.e2e.mjs [filter]
  *
- * Expects the README-POS.md dev accounts (admin/admin123 … owner/owner123), a
- * deactivated account gone/gone12345, tables T1–T10/G1/G2, the seeded food and
+ * Expects the README-POS.md dev accounts (admin/admin123 … owner/owner123), two
+ * waiters waiter1/Waiter#2026a and waiter2/Waiter#2026b (the waiter specs make
+ * their own tables), a deactivated account gone/gone12345, tables T1–T10/G1/G2, the seeded food and
  * cafe menus and a small bar catalog. The bar items the specs name and price
  * against (create them in Menu → Bar, or with catalogAdmin.upsertCatalogItem):
  *
@@ -34,7 +35,7 @@ const OUT = process.env.OUT || "e2e-out";
 const FILTER = process.argv[2] || "";
 mkdirSync(OUT, { recursive: true });
 
-const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234", owner: "owner123" };
+const PW = { admin: "admin123", manager: "manager123", cashier: "cashier123", cook: "cook1234", cafe: "cafe1234", owner: "owner123", waiter1: "Waiter#2026a" };
 const DESKTOP = { width: 1366, height: 768 };
 
 /* ── API helpers ─────────────────────────────────────────────────────── */
@@ -217,13 +218,14 @@ async function noHorizontalOverflow(page) {
 }
 
 /* ═════════════════ 1. login & session ═════════════════ */
-const LANDING = { admin: "/dashboard", manager: "/dashboard", owner: "/dashboard", cashier: "/dashboard", cook: "/kitchen", cafe: "/cafe" };
+const LANDING = { admin: "/dashboard", manager: "/dashboard", owner: "/dashboard", cashier: "/dashboard", cook: "/kitchen", cafe: "/cafe", waiter1: "/waiter" };
 const NAV_EXPECTED = {
-  admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log"],
-  manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR"],
-  owner: ["Dashboard", "Bill history", "Audit log"],
+  admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log", "Waiter activity"],
+  manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Waiter activity"],
+  owner: ["Dashboard", "Bill history", "Audit log", "Waiter activity"],
   cashier: ["Dashboard", "Food billing", "Bar billing", "QR orders", "Bill history"],
   cafe: ["Cafe billing"],
+  waiter1: ["Tables & orders"],
 };
 
 for (const user of Object.keys(PW)) {
@@ -1561,6 +1563,225 @@ spec("kitchen: the kitchen screen never shows money", async ({ page }) => {
   await p.waitForTimeout(800);
   const text = await p.locator("body").innerText();
   check(!/₹|\bRs\.?\s?\d|\d+\.\d{2}\b/.test(text), "no rupee amounts anywhere on the kitchen screen");
+});
+
+
+/* ═════════════════ 9. waiter tablet (FEAT-W) ═════════════════
+   docs/features/WAITER_ACCEPTANCE_TESTS.md section 8. Each spec makes its own
+   table and order and only ever moves the ticket whose ref is its own order
+   number, so the specs do not depend on each other or on order (D-05). */
+const W_PW = { waiter1: "Waiter#2026a", waiter2: "Waiter#2026b" };
+Object.assign(PW, W_PW);
+const TABLET = { width: 1024, height: 768 };
+let wTableSeq = 0;
+async function waiterTable() {
+  const no = `W${STAMP.slice(-4)}${++wTableSeq}`;
+  const r = await call("admin", "tablesAdmin", "createTable", { table_no: no, seats: 4 });
+  check(r.status === 200, `table ${no} created (${r.status})`);
+  return { id: r.body.id ?? r.body.table?.id, table_no: no };
+}
+const wKey = () => Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, "0")).join("");
+async function waiterOrder(user, tableId, items) {
+  const r = await call(user, "waiter", "createOrder", { tableId, clientRef: wKey(), items });
+  check(r.status === 200, `waiter order placed (${r.status} ${JSON.stringify(r.body).slice(0, 120)})`);
+  return r.body;
+}
+async function ticketsFor(ref) {
+  return (await call("cook", "queries", "listKitchenTickets", { scope: "all" })).body.tickets.filter((t) => t.source_id === ref);
+}
+async function openSessionOf(tableId) {
+  return (await call("cashier", "queries", "listTables")).body.find((t) => t.id === tableId);
+}
+
+spec("waiter: happy path tablet → billing → KOT once → kitchen → waiter live → settle (totals = DB)", async ({ page }) => {
+  const t = await waiterTable();
+  const [dish] = await sellable("food");
+  const w = await page({ user: "waiter1", viewport: TABLET });
+  await w.goto(`${BASE}/waiter`);
+  await w.getByRole("button", { name: new RegExp(`^${t.table_no}`) }).click();
+  const add = w.getByRole("button", { name: new RegExp(`^Add ${dish.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) });
+  await add.click();
+  await add.click();
+  await w.getByRole("button", { name: "Send to billing" }).click();
+  await w.getByRole("heading", { name: "My orders" }).waitFor();
+  const mine = (await call("waiter1", "waiter", "listMyOrders")).body.orders.find((o) => o.table_id === t.id);
+  check(mine && mine.display_status === "PENDING", "the order is pending");
+  check(mine.grand_total === dish.price * 2, `priced by the server: ${mine.grand_total} = 2 × ${dish.price}`);
+
+  const r = await page({ user: "cashier" });
+  await r.goto(`${BASE}/qr-orders`);
+  const card = r.locator(".board-card", { hasText: mine.order_no });
+  await card.waitFor();
+  check(await card.getByText("Waiter: waiter1").isVisible(), "billing sees the waiter's name");
+  await card.getByRole("button", { name: "Accept to Kitchen" }).click();
+  await card.getByRole("button", { name: /Accepted/ }).waitFor();
+  await w.getByText("Accepted").first().waitFor({ timeout: 5000 });
+
+  // The board shows Accepted before the server answers; wait for the ticket itself.
+  const kt = await untilList(() => ticketsFor(mine.ref), (l) => l.length >= 1);
+  check(kt.length === 1, `exactly one KOT (${kt.length})`);
+  check(kt[0].ordered_by === "waiter1", "the KOT names the waiter");
+  const sess = await openSessionOf(t.id);
+  check(sess.status === "open" && sess.grand_total === mine.grand_total, `the table bill holds the order: ${sess.grand_total}`);
+
+  const k = await page({ user: "cook", viewport: { width: 1280, height: 800 } });
+  await k.goto(`${BASE}/kitchen`);
+  const ticket = k.locator(".kds-ticket", { has: k.locator(".kds-ticket-ref", { hasText: new RegExp(`^${mine.order_no}$`) }) });
+  await ticket.waitFor();
+  check(await ticket.getByText("Waiter: waiter1").isVisible(), "the kitchen sees the waiter");
+  for (const label of ["Start cooking", "Mark ready", "Hand over"]) {
+    await ticket.getByText(label).waitFor();
+    await ticket.click();
+    await k.waitForTimeout(600);
+  }
+  await w.locator(".wtr-ord", { hasText: mine.order_no }).getByText("Completed").waitFor({ timeout: 6000 });
+
+  const settled = await call("cashier", "billing", "settleTable", { session_id: sess.session_id, payment_method: "UPI" });
+  check(settled.status === 200, `settled (${settled.status})`);
+  check(settled.body.grand_total === mine.grand_total, `bill total ${settled.body.grand_total} = order ${mine.grand_total}`);
+  const after = await openSessionOf(t.id);
+  check(after.status === "available", "the table is free again");
+});
+
+spec("waiter: reject requires a reason; waiter sees it; edit & resubmit links history", async ({ page }) => {
+  const t = await waiterTable();
+  const [dish] = await sellable("food");
+  const o = await waiterOrder("waiter1", t.id, [{ id: dish.id, qty: 1 }]);
+  const r = await page({ user: "cashier" });
+  await r.goto(`${BASE}/qr-orders`);
+  const card = r.locator(".board-card", { hasText: o.order_no });
+  await card.getByRole("button", { name: "Reject" }).click();
+  const dlg = r.getByRole("dialog", { name: new RegExp(`Reject ${o.order_no}`) });
+  check(await dlg.getByRole("button", { name: "Reject order" }).isDisabled(), "no reason, no reject");
+  const reason = `E2E ${STAMP}: <b>finished</b>, offer something else`;
+  await dlg.getByLabel(/Reason/).fill(reason);
+  await dlg.getByRole("button", { name: "Reject order" }).click();
+  await dlg.waitFor({ state: "detached" });
+  check((await ticketsFor(o.ref)).length === 0, "no KOT for a rejected order");
+
+  const w = await page({ user: "waiter1", viewport: TABLET });
+  await w.goto(`${BASE}/waiter`);
+  await w.getByRole("tab", { name: /My orders/ }).click();
+  const mine = w.locator(".wtr-ord", { hasText: o.order_no });
+  await mine.getByText(reason).waitFor();
+  check((await w.locator(".wtr-ord b").count()) === 0, "the reason is text, not markup");
+  await mine.getByRole("button", { name: "Edit & resubmit" }).click();
+  await w.getByRole("button", { name: "Resubmit to billing" }).click();
+  await w.getByRole("heading", { name: "My orders" }).waitFor();
+  const all = (await call("waiter1", "waiter", "listMyOrders")).body.orders;
+  const again = all.find((x) => x.resubmitted_from === o.ref);
+  check(again && again.status === "NEW" && again.ref !== o.ref, "a new NEW order linked to the rejected one");
+  await w.locator(".wtr-ord", { hasText: again.order_no }).getByText(`Resubmitted from ${o.order_no}`).waitFor();
+});
+
+spec("waiter: double submit and 20 parallel accepts → one order, one KOT, lines on the bill once", async () => {
+  const t = await waiterTable();
+  const [dish] = await sellable("food");
+  const body = { tableId: t.id, clientRef: wKey(), items: [{ id: dish.id, qty: 2 }] };
+  const subs = await Promise.all(Array.from({ length: 5 }, () => call("waiter1", "waiter", "createOrder", body)));
+  check(subs.every((s) => s.status === 200), `all five answered 200 (${subs.map((s) => s.status)})`);
+  const refs = new Set(subs.map((s) => s.body.ref));
+  check(refs.size === 1, `one order for five taps (${refs.size})`);
+  const ref = [...refs][0];
+  const acc = await Promise.all(Array.from({ length: 20 }, () => call("cashier", "kitchen", "acceptOrderToKitchen", { source: "qr", id: ref })));
+  check(acc.every((a) => a.status === 200), `20 accepts, no errors (${[...new Set(acc.map((a) => a.status))]})`);
+  check((await ticketsFor(ref)).length === 1, "exactly one KOT");
+  const sess = await openSessionOf(t.id);
+  const lines = (await call("cashier", "queries", "getTableSession", { id: sess.session_id })).body.items.filter((l) => l.order_ref === ref);
+  check(lines.length === 1 && lines[0].qty === 2, `the order's line is on the bill once (${lines.length})`);
+});
+
+spec("waiter: offline mid-submit, then retry → one order", async ({ page }) => {
+  const t = await waiterTable();
+  const [dish] = await sellable("food");
+  const w = await page({ user: "waiter1", viewport: TABLET });
+  let dropped = 0;
+  await w.route("**/api/callable/waiter/createOrder", async (route) => {
+    if (dropped++ === 0) { await route.fetch(); return route.abort("internetdisconnected"); } // reached the server; the reply is lost
+    return route.continue();
+  });
+  await w.goto(`${BASE}/waiter`);
+  await w.getByRole("button", { name: new RegExp(`^${t.table_no}`) }).click();
+  await w.getByRole("button", { name: new RegExp(`^Add ${dish.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) }).click();
+  await w.getByRole("button", { name: "Send to billing" }).click();
+  await w.getByText(/Not confirmed/).waitFor();
+  check(!(await w.getByRole("heading", { name: "My orders" }).isVisible()), "no success shown while unconfirmed");
+  await w.getByRole("button", { name: "Send to billing" }).click();
+  await w.getByRole("heading", { name: "My orders" }).waitFor();
+  const onTable = (await call("waiter1", "waiter", "listMyOrders")).body.orders.filter((o) => o.table_id === t.id);
+  check(onTable.length === 1, `exactly one order after the retry (${onTable.length})`);
+});
+
+spec("waiter: API refuses every non-waiter action (403), other waiters' orders and other screens", async ({ page }) => {
+  const probes = [
+    ["billing", "createBill", { type: "FOOD", items: [] }], ["billing", "settleTable", {}], ["billing", "voidBill", {}],
+    ["queries", "listOrders", {}], ["queries", "auditLog", {}], ["queries", "dashboard", {}], ["queries", "listCatalogItems", {}],
+    ["queries", "qrAdminOrders", {}], ["queries", "listKitchenTickets", {}], ["queries", "waiterActivity", {}],
+    ["catalogAdmin", "upsertCatalogItem", {}], ["staffAdmin", "listStaff", {}], ["tablesAdmin", "createTable", {}],
+    ["kitchen", "acceptOrderToKitchen", {}], ["qrOrdersAdmin", "rejectQrOrder", {}], ["qrOrdersAdmin", "pushQrOrderToBill", {}],
+    ["qrOrdersAdmin", "setQrOrderStatus", { status: "CANCELLED" }],
+  ];
+  for (const [m, a, b] of probes) {
+    const r = await call("waiter1", m, a, b);
+    check(r.status === 403, `${m}.${a} -> ${r.status}`);
+  }
+  const stats = await fetch(`${BASE}/api/realtime/stats`, { headers: { authorization: `Bearer ${await token("waiter1")}` } });
+  check(stats.status === 403, `realtime stats -> ${stats.status}`);
+  const t = await waiterTable();
+  const [dish] = await sellable("food");
+  const o = await waiterOrder("waiter1", t.id, [{ id: dish.id, qty: 1 }]);
+  check((await call("waiter2", "waiter", "cancelOrder", { ref: o.ref })).status === 404, "waiter2 cannot touch waiter1's order");
+  check(!(await call("waiter2", "waiter", "listMyOrders", { uid: "x" })).body.orders.some((x) => x.ref === o.ref), "waiter2 never lists it");
+  for (const role of ["cashier", "cook", "cafe", "owner"]) {
+    check((await call(role, "waiter", "createOrder", {})).status === 403, `${role} cannot place a waiter order`);
+  }
+  const w = await page({ user: "waiter1", viewport: TABLET });
+  for (const path of ["/billing", "/dashboard", "/menu", "/staff", "/audit", "/orders", "/kitchen", "/qr-orders", "/cafe"]) {
+    await w.goto(`${BASE}${path}`);
+    await w.waitForURL(/\/waiter$/);
+  }
+});
+
+spec("waiter: tampered price/qty/tax/status ignored or refused", async () => {
+  const t = await waiterTable();
+  const bar = (await sellable("alcohol")).find((i) => i.tax_rate > 0);
+  check(!!bar, "a taxed bar item exists");
+  const r = await call("waiter1", "waiter", "createOrder", {
+    tableId: t.id, clientRef: wKey(), status: "ACCEPTED", origin: "guest", grand_total: 1, discount: 100,
+    items: [{ id: bar.id, qty: 1, price: 1, tax_rate: 0, kind: "food" }],
+  });
+  check(r.status === 200, `placed (${r.status})`);
+  const tax = Math.round(bar.price * bar.tax_rate) / 100;
+  check(r.body.subtotal === bar.price && Math.abs(r.body.tax - tax) < 0.011, `priced from the catalog: ${r.body.subtotal} + ${r.body.tax}`);
+  check(r.body.status === "NEW", "status is the server's");
+  for (const qty of [0, -1, 51, 1.5, "2"]) {
+    const bad = await call("waiter1", "waiter", "createOrder", { tableId: t.id, clientRef: wKey(), items: [{ id: bar.id, qty }] });
+    check(bad.status === 422, `qty ${JSON.stringify(qty)} -> ${bad.status}`);
+  }
+});
+
+spec("waiter: responsive — no overflow, targets ≥ 44px at 360/768/1024/1366/1440, both orientations", async ({ page }) => {
+  const t = await waiterTable();
+  const sizes = [{ width: 360, height: 740 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 1024, height: 1366 }, { width: 1366, height: 1024 }, { width: 1440, height: 900 }];
+  for (const vp of sizes) {
+    const w = await page({ user: "waiter1", viewport: vp });
+    for (const step of ["tables", "order", "orders"]) {
+      if (step === "tables") await w.goto(`${BASE}/waiter`);
+      if (step === "order") await w.getByRole("button", { name: new RegExp(`^${t.table_no}`) }).click();
+      if (step === "orders") { await w.goto(`${BASE}/waiter`); await w.getByRole("tab", { name: /My orders/ }).click(); }
+      await w.waitForTimeout(400);
+      const over = await noHorizontalOverflow(w);
+      check(over.over <= 1, `${vp.width}x${vp.height} ${step}: no horizontal scroll (${JSON.stringify(over).slice(0, 160)})`);
+      const small = await w.evaluate(() => [...document.querySelectorAll(".wtr button, .wtr a, .wtr input")]
+        .filter((el) => el.offsetParent !== null)
+        .map((el) => { const r = el.getBoundingClientRect(); return { h: r.height, w: r.width, t: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30) }; })
+        .filter((r) => r.h < 44 || r.w < 44));
+      check(small.length === 0, `${vp.width}x${vp.height} ${step}: every target ≥ 44px (${JSON.stringify(small.slice(0, 4))})`);
+      const cards = await w.evaluate(() => [...document.querySelectorAll(".wtr-table")].map((el) => el.getBoundingClientRect().height));
+      check(cards.every((h) => h >= 64), `${vp.width}x${vp.height}: table cards ≥ 64px`);
+    }
+    check(w.__log.pageErrors.length === 0 && w.__log.console.length === 0, `${vp.width}: no console or page errors (${[...w.__log.console, ...w.__log.pageErrors].slice(0, 2)})`);
+  }
 });
 
 await run();

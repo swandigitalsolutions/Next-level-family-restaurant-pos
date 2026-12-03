@@ -188,3 +188,28 @@ describe("passwords", () => {
     expect(screen.getByText(/nobody is emailed/i)).toBeInTheDocument();
   });
 });
+
+/* FEAT-W (W-HP-01, W-UI-04): the admin creates a waiter from the Staff screen. */
+describe("the waiter role", () => {
+  test("is in the role picker, says what it can and cannot do, and is sent as 'waiter'", async () => {
+    const spy = makeCallable({ "staffAdmin.listStaff": { staff: [member()] }, "staffAdmin.createStaff": { id: "u_w" } });
+    callable.fn = spy;
+    renderScreen(<StaffScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /add a staff member/i }));
+    expect(screen.getByText(/Takes table orders on the waiter tablet/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/full name/i), "Waiter One");
+    await userEvent.type(screen.getByLabelText(/username/i), "waiter1");
+    await userEvent.type(screen.getByLabelText(/^password/i), "Waiter#2026a");
+    await userEvent.click(screen.getByText("Waiter").closest("label")!);
+    await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith("staffAdmin", "createStaff", expect.objectContaining({ username: "waiter1", role: "waiter" })),
+    );
+  });
+
+  test("a waiter in the staff list is labelled Waiter", async () => {
+    callable.fn = makeCallable({ "staffAdmin.listStaff": { staff: [member({ id: "u_w", username: "waiter1", role: "waiter" })] } });
+    renderScreen(<StaffScreen />);
+    expect(await screen.findByText("Waiter")).toBeInTheDocument();
+  });
+});

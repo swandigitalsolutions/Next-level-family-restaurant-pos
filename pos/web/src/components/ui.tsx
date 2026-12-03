@@ -2,7 +2,7 @@
  * The shared primitives. Everything is at least 48px tall because staff use
  * these one-handed, at speed, sometimes with wet hands.
  */
-import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useRef, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { money } from "../lib/format";
 import "./ui.css";
@@ -143,12 +143,31 @@ export function Field({
   error?: string;
   children: ReactNode;
 }) {
+  /* The hint or error sits OUTSIDE the <label>, so it is not read as part of
+     the control's name, and is wired to it as its description instead
+     (aria-describedby), with aria-invalid on an error. The label keeps
+     display: contents (ui.css), so the layout is unchanged. */
+  const id = useId();
+  const note = error ?? hint;
+  const noteId = note ? `${id}-note` : undefined;
+  const control = isValidElement<Record<string, unknown>>(children)
+    ? cloneElement(children, {
+        "aria-describedby": [children.props["aria-describedby"], noteId].filter(Boolean).join(" ") || undefined,
+        ...(error ? { "aria-invalid": true } : {}),
+      })
+    : children;
   return (
-    <label className="ui-field">
-      <span className="ui-field-label">{label}</span>
-      {children}
-      {error ? <span className="ui-field-error">{error}</span> : hint ? <span className="ui-field-hint">{hint}</span> : null}
-    </label>
+    <div className="ui-field">
+      <label className="ui-field-wrap">
+        <span className="ui-field-label">{label}</span>
+        {control}
+      </label>
+      {error ? (
+        <span className="ui-field-error" id={noteId}>{error}</span>
+      ) : hint ? (
+        <span className="ui-field-hint" id={noteId}>{hint}</span>
+      ) : null}
+    </div>
   );
 }
 

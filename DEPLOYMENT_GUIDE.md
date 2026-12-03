@@ -123,7 +123,7 @@ into `DATABASE_URL` in §4.
 
 ```bash
 cd /opt/nlpos/pos/aws/db/migrations
-for f in 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key; do
+for f in 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key 012_revoke_schema_migrations 013_waiter_orders; do
   sudo -u postgres psql -d posdb -v ON_ERROR_STOP=1 -f $f.sql || break
 done
 ```
@@ -159,7 +159,7 @@ table of your own:
 
 ```bash
 sudo -u postgres psql -d posdb -c "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now());
-  INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache'),('011_qr_order_retry_key') ON CONFLICT DO NOTHING;"
+  INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache'),('011_qr_order_retry_key'),('012_revoke_schema_migrations'),('013_waiter_orders') ON CONFLICT DO NOTHING;"
 ```
 
 ### 3.3 Load the menu  [verified]

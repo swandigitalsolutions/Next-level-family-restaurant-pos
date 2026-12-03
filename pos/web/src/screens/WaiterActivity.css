@@ -1,0 +1,44 @@
+/* Waiter activity (FEAT-W). A table that scrolls inside its card on a phone,
+   never the page. */
+.wact-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.wact-range > * { flex: 1 1 10rem; max-width: 14rem; }
+
+.wact-card { padding: 0; }
+.wact-scroll { overflow-x: auto; max-width: 100%; }
+.wact-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 32rem;
+}
+.wact-table th,
+.wact-table td {
+  padding: 0.75rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-soft);
+}
+.wact-table .num { text-align: right; }
+.wact-table thead th { font-size: 0.85rem; color: var(--text-soft); font-weight: 600; }
+.wact-user { color: var(--text-soft); font-weight: 400; }
+
+.wact-sub { margin: 0.5rem 0 0; font-size: 1.1rem; }
+.wact-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.wact-entries li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+.wact-when { color: var(--text-soft); font-size: 0.9rem; min-width: 9rem; }
+.wact-entries em { color: var(--text-soft); }
+

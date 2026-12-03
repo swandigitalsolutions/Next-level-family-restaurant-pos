@@ -20,7 +20,8 @@ import { BILLING_ROLES, KITCHEN_ROLES, KITCHEN_TICKET_STATUSES, legalKitchenTick
 import { dateKey } from "../../lib/money";
 import { auditInTx } from "../../lib/audit";
 import { withTransaction } from "../../lib/db";
-import { broadcast } from "../../lib/broadcastClient";
+import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
+import { appendLinesToOpenSession, TABLE_TX } from "../../lib/tableSession";
 
 interface TicketItem { name: string; kind: string; qty: number; note: string }
 
@@ -29,6 +30,7 @@ const ticketRow = (id: string, d: any) => ({
   table_label: d.table_label ?? d.tableLabel ?? null, customer_name: d.customer_name ?? d.customerName ?? "",
   items: (d.items || []).map((it: TicketItem) => ({ name: it.name, kind: it.kind, qty: it.qty, note: it.note ?? "" })),
   status: d.status, note: d.note ?? "", accepted_by: d.accepted_by_username ?? d.acceptedByUsername ?? "",
+  ordered_by: d.ordered_by_username ?? d.orderedByUsername ?? null,
   created_at: d.created_at ?? d.createdAt ?? null, ready_at: d.ready_at ?? d.readyAt ?? null, done_at: d.done_at ?? d.doneAt ?? null,
 });
 
@@ -58,8 +60,11 @@ export const handler = dispatch({
       let items: TicketItem[]; let ref: string; let tableLabel: string | null = null; let customerName = "";
       const now = new Date();
       if (source === "qr") {
-        if (["CANCELLED", "SERVED"].includes(order.status)) throw new HttpError(409, "failed-precondition", `Cannot send a ${order.status} order to the kitchen`);
-        items = (order.items || []).map((l: any) => ({ name: l.itemName, kind: l.kind || "food", qty: Number(l.qty) || 0, note: "" }));
+        // Allow-lists (security R1): a waiter order only from NEW; a guest
+        // order from exactly the statuses it could be accepted from before.
+        const acceptable = order.origin === "waiter" ? ["NEW"] : ["NEW", "ACCEPTED", "PREPARING", "READY"];
+        if (!acceptable.includes(order.status)) throw new HttpError(409, "failed-precondition", `Cannot send a ${order.status} order to the kitchen`);
+        items = (order.items || []).map((l: any) => ({ name: l.itemName, kind: l.kind || "food", qty: Number(l.qty) || 0, note: l.note ?? "" }));
         ref = order.order_no; tableLabel = order.table_no ?? null; customerName = order.customer_name ?? "";
         if (order.status === "NEW") await client.query("UPDATE qr_orders SET status='ACCEPTED', updated_at=$2 WHERE public_ref=$1", [id, now]);
       } else {
@@ -69,22 +74,40 @@ export const handler = dispatch({
         if (order.status === "CONFIRMED") await client.query("UPDATE website_orders SET status='PREPARING', updated_at=$2 WHERE id=$1", [id, now]);
       }
       if (items.length === 0) throw new HttpError(409, "failed-precondition", "That order has no items");
+      const isWaiter = source === "qr" && order.origin === "waiter";
 
       const ticketId = "kt_" + randomUUID();
       await client.query(
         `INSERT INTO kitchen_tickets (id, source, source_id, ref, table_label, customer_name, items, status, note,
-           accepted_by_uid, accepted_by_username, created_at, updated_at, date_key)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'QUEUED',$8,$9,$10,$11,$11,$12)`,
-        [ticketId, source, id, ref, tableLabel, customerName, JSON.stringify(items), order.note ?? "", caller.uid, caller.username || null, now, order.date_key || dateKey(now, RESTAURANT_TZ)],
+           accepted_by_uid, accepted_by_username, created_at, updated_at, date_key, ordered_by_username)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'QUEUED',$8,$9,$10,$11,$11,$12,$13)`,
+        [ticketId, source, id, ref, tableLabel, customerName, JSON.stringify(items), order.note ?? "", caller.uid, caller.username || null, now, order.date_key || dateKey(now, RESTAURANT_TZ), isWaiter ? order.waiter_username ?? null : null],
       );
+      /* A waiter order goes on the table's running bill with its KOT, in this
+         transaction: both or neither (FEAT-W change 2). Each line is tagged
+         with the order it came from, so a later cancel can take exactly these
+         lines back off. A guest order still waits for a manual push. */
+      let sessionId: string | null = null;
+      if (isWaiter) {
+        const tagged = (order.items || []).map((l: any) => ({ ...l, src: { kind: "qr", ref: id } }));
+        // The guest is a walk-in: the waiter's name is on the order (and the
+        // KOT), never on the bill a session prints (security L5).
+        sessionId = (await appendLinesToOpenSession(client,
+          { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: "Walk-in", openedByUid: caller.uid },
+          tagged)).sessionId;
+        await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2 WHERE public_ref=$1", [id, sessionId]);
+      }
       await client.query(`UPDATE ${table} SET kitchen_ticket_id=$2, kitchen_status='QUEUED' WHERE ${idCol}=$1`, [id, ticketId]);
       await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "kitchen.accept", entityType: "kitchen_ticket", entityId: ticketId, details: { source, ref, source_id: id, items: items.length } });
 
       const orderStatus = source === "qr"
         ? (order.status === "NEW" ? "ACCEPTED" : order.status)
         : (order.status === "CONFIRMED" ? "PREPARING" : order.status);
-      return { ticket: ticketRow(ticketId, { source, source_id: id, ref, table_label: tableLabel, customer_name: customerName, items, status: "QUEUED", note: order.note ?? "", accepted_by_username: caller.username || null, created_at: now }), created: true, orderStatus };
-    });
+      return { ticket: ticketRow(ticketId, { source, source_id: id, ref, table_label: tableLabel, customer_name: customerName, items, status: "QUEUED", note: order.note ?? "", accepted_by_username: caller.username || null, ordered_by_username: isWaiter ? order.waiter_username ?? null : null, created_at: now }), created: true, orderStatus, waiterUid: isWaiter ? (order.waiter_uid as string) : null };
+      // READ COMMITTED with explicit locks, in the one lock order (lib/tableSession):
+      // the order row first (re-read after the lock: a ticket another accept just
+      // made is visible, so a repeat returns it), then the table, then its session.
+    }, TABLE_TX);
 
     // Ring the kitchen only for a ticket that is genuinely new. Accepting is
     // idempotent, and a cashier double-tapping "Accept" on a slow tablet must
@@ -94,6 +117,7 @@ export const handler = dispatch({
       // Reception's board (never subscribed to `kitchen`) must leave NEW too.
       // A status type, not a *.created one: it refreshes the board, never rings.
       await broadcastBoardStatus(source, id, "QUEUED", out.orderStatus);
+      await notifyWaiter((out as any).waiterUid, "waiter_order.accepted", id);
     }
     return out.ticket;
   },
@@ -107,6 +131,7 @@ export const handler = dispatch({
       throw new HttpError(422, "invalid-argument", "status must be PREPARING, READY or DONE");
     }
 
+    let waiterUid: string | null = null;
     const out = await withTransaction(async (client) => {
       const snap = await client.query("SELECT * FROM kitchen_tickets WHERE id=$1 FOR UPDATE", [id]);
       if (!snap.rowCount) throw new HttpError(404, "not-found", "Ticket not found");
@@ -121,13 +146,15 @@ export const handler = dispatch({
       if (t.source && t.source_id) {
         const table = t.source === "qr" ? "qr_orders" : "website_orders";
         const idCol = t.source === "qr" ? "public_ref" : "id";
-        await client.query(`UPDATE ${table} SET kitchen_status=$2, updated_at=$3 WHERE ${idCol}=$1`, [t.source_id, to, now]);
+        const upd = await client.query(`UPDATE ${table} SET kitchen_status=$2, updated_at=$3 WHERE ${idCol}=$1 RETURNING ${t.source === "qr" ? "waiter_uid" : "NULL AS waiter_uid"}`, [t.source_id, to, now]);
+        waiterUid = upd.rows[0]?.waiter_uid ?? null;
       }
       return { ticket: ticketRow(id, { ...t, status: to, ready_at: readyAt, done_at: doneAt }), changed: true, source: t.source as string | null, sourceId: t.source_id as string | null };
     });
 
     await broadcast("kitchen", { type: "ticket.updated", ticket: out.ticket }).catch((e) => console.error("broadcast failed (non-fatal)", e));
     if (out.changed && out.source && out.sourceId) await broadcastBoardStatus(out.source, out.sourceId, to);
+    if (out.changed && out.sourceId) await notifyWaiter(waiterUid, "waiter_order.status", out.sourceId);
     return out.ticket;
   },
 });

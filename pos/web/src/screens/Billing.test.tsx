@@ -465,3 +465,45 @@ describe("when the bill cannot be saved", () => {
     expect(screen.getAllByText("Masala Dosa").length).toBeGreaterThan(0);
   });
 });
+
+/* FEAT-W: a waiter order's lines are on the table bill, tagged with the order.
+   The till must send the tag back when it saves, and a dish the cashier adds
+   must not merge into the waiter's line - or a later cancel of that order
+   could no longer find its lines. */
+describe("a table bill holding a waiter order", () => {
+  const waiterLine = { item_kind: "food", item_id: "i1", item_name: "Masala Dosa", brand: "", bottle_size: "", price: 120, qty: 1, tax_rate: 0, line_total: 120, order_ref: "wref1" };
+  const openWithWaiterLine = () => {
+    const spy = makeCallable({
+      ...baseMap,
+      "queries.listTables": [table({ status: "open", session_id: "s1", subtotal: 120, grand_total: 120, item_count: 1 })],
+      "queries.getTableSession": { id: "s1", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [waiterLine], subtotal: 120, tax: 0, grand_total: 120 },
+      "queries.saveTableSession": (b: any) => ({ id: "s1", items: b.items }),
+    });
+    callable.fn = spy;
+    return spy;
+  };
+
+  test("saving sends each line's order_ref back unchanged, and a dish added at the till is its own untagged line", async () => {
+    const spy = openWithWaiterLine();
+    renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    await screen.findByText(/Table 6 is open/);
+    await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("queries", "saveTableSession", expect.anything()));
+    const body = spy.mock.calls.find((c: unknown[]) => c[1] === "saveTableSession")![2] as { items: Array<Record<string, unknown>> };
+    expect(body.items).toEqual([
+      expect.objectContaining({ item_id: "i1", qty: 1, order_ref: "wref1" }),
+      expect.objectContaining({ item_id: "i1", qty: 1, order_ref: null }),
+    ]);
+  });
+});
+
+/* N4b: the tables strip reads in floor order, T1 T2 ... T10, not T1 T10 T2. */
+test("the till lists tables in natural order", async () => {
+  callable.fn = makeCallable({ ...baseMap, "queries.listTables": ["T10", "G2", "T2", "T1", "G1"].map((no, i) => table({ id: `t${i}`, table_no: no })) });
+  renderScreen(<BillingScreen kind="food" />);
+  const strip = await screen.findByRole("region", { name: "Tables" });
+  await within(strip).findByText("T10");
+  expect(within(strip).getAllByRole("button").map((b) => b.querySelector("strong")?.textContent)).toEqual(["G1", "G2", "T1", "T2", "T10"]);
+});

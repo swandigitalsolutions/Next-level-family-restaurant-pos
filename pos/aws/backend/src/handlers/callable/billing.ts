@@ -17,6 +17,7 @@ import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
 import { auditInTx } from "../../lib/audit";
 import { getPool, withTransaction } from "../../lib/db";
+import { lockSessionById, TABLE_TX } from "../../lib/tableSession";
 import { priceFromCatalog, Kind } from "../../lib/catalogPrices";
 import { refreshRollingSoon } from "../../lib/statsService";
 
@@ -96,6 +97,9 @@ async function settledResult(client: { query: (q: string, p: unknown[]) => Promi
 
 export const handler = dispatch({
   async createBill(body, event) {
+    // Who first: a role with no till at all is refused before its body is
+    // read, so it learns nothing about what a valid bill looks like.
+    assertRole(event as any, ["cafe_billing", ...OPERATIONAL]);
     const type = String(body?.type ?? "").toUpperCase();
     if (type !== "FOOD" && type !== "ALCOHOL" && type !== "CAFE") {
       throw new HttpError(422, "invalid-argument", "type must be FOOD, ALCOHOL or CAFE");
@@ -203,6 +207,9 @@ export const handler = dispatch({
     const customerName = String(body?.customer_name ?? "Walk-in").trim() || "Walk-in";
     const customerPhone = String(body?.customer_phone ?? "-").trim() || "-";
 
+    // READ COMMITTED, the table row locked first (lib/tableSession): a second
+    // opener waits, then sees the session the first one made. SERIALIZABLE
+    // made unrelated tables conflict and ran out of retries (QA-C9).
     return withTransaction(async (client) => {
       const tableRes = await client.query("SELECT table_no FROM restaurant_tables WHERE id=$1 FOR UPDATE", [tableId]);
       if (!tableRes.rowCount) throw new HttpError(404, "not-found", "Table not found");
@@ -220,7 +227,7 @@ export const handler = dispatch({
       );
       await client.query("UPDATE restaurant_tables SET status='occupied', open_session_id=$2, updated_at=now() WHERE id=$1", [tableId, id]);
       return { session: { id, tableId, tableNo: tableRes.rows[0].table_no, customerName, customerPhone, status: "open", items: [] }, created: true };
-    });
+    }, TABLE_TX);
   },
 
   async settleTable(body, event) {
@@ -230,7 +237,9 @@ export const handler = dispatch({
     const paymentMethod = paymentMethodOf(body?.payment_method);
 
     const result = await withTransaction(async (client) => {
-      const sessRes = await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [sessionId]);
+      // The one lock order (lib/tableSession): the table, then the session.
+      const locked = await lockSessionById(client, sessionId);
+      const sessRes = { rowCount: locked ? 1 : 0, rows: locked ? [locked] : [] };
       if (!sessRes.rowCount) throw new HttpError(404, "not-found", "Table session not found");
       /* Already settled: almost always this same settle retried after its
          reply was lost (wifi, a reload). Answering "not found" made the
@@ -301,9 +310,9 @@ export const handler = dispatch({
     if (!sessionId) throw new HttpError(422, "invalid-argument", "session_id is required");
     try {
       return await withTransaction(async (client) => {
-        const res = await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [sessionId]);
-        if (!res.rowCount || res.rows[0].status !== "open") throw new HttpError(404, "not-found", "Open table session not found");
-        const sess = res.rows[0];
+        // The one lock order (lib/tableSession): the table, then the session.
+        const sess = await lockSessionById(client, sessionId);
+        if (!sess || sess.status !== "open") throw new HttpError(404, "not-found", "Open table session not found");
         if (Array.isArray(sess.items) && sess.items.length > 0) {
           throw new HttpError(409, "failed-precondition", "This table has items on it — settle it instead.");
         }
@@ -311,7 +320,7 @@ export const handler = dispatch({
         await client.query("DELETE FROM table_sessions WHERE id=$1", [sessionId]);
         await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.release", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no } });
         return { table_no: sess.table_no, released: true };
-      });
+      }, TABLE_TX);
     } catch (e: any) {
       if (e?.code === "23503") throw new HttpError(409, "failed-precondition", "This table has orders against it — settle it instead.");
       throw e;

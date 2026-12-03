@@ -11,6 +11,7 @@
  * role and no permissions — the server re-reads those from Postgres on every
  * request — so a stolen token cannot be edited into a more powerful one.
  */
+import { clearAllDrafts } from "./waiterCart";
 
 const TOKEN_KEY = "nlfr.session.token";
 
@@ -185,6 +186,8 @@ export async function me(): Promise<SessionUser> {
 export function logout(): void {
   const token = getToken();
   setToken(null);
+  // A shared waiter tablet keeps no cart, note or retry key for the next person.
+  clearAllDrafts();
   if (!token) return;
   void fetch("/api/auth/logout", {
     method: "POST",

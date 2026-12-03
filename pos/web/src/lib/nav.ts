@@ -23,7 +23,7 @@ export interface NavItem {
 export function normalizeRole(raw: string | null | undefined): Role | null {
   const r = String(raw ?? "").trim().toLowerCase();
   const aliased = r === "staff" ? "billing" : r === "cafe" ? "cafe_billing" : r;
-  const valid: Role[] = ["admin", "manager", "owner", "billing", "kitchen", "cafe_billing"];
+  const valid: Role[] = ["admin", "manager", "owner", "billing", "kitchen", "cafe_billing", "waiter"];
   return valid.includes(aliased as Role) ? (aliased as Role) : null;
 }
 
@@ -44,6 +44,10 @@ const ALL_NAV: NavItem[] = [
   { path: "/tables", label: "Tables & QR", short: "Tables", icon: "tables", roles: ["admin", "manager"] },
   { path: "/staff", label: "Staff", short: "Staff", icon: "staff", roles: ["admin"] },
   { path: "/audit", label: "Audit log", short: "Audit", icon: "audit", roles: ["admin", "owner"] },
+  { path: "/waiter-activity", label: "Waiter activity", short: "Waiters", icon: "staff", roles: ["admin", "manager", "owner"] },
+  // The waiter tablet. Waiter only: no other role places waiter orders, and a
+  // waiter reaches no other screen (the server refuses every other action).
+  { path: "/waiter", label: "Tables & orders", short: "Tables", icon: "tables", roles: ["waiter"] },
 ];
 
 /** Paths belonging to a feature that is not in service. */
@@ -69,6 +73,7 @@ export const HOME: Record<Role, string> = {
   billing: "/dashboard",
   kitchen: "/kitchen",
   cafe_billing: "/cafe",
+  waiter: "/waiter",
 };
 
 export function navFor(role: Role): NavItem[] {

@@ -13,7 +13,7 @@ server with a managed PostgreSQL. Details:
 ```
 .
 ├── pos/aws/backend   the server (the folder name is historical; nothing runs on AWS)
-├── pos/aws/db        migrations 001–012 with rollbacks, menu loaders
+├── pos/aws/db        migrations 001–013 with rollbacks, menu loaders
 ├── pos/web           the React staff app and guest QR menu
 ├── pos/tools         verification and security tools for test servers
 ├── docs/audit        audit reports, cloud sizing, load tests
@@ -91,6 +91,12 @@ wrong moment.
 | `billing` | The tills, tables, and the QR + website order boards |
 | `kitchen` | The kitchen display only. Never sees money |
 | `cafe_billing` | The outside cafe counter only |
+| `waiter` | The waiter tablet only: takes table orders and follows their own. Cannot bill, accept or reject, or see other waiters' orders |
+
+A waiter order goes to reception's QR orders board (Waiter orders view), which
+accepts or rejects it. Accepting sends it to the kitchen and puts it on the
+table's running bill in one step. Details:
+[docs/features/WAITER_ORDERING_PLAN.md](docs/features/WAITER_ORDERING_PLAN.md).
 
 The session token carries **only a user id**. The role is read from Postgres on
 every request, so changing someone's access — or deactivating a staff member
@@ -139,6 +145,8 @@ psql "$DB" -f pos/aws/db/migrations/008_fk_indexes.sql
 psql "$DB" -f pos/aws/db/migrations/009_phone_search_index.sql
 psql "$DB" -f pos/aws/db/migrations/010_stats_day_cache.sql
 psql "$DB" -f pos/aws/db/migrations/011_qr_order_retry_key.sql
+psql "$DB" -f pos/aws/db/migrations/012_revoke_schema_migrations.sql
+psql "$DB" -f pos/aws/db/migrations/013_waiter_orders.sql
 cd pos/aws/db && npm install && DATABASE_URL="$DB" node scripts/seed-menu.mjs
 
 # the POS server — JWT_SECRET must be 32+ characters or it refuses to sign in
@@ -154,12 +162,12 @@ cd pos/web && npm install && npm run dev
 ## Tests
 
 ```bash
-cd pos/aws/backend && npm test    # 368 tests, against posdb_test — see below
-cd pos/web && npm run check       # 266 tests + typecheck + build
+cd pos/aws/backend && npm test    # 470 tests, against posdb_test — see below
+cd pos/web && npm run check       # 306 tests + typecheck + build
 cd infra && npm test              # 39 CDK assertion tests
 ```
 
-The browser audit, `pos/web/e2e/audit.e2e.mjs` (62 specs), needs a live server
+The browser audit, `pos/web/e2e/audit.e2e.mjs` (70 specs), needs a live server
 on a seeded database; its header lists the accounts, tables and bar items.
 
 **The front-end tests need Node 22.22.2 or newer** (or 24.15+), the version

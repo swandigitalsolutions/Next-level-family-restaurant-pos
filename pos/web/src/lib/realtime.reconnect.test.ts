@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.stubGlobal("location", { protocol: "http:", host: "pos.local" } as Location);
   ring = vi.spyOn(alarmEngine, "ring").mockImplementation(() => {});
   ring.mockClear();
-  waiting = { live_orders: [], kitchen: [], website_orders: [] };
+  waiting = { live_orders: [], kitchen: [], website_orders: [], waiter: [] };
   fetchPending = vi.fn(async (channel: ServerChannel) => waiting[channel]);
   live = new RealtimeClient(fetchPending as never);
   events = [];
@@ -296,5 +296,59 @@ describe("restarts and repeated failures", () => {
     await greet(["kitchen"]);
     quiet.mockRestore();
     expect(after).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* FEAT-W: the waiter tablet's channel is caught up on reconnect like the
+   others, and the tablet refreshes - but nothing on it ever rings. */
+describe("the waiter channel", () => {
+  test("a waiter's own order updates never ring, live or after an outage", async () => {
+    await greet(["waiter"]);
+    FakeSocket.last!.push({ channel: "waiter", type: "waiter_order.accepted", ref: "r1", serverTime: at(5) });
+    await flush();
+    waiting.waiter = [{ key: "waiter_order.accepted:r2", createdAt: at(10) }];
+    await dropAndReturn(["waiter"], 20);
+    expect(fetchPending).toHaveBeenCalledWith("waiter");
+    expect(ring).not.toHaveBeenCalled();
+    expect(resyncs().length).toBeGreaterThanOrEqual(2);
+    expect(events.some((e) => e.type === "waiter_order.accepted")).toBe(true);
+  });
+});
+
+/* FW-02: reception kept ringing every 20 s after the only NEW order was
+   cancelled by its waiter or rejected on another till. When a quiet status
+   frame arrives on a channel that is still ringing, the client re-reads what
+   is waiting there and stops the alarm once nothing is. */
+describe("a ringing alarm with nothing left to answer", () => {
+  test("stops when a status frame leaves no NEW order on the channel", async () => {
+    await greet(["live_orders"]);
+    const ringing = vi.spyOn(alarmEngine, "isRinging").mockReturnValue(true);
+    const ack = vi.spyOn(alarmEngine, "acknowledge").mockImplementation(() => {});
+    waiting.live_orders = [];
+    FakeSocket.last!.push({ channel: "live_orders", type: "qr_order.status", ref: "r1", status: "CANCELLED", serverTime: at(5) });
+    await flush();
+    expect(ack).toHaveBeenCalledWith("qr");
+    ringing.mockRestore(); ack.mockRestore();
+  });
+
+  test("keeps ringing while another NEW order is still waiting", async () => {
+    await greet(["live_orders"]);
+    const ringing = vi.spyOn(alarmEngine, "isRinging").mockReturnValue(true);
+    const ack = vi.spyOn(alarmEngine, "acknowledge").mockImplementation(() => {});
+    waiting.live_orders = [qr("still-new", 3)];
+    FakeSocket.last!.push({ channel: "live_orders", type: "qr_order.status", ref: "r1", status: "REJECTED", serverTime: at(5) });
+    await flush();
+    expect(ack).not.toHaveBeenCalled();
+    ringing.mockRestore(); ack.mockRestore();
+  });
+
+  test("does not ask the server at all when that alarm is not ringing", async () => {
+    await greet(["live_orders"]);
+    const ringing = vi.spyOn(alarmEngine, "isRinging").mockReturnValue(false);
+    fetchPending.mockClear();
+    FakeSocket.last!.push({ channel: "live_orders", type: "qr_order.status", ref: "r1", status: "ACCEPTED", serverTime: at(5) });
+    await flush();
+    expect(fetchPending).not.toHaveBeenCalled();
+    ringing.mockRestore();
   });
 });

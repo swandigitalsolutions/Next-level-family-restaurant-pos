@@ -42,6 +42,10 @@ const CHANNELS_BY_ROLE: Record<Role, BroadcastChannel[]> = {
   // Strictly view-only. The owner watches the dashboard; they are not an
   // operator and must never be pulled into an operational alarm.
   owner: [],
+  // The waiter tablet hears only its own orders: every frame on this channel
+  // names one uid and goes to that user's sockets alone (publish below).
+  // Never live_orders or kitchen.
+  waiter: ["waiter"],
 };
 
 export function channelsForRole(role: Role): BroadcastChannel[] {
@@ -89,6 +93,19 @@ export class RealtimeHub {
 
   /** The sink installed into lib/broadcastClient. */
   publish = (channel: BroadcastChannel, payload: unknown): void => {
+    /* Per-user channel: the frame goes only to the sockets of the uid it
+       names, without that uid, and carries {type, ref} only. A frame naming
+       no one reaches no one. Every task applies this to fan-out deliveries
+       too, so it holds across replicas. */
+    if (channel === "waiter") {
+      const { to, type, ref } = (payload ?? {}) as { to?: unknown; type?: unknown; ref?: unknown };
+      if (typeof to !== "string" || !to) return;
+      const frame = JSON.stringify({ channel, type, ref, serverTime: new Date().toISOString() });
+      for (const client of this.clients) {
+        if (client.uid === to && client.channels.has(channel)) this.sendRaw(client, frame);
+      }
+      return;
+    }
     const frame = JSON.stringify({ channel, ...(payload as object), serverTime: new Date().toISOString() });
     for (const client of this.clients) {
       if (!client.channels.has(channel)) continue;
@@ -179,7 +196,7 @@ export class RealtimeHub {
 
   /** Observability for the /api/health endpoint. */
   stats(): { total: number; byChannel: Record<string, number> } {
-    const byChannel: Record<string, number> = { live_orders: 0, website_orders: 0, kitchen: 0 };
+    const byChannel: Record<string, number> = { live_orders: 0, website_orders: 0, kitchen: 0, waiter: 0 };
     for (const c of this.clients) for (const ch of c.channels) byChannel[ch] = (byChannel[ch] ?? 0) + 1;
     return { total: this.clients.size, byChannel };
   }

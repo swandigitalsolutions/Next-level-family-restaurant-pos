@@ -12,12 +12,13 @@
  */
 import { dispatch } from "../../lib/callable";
 import { assertRole, HttpError } from "../../lib/authz";
-import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
+import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, WAITER_ACTIVITY_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
 import { dateKey, round2, toFloat, toPositiveInt, ValidationError, MAX_BILL_AMOUNT } from "../../lib/money";
 import { getPool, withTransaction } from "../../lib/db";
 import { computeRolling } from "../../lib/statsService";
 import { posImageUrl } from "../../lib/assetUrl";
 import { priceFromCatalog } from "../../lib/catalogPrices";
+import { taxOf, lockSessionById, TABLE_TX } from "../../lib/tableSession";
 import { guestStatus } from "../http/qrApi";
 import { listOrders as listOrdersQuery } from "../../lib/billSearch";
 
@@ -46,9 +47,11 @@ const withVoid = (r: any) => ({
   voided_by: r.voided_by_username ?? null,
 });
 const sessionRow = (r: any) => {
-  const items = (r.items || []).map((it: any) => ({ item_kind: it.kind, item_id: it.itemId ?? null, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) }));
+  // order_ref: the waiter order a line came from (FEAT-W), so a save keeps it
+  // and a cancel can find the order's lines. The till never prints it.
+  const items = (r.items || []).map((it: any) => ({ item_kind: it.kind, item_id: it.itemId ?? null, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal), order_ref: it.src?.kind === "qr" ? it.src.ref ?? null : null }));
   const subtotal = round2(items.reduce((s: number, i: any) => s + i.line_total, 0));
-  const tax = round2(items.reduce((s: number, i: any) => s + (i.line_total * i.tax_rate) / 100, 0));
+  const tax = taxOf(items.map((i: any) => ({ lineTotal: i.line_total, taxRate: i.tax_rate })));
   return { id: r.id, table_id: r.table_id, table_no: r.table_no, customer_name: r.customer_name, customer_phone: r.customer_phone, status: r.status, opened_at: r.opened_at ? new Date(r.opened_at).toISOString() : null, settled_at: r.settled_at ? new Date(r.settled_at).toISOString() : null, items, subtotal, tax, grand_total: round2(subtotal + tax) };
 };
 const websiteOrderRow = (r: any) => ({
@@ -66,8 +69,12 @@ const kitchenTicketRow = (r: any) => ({
   id: r.id, source: r.source, source_id: r.source_id, ref: r.ref, table_label: r.table_label ?? null, customer_name: r.customer_name ?? "",
   items: (r.items || []).map((it: any) => ({ name: it.name, kind: it.kind, qty: Number(it.qty) || 0, note: it.note ?? "" })),
   status: r.status, note: r.note ?? "", accepted_by: r.accepted_by_username ?? "",
+  // The waiter who took the order (FEAT-W); null for guest and website orders.
+  ordered_by: r.ordered_by_username ?? null,
   created_at: r.created_at ? new Date(r.created_at).toISOString() : null, ready_at: r.ready_at ? new Date(r.ready_at).toISOString() : null, done_at: r.done_at ? new Date(r.done_at).toISOString() : null,
 });
+/** The longest waiterActivity range, in days (security L2). */
+const MAX_ACTIVITY_DAYS = 92;
 const qrOrderRow = (r: any) => ({
   id: r.public_ref, order_no: r.order_no, public_ref: r.public_ref, table_id: r.table_id, table_label: r.table_no,
   customer_name: r.customer_name, note: r.note ?? null, status: r.status, kitchen_ticket_id: r.kitchen_ticket_id ?? null, kitchen_status: r.kitchen_status ?? null,
@@ -77,7 +84,11 @@ const qrOrderRow = (r: any) => ({
   effective_status: guestStatus(r.status, r.kitchen_status),
   subtotal: Number(r.subtotal), tax: Number(r.tax), grand_total: Number(r.grand_total), pushed_to_bill: r.pushed_to_bill ? 1 : 0,
   table_session_id: r.table_session_id ?? null, created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
-  items: (r.items || []).map((it: any) => ({ item_kind: it.kind, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) })),
+  items: (r.items || []).map((it: any) => ({ item_kind: it.kind, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal), note: it.note ?? null })),
+  // FEAT-W: who placed it, and what happened to a waiter order.
+  origin: r.origin ?? "guest", waiter_username: r.waiter_username ?? null,
+  reject_reason: r.status === "REJECTED" ? r.reject_reason ?? null : null,
+  resubmitted_from: r.resubmitted_from ?? null,
 });
 /** A paging argument clamped to [min, max]. `parseInt("abc")` is NaN, and
  * Math.min/Math.max pass NaN straight through to `LIMIT $n`, which Postgres
@@ -129,7 +140,7 @@ export const handler = dispatch({
       const s = byTable.get(t.id);
       const items = s ? s.items || [] : [];
       const subtotal = round2(items.reduce((a: number, i: any) => a + Number(i.price) * Number(i.qty), 0));
-      const tax = round2(items.reduce((a: number, i: any) => a + (Number(i.price) * Number(i.qty) * (Number(i.taxRate) || 0)) / 100, 0));
+      const tax = taxOf(items.map((i: any) => ({ lineTotal: round2(Number(i.price) * Number(i.qty)), taxRate: Number(i.taxRate) || 0 })));
       return { id: t.id, table_no: t.table_no, seats: t.seats, status: s ? "open" : "available", session_id: s ? s.id : null, customer_name: s ? s.customer_name : null, customer_phone: s ? s.customer_phone : null, opened_at: s ? new Date(s.opened_at).toISOString() : null, subtotal, tax, grand_total: round2(subtotal + tax), item_count: items.reduce((a: number, i: any) => a + Number(i.qty), 0) };
     });
   },
@@ -167,21 +178,34 @@ export const handler = dispatch({
     const subtotal = round2(clean.reduce((a: number, i: any) => a + i.lineTotal, 0));
     // Per line, as the settled bill is taxed (lib/money taxAfterDiscount). No
     // discount exists yet while a table is open, so this is the full-value tax.
-    const tax = round2(clean.reduce((a: number, i: any) => a + round2((i.lineTotal * i.taxRate) / 100), 0));
+    // Half-up in whole paise per line (T-12), the rule every order on the
+    // table was priced by, so the bill equals the sum of its orders.
+    const tax = taxOf(clean);
     if (subtotal + tax > MAX_BILL_AMOUNT) throw new ValidationError("This table's bill is too large — please check the prices and quantities");
 
     /* Locked, and only while the table is still open. Without the lock a save
        that raced a settle landed AFTER it, rewriting the lines of a session
        whose bills had already been printed; without the status check a stale
        tab could do the same at leisure. */
+    // READ COMMITTED in the one lock order (lib/tableSession): the table, then
+    // the session. SERIALIZABLE made saves on unrelated tables conflict (QA-C9).
     return withTransaction(async (client) => {
-      const cur = await client.query("SELECT status FROM table_sessions WHERE id=$1 FOR UPDATE", [id]);
+      const locked = await lockSessionById(client, id);
+      const cur = { rowCount: locked ? 1 : 0, rows: locked ? [locked] : [] };
       if (!cur.rowCount) throw new HttpError(404, "not-found", "Table session not found");
       if (cur.rows[0].status !== "open") throw new HttpError(409, "failed-precondition", "This table has already been settled");
+      /* Keep a line's waiter-order tag only when that order really is a waiter
+         order on THIS bill; a forged or foreign tag is dropped, so a cancel
+         can never take someone else's lines off. */
+      const ours = new Set((await client.query("SELECT public_ref FROM qr_orders WHERE table_session_id=$1 AND origin='waiter'", [id])).rows.map((r: any) => r.public_ref));
+      clean.forEach((line: any, i: number) => {
+        const ref = sent[i]?.order_ref;
+        if (typeof ref === "string" && ours.has(ref)) line.src = { kind: "qr", ref };
+      });
       await client.query("UPDATE table_sessions SET items=$2, customer_name=$3, customer_phone=$4, subtotal=$5, tax=$6, grand_total=$7 WHERE id=$1", [id, JSON.stringify(clean), String(body?.customer_name || "Walk-in").trim() || "Walk-in", String(body?.customer_phone || "-").trim() || "-", subtotal, tax, round2(subtotal + tax)]);
       const res = await client.query("SELECT * FROM table_sessions WHERE id=$1", [id]);
       return sessionRow(res.rows[0]);
-    });
+    }, TABLE_TX);
   },
 
   async listBills(body, event) {
@@ -277,6 +301,58 @@ export const handler = dispatch({
     return { entries: rows.map((d) => ({ id: d.id, actor_id: d.actor_uid, actor_username: d.actor_username, actor_role: d.actor_role, action: d.action, entity_type: d.entity_type, entity_id: d.entity_id, details: d.details, created_at: new Date(d.created_at).toISOString() })), has_more: found.length > lim, total: null, limit: lim, offset };
   },
 
+  /** Waiter activity (FEAT-W) for admin, owner and manager: per-waiter order
+   * counts and the waiter_order.* audit entries over a date range (default
+   * today). Deliberately NOT the general audit log, which the manager may not
+   * read (AUDIT_ROLES). */
+  async waiterActivity(body, event) {
+    assertRole(event as any, WAITER_ACTIVITY_ROLES as any);
+    const pool = await getPool();
+    const today = dateKey(new Date(), RESTAURANT_TZ);
+    /* A date that is given must be a real calendar day (2026-13-45 reached
+       Postgres as ::date and came back a 500), and the range is capped so one
+       request cannot scan years of the audit log (security L2). */
+    const realDay = (raw: unknown, name: string): string | null => {
+      if (raw === undefined || raw === null || raw === "") return null;
+      const s = String(raw);
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+      if (!m || new Date(t).toISOString().slice(0, 10) !== s) throw new HttpError(422, "invalid-argument", `${name} must be a real date, YYYY-MM-DD`);
+      return s;
+    };
+    const from = realDay(body?.from, "from") ?? today;
+    const to = realDay(body?.to, "to") ?? from;
+    if (to < from) throw new HttpError(422, "invalid-argument", "to must not be before from");
+    const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
+    if (days > MAX_ACTIVITY_DAYS) throw new HttpError(422, "invalid-argument", `Choose at most ${MAX_ACTIVITY_DAYS} days`);
+    const [counts, entries] = await Promise.all([
+      pool.query(
+        `SELECT o.waiter_uid, max(o.waiter_username) AS username, max(u.full_name) AS full_name,
+                count(*)::int AS orders,
+                count(*) FILTER (WHERE o.kitchen_ticket_id IS NOT NULL)::int AS accepted,
+                count(*) FILTER (WHERE o.status = 'REJECTED')::int AS rejected,
+                count(*) FILTER (WHERE o.status = 'CANCELLED')::int AS cancelled,
+                count(*) FILTER (WHERE o.status = 'NEW')::int AS pending
+           FROM qr_orders o LEFT JOIN users u ON u.uid = o.waiter_uid
+          WHERE o.origin = 'waiter' AND o.date_key BETWEEN $1 AND $2
+          GROUP BY o.waiter_uid ORDER BY max(o.waiter_username)`,
+        [from, to],
+      ),
+      pool.query(
+        `SELECT * FROM audit_log
+          WHERE action LIKE 'waiter\\_order.%' ESCAPE '\\'
+            AND created_at >= ($1::date::timestamp AT TIME ZONE $3) AND created_at < (($2::date + 1)::timestamp AT TIME ZONE $3)
+          ORDER BY created_at DESC, id DESC LIMIT 500`,
+        [from, to, RESTAURANT_TZ],
+      ),
+    ]);
+    return {
+      from, to,
+      waiters: counts.rows.map((r) => ({ uid: r.waiter_uid, username: r.username, full_name: r.full_name ?? "", orders: r.orders, accepted: r.accepted, rejected: r.rejected, cancelled: r.cancelled, pending: r.pending })),
+      entries: entries.rows.map((d) => ({ id: d.id, actor_username: d.actor_username, action: d.action, entity_id: d.entity_id, details: d.details, created_at: new Date(d.created_at).toISOString() })),
+    };
+  },
+
   async dashboard(_body, event) {
     // Takings: the roles the Dashboard screen is shown to (web nav.ts). Not
     // the kitchen (README rule 4) and not the cafe till.
@@ -365,13 +441,15 @@ export const handler = dispatch({
     const scope = String(body?.scope ?? "").toLowerCase();
     const dateF = body?.date || "";
     const where: string[] = []; const params: any[] = [];
-    if (["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"].includes(status)) { params.push(status); where.push(`status = $${params.length}`); }
+    if (["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED", "REJECTED"].includes(status)) { params.push(status); where.push(`status = $${params.length}`); }
+    const origin = String(body?.origin ?? "").toLowerCase();
+    if (origin === "waiter" || origin === "guest") { params.push(origin); where.push(`origin = $${params.length}`); }
     if (dateF) { params.push(dateF); where.push(`date_key = $${params.length}`); }
     else if (scope !== "all") { params.push(dateKey(new Date(), RESTAURANT_TZ)); where.push(`date_key = $${params.length}`); }
     const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
     const rows = (await pool.query(`SELECT * FROM qr_orders ${whereSql} ORDER BY created_at DESC LIMIT 500`, params)).rows;
     let orders = rows.map(qrOrderRow);
-    if (scope === "active") orders = orders.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED");
+    if (scope === "active") orders = orders.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED" && o.status !== "REJECTED");
     return { orders, status_flow: ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] };
   },
 

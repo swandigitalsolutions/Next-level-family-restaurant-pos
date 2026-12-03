@@ -10,7 +10,7 @@ import { callable } from "./api";
 import { FEATURES } from "./features";
 import type { KitchenTicket, QrOrder, WebsiteOrder } from "./types";
 
-export type ServerChannel = "live_orders" | "website_orders" | "kitchen";
+export type ServerChannel = "live_orders" | "website_orders" | "kitchen" | "waiter";
 
 export interface PendingOrder {
   /** Same identity as the live event for this order, so it rings only once. */
@@ -23,6 +23,8 @@ export type PendingFetcher = (channel: ServerChannel) => Promise<PendingOrder[]>
 export const alarmKey = (type: string, id: string): string => `${type}:${id}`;
 
 export const fetchPendingOrders: PendingFetcher = async (channel) => {
+  // A waiter's own orders never ring; the tablet refetches them on resync.
+  if (channel === "waiter") return [];
   if (channel === "live_orders") {
     // scope "all": an order placed before midnight is still waiting after it.
     const out = await callable<{ orders: QrOrder[] }>("queries", "qrAdminOrders", { status: "NEW", scope: "all" });
