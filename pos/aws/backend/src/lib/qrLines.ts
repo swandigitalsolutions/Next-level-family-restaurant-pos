@@ -11,6 +11,7 @@ import type { Pool, PoolClient } from "pg";
 import { MAX_QR_LINE_QTY } from "./config";
 import { round2, lineTaxPaise, toPaise } from "./money";
 import { posImageUrl } from "./assetUrl";
+import { INVISIBLE_CHARS } from "./cleanText";
 
 type Db = Pool | PoolClient;
 
@@ -61,7 +62,7 @@ export const MAX_LINE_NOTE = 140;
 export function cleanLineNote(raw: unknown): string | undefined {
   if (raw === undefined || raw === null) return undefined;
   // eslint-disable-next-line no-control-regex
-  const s = String(raw).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+  const s = String(raw).replace(INVISIBLE_CHARS, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
   if (!s) return undefined;
   if (s.length > MAX_LINE_NOTE) throw new QrLineError(`An item note can be at most ${MAX_LINE_NOTE} characters.`);
   return s;

@@ -401,3 +401,18 @@ test("waiterActivity's day is the restaurant's day (IST), whatever the time now"
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.entries.map((e: any) => e.created_at).sort(), ["2026-12-01T18:31:00.000Z", "2026-12-02T05:00:00.000Z", "2026-12-02T18:29:00.000Z"]);
 });
+
+test("security L1: invisible characters never reach a stored note or reason", async () => {
+  const sneaky = "less\u200B spicy\u202E\u2066 x\uFEFF\u200F\u2069\u2060";
+  const o = await call("waiter", "createOrder", w1, order({ note: `window${"\u202E"} seat`, items: [{ id: tikka, qty: 1, note: sneaky }] }));
+  assert.equal(o.status, 200, JSON.stringify(o.body));
+  const row = (await pool.query("SELECT note, items FROM qr_orders WHERE public_ref=$1", [o.body.ref])).rows[0];
+  assert.equal(row.note, "window seat");
+  assert.equal(row.items[0].note, "less spicy x");
+  const r = await call("qrOrdersAdmin", "rejectQrOrder", cashier, { ref: o.body.ref, reason: "\u202Eout of\u200B stock" });
+  assert.equal(r.status, 200);
+  assert.equal((await pool.query("SELECT reject_reason FROM qr_orders WHERE public_ref=$1", [o.body.ref])).rows[0].reject_reason, "out of stock");
+  // nothing but invisible characters is no reason at all
+  const o2 = await call("waiter", "createOrder", w1, order());
+  assert.equal((await call("qrOrdersAdmin", "rejectQrOrder", cashier, { ref: o2.body.ref, reason: "\u200B\u202E\uFEFF" })).status, 422);
+});

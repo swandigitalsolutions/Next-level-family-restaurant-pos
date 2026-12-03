@@ -34,7 +34,7 @@ export type Cart = CartLine[];
 
 /** Invisible characters that can disguise text: zero-width spaces and joiners,
  * direction marks and overrides/isolates, word joiner, BOM (security L1). */
-const INVISIBLE = /[​-‏‪-‮⁠-⁩﻿]/g;
+const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 
 /** Invisible characters removed, control characters out, whitespace
  * collapsed, trimmed, capped. The server applies the same rule. */
