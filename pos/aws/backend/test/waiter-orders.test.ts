@@ -387,3 +387,17 @@ test("W-UI-01/03: the board can list waiter orders only, with the waiter's name,
   assert.equal(t.items[0].note, "less spicy");
   assert.ok(!/price|total|amount|subtotal|grand/i.test(JSON.stringify(kt.body)), "the kitchen never sees money (W-SEC-07)");
 });
+
+test("waiterActivity's day is the restaurant's day (IST), whatever the time now", async () => {
+  const add = (at: string, action = "waiter_order.create") =>
+    pool.query("INSERT INTO audit_log (actor_uid, actor_username, actor_role, action, entity_type, entity_id, created_at) VALUES ($1,'waiter1','waiter',$2,'qr_order','x',$3)", [w1.uid, action, at]);
+  await add("2026-12-01T18:29:00Z"); // 23:59 IST on 1 Dec: not 2 Dec
+  await add("2026-12-01T18:31:00Z"); // 00:01 IST on 2 Dec
+  await add("2026-12-02T05:00:00Z"); // 10:30 IST on 2 Dec
+  await add("2026-12-02T18:29:00Z"); // 23:59 IST on 2 Dec
+  await add("2026-12-02T18:31:00Z"); // 00:01 IST on 3 Dec: not 2 Dec
+  const admin = { role: "admin", uid: await seedUser(pool, "admin", "boss") };
+  const r = await call("queries", "waiterActivity", admin, { from: "2026-12-02", to: "2026-12-02" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.entries.map((e: any) => e.created_at).sort(), ["2026-12-01T18:31:00.000Z", "2026-12-02T05:00:00.000Z", "2026-12-02T18:29:00.000Z"]);
+});
