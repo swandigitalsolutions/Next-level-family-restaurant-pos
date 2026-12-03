@@ -11,11 +11,11 @@
  * role and no permissions — the server re-reads those from Postgres on every
  * request — so a stolen token cannot be edited into a more powerful one.
  */
+import { clearAllDrafts } from "./waiterCart";
 
 const TOKEN_KEY = "nlfr.session.token";
 
 /** Fired on `window` when the server refuses this device's session token. */
-import { clearAllDrafts } from "./waiterCart";
 export const AUTH_LOST_EVENT = "nlfr:auth-lost";
 
 export interface SessionUser {
