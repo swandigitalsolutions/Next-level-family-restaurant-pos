@@ -324,7 +324,7 @@ export const handler = dispatch({
       pool.query(
         `SELECT * FROM audit_log
           WHERE action LIKE 'waiter\\_order.%' ESCAPE '\\'
-            AND created_at >= ($1::date AT TIME ZONE $3) AND created_at < (($2::date + 1) AT TIME ZONE $3)
+            AND created_at >= ($1::date::timestamp AT TIME ZONE $3) AND created_at < (($2::date + 1)::timestamp AT TIME ZONE $3)
           ORDER BY created_at DESC, id DESC LIMIT 500`,
         [from, to, RESTAURANT_TZ],
       ),
