@@ -15,6 +15,7 @@
 const TOKEN_KEY = "nlfr.session.token";
 
 /** Fired on `window` when the server refuses this device's session token. */
+import { clearAllDrafts } from "./waiterCart";
 export const AUTH_LOST_EVENT = "nlfr:auth-lost";
 
 export interface SessionUser {
@@ -185,6 +186,8 @@ export async function me(): Promise<SessionUser> {
 export function logout(): void {
   const token = getToken();
   setToken(null);
+  // A shared waiter tablet keeps no cart, note or retry key for the next person.
+  clearAllDrafts();
   if (!token) return;
   void fetch("/api/auth/logout", {
     method: "POST",
