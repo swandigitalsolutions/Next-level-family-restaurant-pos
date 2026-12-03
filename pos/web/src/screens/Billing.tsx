@@ -20,7 +20,7 @@ import { callable } from "../lib/api";
 import { usePendingSale } from "../lib/usePendingSale";
 import { PendingSaleBanner } from "../components/PendingSaleBanner";
 import type { PendingSale } from "../lib/pendingSale";
-import { money } from "../lib/format";
+import { byTableNo, money } from "../lib/format";
 import { previewBills, taxBeforeDiscount, toPaise } from "../lib/billMath";
 import {
   Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast,
@@ -616,7 +616,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
               <Spinner label="Loading tables" />
             ) : (
               <div className="till-table-strip">
-                {(tables.data ?? []).map((t) => (
+                {[...(tables.data ?? [])].sort(byTableNo).map((t) => (
                   <button
                     key={t.id}
                     type="button"

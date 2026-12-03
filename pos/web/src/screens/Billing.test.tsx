@@ -498,3 +498,12 @@ describe("a table bill holding a waiter order", () => {
     ]);
   });
 });
+
+/* N4b: the tables strip reads in floor order, T1 T2 ... T10, not T1 T10 T2. */
+test("the till lists tables in natural order", async () => {
+  callable.fn = makeCallable({ ...baseMap, "queries.listTables": ["T10", "G2", "T2", "T1", "G1"].map((no, i) => table({ id: `t${i}`, table_no: no })) });
+  renderScreen(<BillingScreen kind="food" />);
+  const strip = await screen.findByRole("region", { name: "Tables" });
+  await within(strip).findByText("T10");
+  expect(within(strip).getAllByRole("button").map((b) => b.querySelector("strong")?.textContent)).toEqual(["G1", "G2", "T1", "T2", "T10"]);
+});
