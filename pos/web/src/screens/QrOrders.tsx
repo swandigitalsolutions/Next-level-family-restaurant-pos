@@ -19,14 +19,19 @@ import { reasonError, cleanNote, MAX_REASON } from "../lib/waiterCart";
 import type { QrOrder, QrStatus } from "../lib/types";
 import "./Boards.css";
 
-const FILTERS: Array<{ value: QrStatus | "ALL"; label: string }> = [
+type Filter = QrStatus | "ALL" | "CLOSED";
+const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: "ALL", label: "All" },
   { value: "NEW", label: "New" },
   { value: "ACCEPTED", label: "Accepted" },
   { value: "PREPARING", label: "Cooking" },
   { value: "READY", label: "Ready" },
   { value: "SERVED", label: "Served" },
+  { value: "CLOSED", label: "Closed" },
 ];
+
+/** Cancelled or rejected: off the working board, kept under Closed (FW-01). */
+const isClosed = (o: QrOrder) => o.status === "CANCELLED" || o.status === "REJECTED";
 
 const TONE: Record<QrStatus, PillTone> = {
   NEW: "new",
@@ -56,7 +61,7 @@ function shownStatus(order: QrOrder): QrStatus {
 }
 
 export function QrOrdersScreen() {
-  const [filter, setFilter] = useState<QrStatus | "ALL">("ALL");
+  const [filter, setFilter] = useState<Filter>("ALL");
   const [source, setSource] = useState<Source>("all");
   const [ask, setAsk] = useState<ReasonAsk | null>(null);
   const { data, error, initial, reload } = useQuery<{ orders: QrOrder[] }>("queries", "qrAdminOrders", { scope: "all" });
@@ -75,12 +80,18 @@ export function QrOrdersScreen() {
     [allOrders, source],
   );
   const counts = useMemo(() => {
-    const out: Record<string, number> = { ALL: orders.length };
-    for (const o of orders) out[shownStatus(o)] = (out[shownStatus(o)] ?? 0) + 1;
+    const out: Record<string, number> = { ALL: 0, CLOSED: 0 };
+    for (const o of orders) {
+      if (isClosed(o)) { out.CLOSED += 1; continue; }
+      out.ALL += 1;
+      out[shownStatus(o)] = (out[shownStatus(o)] ?? 0) + 1;
+    }
     return out;
   }, [orders]);
 
-  const visible = filter === "ALL" ? orders : orders.filter((o) => shownStatus(o) === filter);
+  const visible = filter === "CLOSED"
+    ? orders.filter(isClosed)
+    : orders.filter((o) => !isClosed(o) && (filter === "ALL" || shownStatus(o) === filter));
 
   function flash(message: string) {
     setToast(message);
@@ -147,9 +158,9 @@ export function QrOrdersScreen() {
         value={source}
         onChange={setSource}
         options={[
-          { value: "all", label: "All orders", count: allOrders.length },
-          { value: "waiter", label: "Waiter orders", count: allOrders.filter(isWaiter).length },
-          { value: "guest", label: "Guest QR", count: allOrders.filter((o) => !isWaiter(o)).length },
+          { value: "all", label: "All orders", count: allOrders.filter((o) => !isClosed(o)).length },
+          { value: "waiter", label: "Waiter orders", count: allOrders.filter((o) => isWaiter(o) && !isClosed(o)).length },
+          { value: "guest", label: "Guest QR", count: allOrders.filter((o) => !isWaiter(o) && !isClosed(o)).length },
         ]}
       />
 
