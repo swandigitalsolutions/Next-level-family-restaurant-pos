@@ -71,3 +71,10 @@ export function todayKey(now = new Date()): string {
 export function titleCase(s: string): string {
   return s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
+
+const naturalCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+/** Table numbers in floor order: T1, T2 ... T10, not T1, T10, T2 (N4). The
+ * server sorts the waiter's tables the same way. */
+export function byTableNo(a: { table_no: string }, b: { table_no: string }): number {
+  return naturalCollator.compare(String(a.table_no), String(b.table_no));
+}
