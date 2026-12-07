@@ -18,7 +18,7 @@ import { withTransaction } from "../../lib/db";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
 import { assertCancellable, cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
-import { appendLinesToOpenSession, sessionTotals, lockSessionById, TABLE_TX } from "../../lib/tableSession";
+import { appendLinesToOpenSession, sessionTotals, lockSessionById, releaseIfIdle, TABLE_TX } from "../../lib/tableSession";
 import { cleanText } from "../../lib/cleanText";
 
 const OPERATIONAL = ["billing", "manager", "admin"] as const;
@@ -26,11 +26,6 @@ const OPERATIONAL = ["billing", "manager", "admin"] as const;
 /** Guest statuses a guest order may be put on the bill from: everything it
  * could be pushed from before, as an allow-list (security R2). */
 const GUEST_PUSHABLE = ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED"];
-
-/** Is this session line exactly the order line it was added as? */
-const sameLine = (a: any, b: any) =>
-  String(a?.itemId ?? "") === String(b?.itemId ?? "") && Number(a?.qty) === Number(b?.qty) &&
-  Number(a?.price) === Number(b?.price) && Number(a?.lineTotal) === Number(b?.lineTotal);
 
 const requiredReason = (raw: unknown, what: string): string => {
   const r = cleanText(raw, MAX_REASON, "The reason");
@@ -61,12 +56,13 @@ export const handler = dispatch({
       if (isWaiter && status !== "CANCELLED") {
         throw new HttpError(409, "failed-precondition", "A waiter order moves on through Accept and the kitchen, not here.");
       }
-      if (!legalQrTransition(from, status)) throw new HttpError(409, "failed-precondition", `Cannot move an order from ${from} to ${status}`);
+      // A guest order on the bill (SERVED) can still be cancelled with a reason, taking its lines off.
+      if (!legalQrTransition(from, status) && !(status === "CANCELLED" && order.pushed_to_bill)) throw new HttpError(409, "failed-precondition", `Cannot move an order from ${from} to ${status}`);
 
       let removed: { lines: number; amount: number } | null = null;
       if (status === "CANCELLED") {
         assertCancellable(order.kitchen_status);
-        if (isWaiter && order.pushed_to_bill) {
+        if (order.pushed_to_bill) {
           // Food may already be cooking: say why.
           if (!reasonText) throw new HttpError(422, "invalid-argument", "A reason is required to cancel an accepted order.");
           removed = await takeOffTheBill(client, order);
@@ -153,7 +149,8 @@ export const handler = dispatch({
       const { sessionId } = await appendLinesToOpenSession(
         client,
         { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: order.customer_name || "Walk-in", openedByUid: caller.uid },
-        items,
+        // Tagged like a waiter's: a till save cannot drop them, only a reasoned cancel.
+        items.map((l) => ({ ...l, src: { kind: "qr", ref } })),
       );
       await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2, status='SERVED', updated_at=now() WHERE public_ref=$1", [ref, sessionId]);
       const after = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref]);
@@ -163,15 +160,13 @@ export const handler = dispatch({
 });
 
 /**
- * Take a cancelled waiter order's lines back off its open table bill, in the
- * cancel's transaction (approved rule, WAITER_ORDERING_PLAN.md):
- *   all of its tagged lines still there exactly as added -> remove them;
- *   none left (the till already took them off)           -> remove nothing;
- *   some left, or edited                                  -> 409, change nothing;
- *   the bill already settled                              -> 409: void the bill.
+ * Take a cancelled order's lines back off its open table bill, in the cancel's
+ * transaction: whatever still carries its tag comes off (a part moved to
+ * another table went untagged and stays billed there, #40); a settled bill
+ * -> 409: void the bill.
  * The session row is locked, so a settle racing this waits or wins cleanly.
  */
-async function takeOffTheBill(client: any, order: any): Promise<{ lines: number; amount: number }> {
+export async function takeOffTheBill(client: any, order: any): Promise<{ lines: number; amount: number }> {
   // The order is already locked; then the table, then the session (the one lock order).
   const sess = order.table_session_id ? await lockSessionById(client, order.table_session_id) : null;
   if (!sess || sess.status !== "open") {
@@ -179,14 +174,13 @@ async function takeOffTheBill(client: any, order: any): Promise<{ lines: number;
   }
   const items: any[] = Array.isArray(sess.items) ? sess.items : [];
   const mine = items.filter((l) => l?.src?.kind === "qr" && l?.src?.ref === order.public_ref);
-  if (mine.length === 0) return { lines: 0, amount: 0 };
-  const added: any[] = Array.isArray(order.items) ? order.items : [];
-  if (mine.length !== added.length || !mine.every((l, i) => sameLine(l, added[i]))) {
-    throw new HttpError(409, "failed-precondition", "The table bill has been changed since this order was added. Remove its items on the table bill, then cancel.");
-  }
   const rest = items.filter((l) => !(l?.src?.kind === "qr" && l?.src?.ref === order.public_ref));
-  const t = sessionTotals(rest);
-  await client.query("UPDATE table_sessions SET items=$2, subtotal=$3, tax=$4, grand_total=$5 WHERE id=$1",
-    [sess.id, JSON.stringify(rest), t.subtotal, t.tax, t.grandTotal]);
-  return { lines: mine.length, amount: sessionTotals(mine).grandTotal };
+  if (mine.length) {
+    const t = sessionTotals(rest);
+    await client.query("UPDATE table_sessions SET items=$2, subtotal=$3, tax=$4, grand_total=$5 WHERE id=$1",
+      [sess.id, JSON.stringify(rest), t.subtotal, t.tax, t.grandTotal]);
+  }
+  // #29: the last order off an empty bill frees the table there and then.
+  await releaseIfIdle(client, { ...sess, items: rest }, order.public_ref);
+  return { lines: mine.length, amount: mine.length ? sessionTotals(mine).grandTotal : 0 };
 }

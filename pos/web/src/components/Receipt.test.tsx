@@ -3,16 +3,17 @@
  * cancelled bill can never pass as a valid one, and each receipt gets its own
  * 80mm page rather than the driver's default paper.
  */
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { PrintArea, Receipt, type ReceiptData } from "./Receipt";
+import { printWhenReady } from "../lib/receipts";
 
 const bill: ReceiptData = {
   bill_no: "FOOD-000042",
-  created_at: "27/09/2026, 9:04 pm",
+  created_at: "27 Sept 2026, 09:04 pm",
   type: "FOOD",
   payment_method: "Cash",
-  items: [{ item_name: "Masala Dosa", qty: 2, line_total: 240 }],
+  items: [{ item_name: "Masala Dosa", qty: 2, price: 120, line_total: 240 }],
   subtotal: 240,
   tax: 0,
   discount: 0,
@@ -20,6 +21,63 @@ const bill: ReceiptData = {
 };
 
 describe("receipt", () => {
+  test("prints the restaurant's GSTIN, and a GST bill shows CGST and SGST halves", () => {
+    render(<Receipt data={{ ...bill, subtotal: 200, discount: 0, tax: 10, grand_total: 210, gst_rate: 5 }} />);
+    expect(screen.getByText("GSTIN: 29DAJPM7356F1Z8")).toBeInTheDocument();
+    expect(screen.getByText("CGST @2.5%")).toBeInTheDocument();
+    expect(screen.getByText("SGST @2.5%")).toBeInTheDocument();
+    expect(screen.getAllByText("5.00")).toHaveLength(2);
+  });
+
+  test("is a full tax invoice: logo, name, GSTIN, FSSAI, bill details, qty × rate, round-off, SAC", () => {
+    render(<Receipt data={{ ...bill, subtotal: 247, tax: 12.35, round_off: -0.35, grand_total: 259, gst_rate: 5, table_no: "T7", cashier: "Ravi Kumar" }} />);
+    const logo = document.querySelector<HTMLImageElement>(".receipt-logo")!;
+    expect(logo.getAttribute("src")).toBe("/brand/logo-badge.png");
+    expect(screen.getByText("NEXT LEVEL FAMILY RESTAURANT")).toBeInTheDocument();
+    expect(screen.getByText("FSSAI Lic. No: 21226012000778")).toBeInTheDocument();
+    expect(screen.getByText("TAX INVOICE")).toBeInTheDocument();
+    expect(screen.getByText("Bill No: FOOD-000042")).toBeInTheDocument();
+    expect(screen.getByText("Date: 27 Sept 2026, 09:04 pm")).toBeInTheDocument();
+    expect(screen.getByText("Table: T7")).toBeInTheDocument();
+    expect(screen.getByText("Cashier: Ravi Kumar")).toBeInTheDocument();
+    expect(screen.getByText("2 × 120.00")).toBeInTheDocument();
+    expect(screen.getByText("Round off")).toBeInTheDocument();
+    expect(screen.getByText("-0.35")).toBeInTheDocument();
+    expect(screen.getByText("Paid by")).toBeInTheDocument();
+    expect(screen.getByText("SAC 996331")).toBeInTheDocument();
+    expect(screen.getByText("Thank you, visit again!")).toBeInTheDocument();
+  });
+
+  test("a counter bill has no table line, and a whole-rupee bill no round-off line", () => {
+    render(<Receipt data={bill} />);
+    expect(screen.queryByText(/^Table:/)).toBeNull();
+    expect(screen.queryByText("Round off")).toBeNull();
+  });
+
+  test("a round-up prints with a plus sign", () => {
+    render(<Receipt data={{ ...bill, subtotal: 198.5, round_off: 0.5, grand_total: 199 }} />);
+    expect(screen.getByText("+0.50")).toBeInTheDocument();
+  });
+
+  test("printing waits for the logo to be decoded, so the first print is not missing it", async () => {
+    render(<PrintArea receipts={[bill]} />);
+    let decoded!: () => void;
+    const decoding = new Promise<void>((asked) => {
+      document.querySelector<HTMLImageElement>(".print-area .receipt-logo")!.decode = () => {
+        asked();
+        return new Promise<void>((r) => { decoded = r; });
+      };
+    });
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    const done = printWhenReady();
+    await decoding;
+    expect(print).not.toHaveBeenCalled();
+    decoded();
+    await done;
+    expect(print).toHaveBeenCalledTimes(1);
+    print.mockRestore();
+  });
+
   test("a fresh sale carries no marking", () => {
     render(<Receipt data={bill} />);
     expect(screen.queryByText("DUPLICATE")).toBeNull();

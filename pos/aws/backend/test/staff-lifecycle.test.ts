@@ -90,6 +90,32 @@ test("listStaff returns people under `staff`, identified by `id`", async () => {
   assert.equal(JSON.stringify(out).includes("pbkdf2"), false);
 });
 
+test("the owner reads the staff list but every staff write is refused with 403", async () => {
+  const boss = await admin();
+  const pool = await getPool();
+  const ownerUid = await seedUser(pool, "owner", "proprietor");
+  await writeCredential(ownerUid, generatePasswordHash("Owner#2026", "pbkdf2:sha256"), "proprietor");
+  const owner = (await loginAs("proprietor", "Owner#2026")).body.token as string;
+
+  const out = await call<{ staff: any[] }>(owner, "listStaff");
+  assert.deepEqual(out.staff.map((s) => [s.username, s.role, s.status]).sort(), [["boss", "admin", "active"], ["proprietor", "owner", "active"]]);
+
+  const writes: Array<[string, unknown]> = [
+    ["createStaff", { username: "newcook", password: "Kitchen#2026", full_name: "Suresh", role: "kitchen" }],
+    ["updateStaff", { uid: boss.uid, role: "billing" }],
+    ["updateStaff", { uid: boss.uid, password: "Reset#20261" }],
+    ["deactivateStaff", { uid: boss.uid }],
+  ];
+  for (const [action, body] of writes) {
+    const res = await raw(owner, action, body);
+    await res.arrayBuffer();
+    assert.equal(res.status, 403, `owner -> ${action}`);
+  }
+  const after = await call<{ staff: any[] }>(boss.token, "listStaff");
+  assert.deepEqual(after.staff.map((s) => s.username).sort(), ["boss", "proprietor"], "nothing was created");
+  assert.equal(after.staff.find((s) => s.username === "boss").role, "admin", "nothing was changed");
+});
+
 /* ── hiring ─────────────────────────────────────────────────────────────── */
 
 test("an admin creates an account and that person can immediately sign in", async () => {

@@ -164,6 +164,7 @@ describe("staff and tables", () => {
     });
     renderScreen(<TablesScreen />);
     await userEvent.click(await screen.findByRole("button", { name: /new code/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Generate new code" }));
     expect(await screen.findByText("server down")).toBeInTheDocument();
     expect(screen.queryByText(/print it before service/i)).toBeNull();
   });

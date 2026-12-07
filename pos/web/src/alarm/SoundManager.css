@@ -121,7 +121,7 @@
 .sm-muted-warning {
   margin: 0;
   background: var(--warn);
-  color: var(--text);
+  color: var(--on-warn);
   border-left: 4px solid var(--warn);
   border-radius: var(--r-sm);
   padding: 10px 12px;

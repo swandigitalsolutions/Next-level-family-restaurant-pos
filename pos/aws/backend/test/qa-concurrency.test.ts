@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { randomUUID } from "crypto";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as billing } from "../src/handlers/callable/billing";
 import { handler as queries } from "../src/handlers/callable/queries";
 import { handler as qrApi } from "../src/handlers/http/qrApi";
@@ -83,7 +83,7 @@ test("QA-C2 six mixed tables settling while the counter bills: FOOD and ALC numb
     const tableId = await seedTable(pool, `C${i}`);
     const open = await cashier.billing("openTable", { table_id: tableId });
     const sid = open.body.session.id;
-    const saved = await cashier.queries("saveTableSession", { id: sid, items: [{ item_id: dosa, qty: 2 }, { item_id: beer, qty: 1 }] });
+    const saved = await cashier.queries("saveTableSession", { id: sid, version: await sessionVersion(sid), items: [{ item_id: dosa, qty: 2 }, { item_id: beer, qty: 1 }] });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     sessions.push(sid);
   }
@@ -110,7 +110,7 @@ test("QA-C3 three cashiers settle the same table at once with different discount
   const [a, b, c] = [await as("billing"), await as("billing"), await as("manager")];
   const tableId = await seedTable(pool, "R1");
   const sid = (await a.billing("openTable", { table_id: tableId })).body.session.id;
-  await a.queries("saveTableSession", { id: sid, items: [{ item_id: dosa, qty: 1 }, { item_id: beer, qty: 2 }] });
+  await a.queries("saveTableSession", { id: sid, version: await sessionVersion(sid), items: [{ item_id: dosa, qty: 1 }, { item_id: beer, qty: 2 }] });
 
   const replies = await Promise.all([
     a.billing("settleTable", { session_id: sid, discount: 0, payment_method: "Cash" }),
@@ -163,7 +163,7 @@ test("QA-C5 a table settle and counter bills drawing on the same stock at once: 
   for (let i = 1; i <= 4; i++) {
     const tableId = await seedTable(pool, `S${i}`);
     const sid = (await cashier.billing("openTable", { table_id: tableId })).body.session.id;
-    await cashier.queries("saveTableSession", { id: sid, items: [{ item_id: biryani, qty: 3 }] });
+    await cashier.queries("saveTableSession", { id: sid, version: await sessionVersion(sid), items: [{ item_id: biryani, qty: 3 }] });
     sessions.push(sid);
   }
   const results = await Promise.all([
@@ -257,8 +257,8 @@ test("QA-C9 twenty waiters open and fill twenty different tables at once, three 
   for (let round = 1; round <= 3; round++) {
     const opened = await Promise.all(tables.map((t, i) => waiters[i].billing("openTable", { table_id: t })));
     opened.forEach((r, i) => r.status !== 200 && failures.push(`round ${round} open W${i + 1}: ${r.status} ${JSON.stringify(r.body)}`));
-    const saved = await Promise.all(opened.map((r, i) => r.status === 200
-      ? waiters[i].queries("saveTableSession", { id: r.body.session.id, items: [{ item_id: dish, qty: round }] })
+    const saved = await Promise.all(opened.map(async (r, i) => r.status === 200
+      ? waiters[i].queries("saveTableSession", { id: r.body.session.id, version: await sessionVersion(r.body.session.id), items: [{ item_id: dish, qty: round }] })
       : Promise.resolve({ status: 0, body: null })));
     saved.forEach((r, i) => r.status !== 200 && failures.push(`round ${round} save W${i + 1}: ${r.status} ${JSON.stringify(r.body)}`));
   }

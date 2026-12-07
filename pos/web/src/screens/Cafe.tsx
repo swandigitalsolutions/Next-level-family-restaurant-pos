@@ -7,19 +7,23 @@
  * dashboard.
  *
  * Deliberately the lightest till in the system: no tables, no kitchen ticket,
- * no tax. A cafe sale is often a single ₹20 chai and the flow should feel
- * that cheap — tap the item, tap settle, choose cash.
+ * and GST only as one rate the counter chooses (5% by default). A cafe sale
+ * is often a single ₹20 chai and the flow should feel that cheap — tap the
+ * item, tap settle, choose cash.
  */
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable } from "../lib/api";
 import { usePendingSale } from "../lib/usePendingSale";
 import { PendingSaleBanner } from "../components/PendingSaleBanner";
-import { money, todayKey } from "../lib/format";
+import { invoiceDate, money, todayKey } from "../lib/format";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { billToReceipt, fetchBills } from "../lib/receipts";
+import { billToReceipt, fetchBills, printWhenReady } from "../lib/receipts";
+import { useSession } from "../lib/session";
+import { useMenuSync } from "../lib/useTableSync";
+import { DEFAULT_GST_PERCENT, discountError, GST_ERROR, GST_SLABS, previewBills, splitGst } from "../lib/billMath";
 import type { CatalogItem, Category, Bill } from "../lib/types";
 import "./Billing.css";
 
@@ -43,7 +47,10 @@ export function CafeScreen() {
   const [toPrint, setToPrint] = useState<ReceiptData[]>([]);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [method, setMethod] = useState("Cash");
+  const role = useSession({ optional: true })?.role;
   const [discount, setDiscount] = useState("0");
+  // GST rate for the sale; stays as set between sales (food till does the same).
+  const [gst, setGst] = useState(String(DEFAULT_GST_PERCENT));
   const [toast, setToast] = useState<string | null>(null);
   const action = useAction();
   /* Same breakpoint as the food till: on a counter terminal the bill sits
@@ -52,6 +59,7 @@ export function CafeScreen() {
 
   const categories = useQuery<Category[]>("queries", "listCategories", { kind: "cafe" });
   const items = useQuery<CatalogItem[]>("queries", "listCatalogItems", { kind: "cafe" });
+  useMenuSync(() => { categories.reload(); items.reload(); }); // #41
   /* Today's bills only, asked for by the restaurant's date. It used to fetch
      the latest 200 CAFE bills and filter here, so on a busy day — 200 chais
      is an ordinary afternoon — the counter's total silently came up short. */
@@ -73,16 +81,23 @@ export function CafeScreen() {
 
   const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
   const discountNum = Math.max(0, Number(discount) || 0);
-  const total = Math.max(0, subtotal - discountNum);
-  // The server refuses a discount above the sale; say so before Save, not after.
-  const discountTooBig = lines.length > 0 && discountNum > Math.round(subtotal * 100) / 100 + 0.001;
+  const gstValid = gst.trim() !== "" && GST_SLABS.includes(Number(gst));
+  const gstNum = gstValid ? Number(gst) : 0;
+  // Exactly the server's arithmetic (lib/billMath): GST on the value after the discount.
+  const preview = previewBills(lines.map((l) => ({ kind: "food" as const, lineTotal: Math.round(l.price * l.qty * 100) / 100, taxRate: 0 })), discountNum, gstNum)[0];
+  const tax = preview?.tax ?? 0;
+  const gstHalves = splitGst(tax);
+  const roundOff = preview?.roundOff ?? 0;
+  const total = preview?.total ?? 0;
+  // #36/#37: negative, over the bill, or a cashier's full discount - said inline.
+  const discountProblem = lines.length > 0 ? discountError(discount, discountNum, subtotal, role) : undefined;
 
   /* Change the basket and it becomes a different sale, so it gets a different
      idempotency key. Without this, correcting a line after a failed attempt
      would reuse the old key and the server would return the FIRST bill —
      charging the customer for what they no longer ordered. */
   const cartSignature =
-    JSON.stringify(lines.map((l) => [l.item_id, l.price, l.qty])) + `|${discountNum}`;
+    JSON.stringify(lines.map((l) => [l.item_id, l.price, l.qty])) + `|${discountNum}|${gstNum}`;
   const itemCount = lines.reduce((a, l) => a + l.qty, 0);
 
   // Today's takings at this counter — the operator's only view of their day.
@@ -144,8 +159,9 @@ export function CafeScreen() {
     const out = await action.run(() =>
       callable<{ id: string; bill_no: string }>("billing", "createBill", {
         type: "CAFE",
-        items: lines.map((l) => ({ item_id: l.item_id, name: l.item_name, item_name: l.item_name, price: l.price, qty: l.qty, tax_rate: 0 })),
+        items: lines.map((l) => ({ item_id: l.item_id, name: l.item_name, item_name: l.item_name, price: l.price, qty: l.qty })),
         discount: discountNum,
+        gst_percent: gstNum,
         payment_method: method,
         client_ref: ref,
       }),
@@ -156,16 +172,18 @@ export function CafeScreen() {
          if the saved bill cannot be read back. */
       const fallback: ReceiptData = {
         bill_no: out.bill_no,
-        created_at: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
+        created_at: invoiceDate(new Date()),
         type: "CAFE",
         customer_name: "-",
         customer_phone: "-",
         payment_method: method,
-        items: lines.map((l) => ({ item_name: l.item_name, qty: l.qty, line_total: l.price * l.qty })),
+        items: lines.map((l) => ({ item_name: l.item_name, qty: l.qty, price: l.price, line_total: l.price * l.qty })),
         subtotal,
-        tax: 0,
+        tax,
         discount: discountNum,
+        round_off: roundOff,
         grand_total: total,
+        gst_rate: gstNum > 0 ? gstNum : undefined,
       };
       setLines([]);
       setDiscount("0");
@@ -177,7 +195,7 @@ export function CafeScreen() {
       const receipt = saved ? billToReceipt(saved) : fallback;
       if (doPrint) {
         setToPrint([receipt]);
-        requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+        void printWhenReady();
       }
       setToast(`Bill ${out.bill_no} — ${money(receipt.grand_total)}`);
       setTimeout(() => setToast(null), 2600);
@@ -215,8 +233,15 @@ export function CafeScreen() {
         </ul>
       )}
 
-      <Field label="Discount (₹)" error={discountTooBig ? `The discount can be at most ${money(subtotal)}.` : undefined}>
+      <Field label="Discount (₹)" error={discountProblem}>
         <Input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" />
+      </Field>
+      <Field
+        label="GST %"
+        error={gstValid ? undefined : GST_ERROR}
+        hint={gstValid && gstNum > 0 ? `CGST ${gstNum / 2}% + SGST ${gstNum / 2}%, after any discount` : gstValid ? "No GST on this sale" : undefined}
+      >
+        <Input value={gst} onChange={(e) => setGst(e.target.value)} inputMode="numeric" aria-label="GST percentage" />
       </Field>
       <Field label="Payment method">
         <Select value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -235,6 +260,20 @@ export function CafeScreen() {
             <dd className="num">−{money(discountNum)}</dd>
           </>
         )}
+        {tax > 0 && (
+          <>
+            <dt>CGST {gstNum / 2}%</dt>
+            <dd className="num">{money(gstHalves.cgst)}</dd>
+            <dt>SGST {gstNum / 2}%</dt>
+            <dd className="num">{money(gstHalves.sgst)}</dd>
+          </>
+        )}
+        {roundOff !== 0 && (
+          <>
+            <dt>Round off</dt>
+            <dd className="num">{roundOff > 0 ? "+" : "−"}{money(Math.abs(roundOff))}</dd>
+          </>
+        )}
         <dt className="is-total">Total</dt>
         <dd className="is-total num">{money(total)}</dd>
       </dl>
@@ -246,10 +285,10 @@ export function CafeScreen() {
      Same two-way choice as the food till. */
   const settleButtons = (
     <>
-      <Button onClick={() => settle(false)} disabled={action.busy || lines.length === 0 || discountTooBig}>
+      <Button onClick={() => settle(false)} disabled={action.busy || lines.length === 0 || !!discountProblem || !gstValid}>
         {action.busy ? "Saving…" : "Save"}
       </Button>
-      <Button variant="primary" onClick={() => settle(true)} disabled={action.busy || lines.length === 0 || discountTooBig}>
+      <Button variant="primary" onClick={() => settle(true)} disabled={action.busy || lines.length === 0 || !!discountProblem || !gstValid}>
         {action.busy ? "Settling…" : `Save & print ${money(total)}`}
       </Button>
     </>
@@ -260,7 +299,7 @@ export function CafeScreen() {
       <div className="till-main">
         <header className="till-head">
           <h1>Cafe billing</h1>
-          <p className="till-taxnote">No tax at this counter. Bills are numbered CAFE-xxxxxx.</p>
+          <p className="till-taxnote">GST at the rate set below. Bills are numbered CAFE-xxxxxx.</p>
         </header>
 
         <Card className="cafe-summary">
@@ -307,7 +346,7 @@ export function CafeScreen() {
           <button type="button" className="till-bar" onClick={() => setBillOpen(true)}>
             <span className="till-bar-count num">{itemCount}</span>
             <span>View bill</span>
-            <strong className="num">{money(subtotal)}</strong>
+            <strong className="num">{money(total)}</strong>
           </button>
         )}
       </div>
@@ -358,7 +397,7 @@ export function CafeScreen() {
       </Sheet>
 
       {toast && <Toast message={toast} />}
-      <PrintArea receipts={toPrint} gstin={import.meta.env.VITE_RESTAURANT_GSTIN} />
+      <PrintArea receipts={toPrint} />
     </div>
   );
 }

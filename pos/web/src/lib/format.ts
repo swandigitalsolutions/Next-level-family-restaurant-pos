@@ -37,6 +37,11 @@ export function dateTime(iso: string | null | undefined): string {
   return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true });
 }
 
+/** "05 Dec 2026, 11:10 am" in the restaurant's time zone: a tax invoice carries the full date. */
+export function invoiceDate(when: Date | string): string {
+  return new Date(when).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
+}
+
 /** "4m 20s" — counts up, used everywhere an order is waiting. */
 export function elapsed(since: string | null | undefined, now = Date.now()): string {
   if (!since) return "—";

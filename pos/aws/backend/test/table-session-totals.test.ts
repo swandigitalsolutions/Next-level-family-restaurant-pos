@@ -1,4 +1,5 @@
 import "./_env";
+import { sessionVersion } from "./_helpers";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sessionTotals } from "../src/lib/tableSession";
@@ -50,7 +51,7 @@ test("the till's own table save taxes per line in paise too", async () => {
   };
   const opened = await as(billing, "openTable", { table_id: tableId });
   const line = { item_kind: "alcohol", item_id: shot, qty: 1 };
-  const saved = await as(queries, "saveTableSession", { id: opened.body.session.id, items: [line, line] });
+  const saved = await as(queries, "saveTableSession", { id: opened.body.session.id, version: await sessionVersion(opened.body.session.id), items: [line, line] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.tax, 4.42);
   const row = (await pool.query("SELECT tax, grand_total FROM table_sessions WHERE id=$1", [opened.body.session.id])).rows[0];

@@ -14,6 +14,9 @@ import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { round2, lineTaxPaise, toPaise } from "./money";
 import { HttpError } from "./authz";
+import { getPool, withTransaction } from "./db";
+import { auditInTx } from "./audit";
+import { tablesChanged } from "./broadcastClient";
 
 export const sumOf = (rows: any[], f: string) => round2(rows.reduce((s, r) => s + Number(r[f] || 0), 0));
 /** Per line, half-up in whole paise (T-12): the rule the orders on the bill
@@ -38,9 +41,15 @@ export function sessionTotals(items: any[]): { subtotal: number; tax: number; gr
  */
 
 /** Lock a table row, then its open session (if any). Throws 404 if the table is gone. */
+/** #18: nothing goes onto an archived table. */
+export function assertLive(table: { archived?: boolean }): void {
+  if (table.archived) throw new HttpError(409, "failed-precondition", "That table is no longer in use");
+}
+
 export async function lockTableAndOpenSession(client: PoolClient, tableId: string) {
-  const t = await client.query("SELECT id FROM restaurant_tables WHERE id=$1 FOR UPDATE", [tableId]);
+  const t = await client.query("SELECT archived FROM restaurant_tables WHERE id=$1 FOR UPDATE", [tableId]);
   if (!t.rowCount) throw new HttpError(404, "not-found", "Table not found");
+  assertLive(t.rows[0]);
   return client.query("SELECT * FROM table_sessions WHERE table_id=$1 AND status='open' LIMIT 1 FOR UPDATE", [tableId]);
 }
 
@@ -58,6 +67,40 @@ export async function lockSessionById(client: PoolClient, sessionId: string): Pr
 
 /** Isolation for every transaction above (see the lock order). */
 export const TABLE_TX = { isolation: "READ COMMITTED" as const };
+
+/** Orders that still hold a table (#46); cancelled, rejected and served ones do not. */
+const LIVE_ORDER = ["NEW", "ACCEPTED", "PREPARING", "READY"];
+
+/** #29/#11/#46: free a table whose open bill is empty and that no live order
+ * is on (`except`: the order being cancelled right now). Call with the session
+ * locked (lockSessionById). The orders left on it are finished: unlinked. */
+export async function releaseIfIdle(client: PoolClient, sess: { id: string; table_id: string; items: unknown }, except: string | null = null): Promise<boolean> {
+  if (Array.isArray(sess.items) && sess.items.length) return false;
+  if ((await client.query("SELECT 1 FROM qr_orders WHERE table_session_id=$1 AND status = ANY($2) AND public_ref IS DISTINCT FROM $3 LIMIT 1", [sess.id, LIVE_ORDER, except])).rowCount) return false;
+  await client.query("UPDATE qr_orders SET table_session_id=NULL WHERE table_session_id=$1", [sess.id]);
+  await client.query("UPDATE restaurant_tables SET status='available', open_session_id=NULL, updated_at=now() WHERE id=$1 AND open_session_id=$2", [sess.table_id, sess.id]);
+  await client.query("DELETE FROM table_sessions WHERE id=$1", [sess.id]);
+  return true;
+}
+
+/** #11: a table opened by mistake (nothing on it, no order) frees itself
+ * 10 minutes after its last change (#53). Lazy: run before a table listing. */
+export async function releaseIdleTables(): Promise<void> {
+  const idle = (await (await getPool()).query(
+    `SELECT s.id FROM table_sessions s WHERE s.status='open' AND s.items='[]'::jsonb AND s.updated_at < now() - interval '10 minutes'
+       AND NOT EXISTS (SELECT 1 FROM qr_orders o WHERE o.table_session_id=s.id AND o.status = ANY($1)) LIMIT 50`, [LIVE_ORDER])).rows;
+  let released = false;
+  for (const { id } of idle) {
+    released = (await withTransaction(async (client) => {
+      // Re-checked under the lock (releaseIfIdle): an item or an order may have landed since.
+      const s = await lockSessionById(client, id);
+      if (s?.status !== "open" || !(await releaseIfIdle(client, s))) return false;
+      await auditInTx(client, { actorUid: null, actorUsername: null, actorRole: "system", action: "table.auto_release", entityType: "table_session", entityId: id, details: { table_no: s.table_no } });
+      return true;
+    }, TABLE_TX)) || released;
+  }
+  if (released) await tablesChanged(); // #53: a read freed a table, so the wrapper will not say so
+}
 
 export interface SessionTarget {
   tableId: string;
@@ -93,4 +136,15 @@ export async function appendLinesToOpenSession(client: PoolClient, target: Sessi
     [sessionId, JSON.stringify(merged), t.subtotal, t.tax, t.grandTotal],
   );
   return { sessionId, opened: false };
+}
+
+/** R1-17: the bill moved on since the till loaded it (migration 017 version). */
+export const STALE_TABLE = "This table changed on another device; the bill has been reloaded.";
+/** The till must name the version it loaded (moveItems' indexes come from it). */
+export function assertFresh(locked: { version: number }, version: unknown): void {
+  if (!Number.isInteger(version) || locked.version !== version) throw new HttpError(409, "failed-precondition", STALE_TABLE);
+}
+/** Settle and moveTable check the version only when the till sends one. */
+export function assertFreshIfGiven(locked: { version: number }, version: unknown): void {
+  if (version !== undefined) assertFresh(locked, version);
 }

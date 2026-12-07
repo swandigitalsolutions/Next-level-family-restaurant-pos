@@ -309,3 +309,30 @@ test("CSV export: a customer name that looks like a formula is neutralised", asy
     assert.ok(body.includes("'=HYPERLINK"), "the cell must be quoted so a spreadsheet treats it as text");
   });
 });
+
+/* #43: the accountant's columns. A walk-in is "Walk-in" (not "'-"), one Status
+   column says confirmed or cancelled, GST bills split into CGST + SGST, the bar
+   shows no split, and a negative round-off stays a number. */
+test("CSV export: walk-in, one status column, CGST/SGST and round off", async () => {
+  const pool = await getPool();
+  await resetDb();
+  await seedBill(pool, { billNo: "FOOD-000001", type: "FOOD", customer: "-", total: 220, dateKey: "2026-03-01" });
+  await seedBill(pool, { billNo: "ALC-000001", type: "ALCOHOL", customer: "Ravi", total: 400, dateKey: "2026-03-01" });
+  await pool.query("UPDATE bills SET subtotal=200, tax=10.01, round_off=-0.01, grand_total=210, customer_phone='' WHERE bill_no='FOOD-000001'");
+  await pool.query("UPDATE bills SET tax=36 WHERE bill_no='ALC-000001'");
+  await pool.query(`INSERT INTO bill_voids (bill_id, bill_no, grand_total, date_key, reason, voided_by_uid, voided_by_username)
+                    VALUES ('bill_ALC-000001','ALC-000001',400,'2026-03-01','Wrong table','u_m','mgr')`);
+
+  await withFakeVerifier({ "custom:role": "manager", sub: "u_m" }, async (exportReport) => {
+    const [head, ...rows] = ((await exportReport(exportEvent({ type: "all" }))).body as string).split("\r\n");
+    assert.equal(head, "Type,Bill No,Date,Customer,Phone,Subtotal,Discount,CGST,SGST,Tax,Round Off,Grand Total,Payment Method,Status,Cancelled By,Cancel Reason");
+    const cells = (no: string) => rows.find((r) => r.includes(no))!.split(",");
+    const food = cells("FOOD-000001");
+    assert.deepEqual([food[3], food[4]], ["Walk-in", ""]);
+    assert.deepEqual(food.slice(7, 11), ["5.01", "5.00", "10.01", "-0.01"]);
+    assert.equal(food[13], "confirmed");
+    const bar = cells("ALC-000001");
+    assert.deepEqual(bar.slice(7, 10), ["", "", "36.00"]);
+    assert.deepEqual(bar.slice(13), ["cancelled", "mgr", "Wrong table"]);
+  });
+});

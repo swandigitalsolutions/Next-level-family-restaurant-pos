@@ -4,7 +4,7 @@
 .board-head p { margin: 3px 0 0; font-size: .86rem; color: var(--text-soft); }
 
 .board-muted {
-  margin: 0; background: var(--warn); color: var(--text);
+  margin: 0; background: var(--warn); color: var(--on-warn);
   border-radius: var(--r-sm); padding: 9px 12px; font-size: .85rem; font-weight: 600;
 }
 

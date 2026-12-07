@@ -2,7 +2,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as billing } from "../src/handlers/callable/billing";
 import { handler as queries } from "../src/handlers/callable/queries";
 import { handler as catalogAdmin } from "../src/handlers/callable/catalogAdmin";
@@ -65,7 +65,7 @@ test("T-03: the cafe till and a table settle refuse an unknown payment method to
   const t = await mgr(tablesAdmin, "createTable", { table_no: "T1", seats: 4 });
   const call = await as("billing");
   const sess = (await call(billing, "openTable", { table_id: t.body.id })).body.session;
-  assert.equal((await call(queries, "saveTableSession", { id: sess.id, items: [{ item_id: dish, qty: 1 }] })).status, 200);
+  assert.equal((await call(queries, "saveTableSession", { id: sess.id, version: await sessionVersion(sess.id), items: [{ item_id: dish, qty: 1 }] })).status, 200);
   assert.equal((await call(billing, "settleTable", { session_id: sess.id, payment_method: "Bitcoin" })).status, 422);
   const open = (await pool.query("SELECT status FROM table_sessions WHERE id=$1", [sess.id])).rows[0].status;
   assert.equal(open, "open", "the refused settle wrote nothing");
@@ -168,7 +168,7 @@ test("T-14: nothing any queries.* action gives the kitchen carries a money field
   const call = await as("billing");
   await call(billing, "createBill", { type: "FOOD", items: [{ item_id: dish, qty: 1 }] });
   const sess = (await call(billing, "openTable", { table_id: t.body.id })).body.session;
-  await call(queries, "saveTableSession", { id: sess.id, items: [{ item_id: dish, qty: 2 }] });
+  await call(queries, "saveTableSession", { id: sess.id, version: await sessionVersion(sess.id), items: [{ item_id: dish, qty: 2 }] });
 
   const cook = await as("kitchen");
   const actions = ["listCategories", "listCatalogItems", "listTables", "getTableSession", "saveTableSession", "listBills", "dayTotals",

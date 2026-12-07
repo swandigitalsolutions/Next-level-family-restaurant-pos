@@ -48,13 +48,23 @@
   padding-bottom: 6px;
   border-bottom: 1px dashed #000;
 }
+/* A fixed size, so PrintArea measures the page right before the image has
+   loaded. Greyscale with a contrast lift: a thermal head prints only black,
+   and the badge's colours would otherwise dither to a grey smudge. */
+.receipt-logo {
+  width: 30mm;
+  height: 30mm;
+  margin-bottom: 2px;
+  object-fit: contain;
+  filter: grayscale(1) contrast(1.6);
+}
 .receipt-name {
   font-family: var(--font-body);
   font-size: 14px;
   font-weight: 800;
   letter-spacing: 0.02em;
 }
-.receipt-gstin {
+.receipt-small {
   font-size: 9px;
 }
 .receipt-kind {
@@ -63,11 +73,7 @@
   letter-spacing: 0.08em;
 }
 .receipt-no {
-  font-size: 12px;
   font-weight: 700;
-}
-.receipt-when {
-  font-size: 10px;
 }
 
 .receipt-mark {
@@ -114,6 +120,7 @@
   word-break: break-word;
 }
 .receipt-qty {
+  padding-left: 8px;
   white-space: nowrap;
 }
 

@@ -2,7 +2,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as billing } from "../src/handlers/callable/billing";
 import { handler as queries } from "../src/handlers/callable/queries";
 
@@ -43,7 +43,7 @@ async function tableWith(cashier: Awaited<ReturnType<typeof as>>, tableNo: strin
   const open = await cashier.billing("openTable", { table_id: tableId });
   assert.equal(open.status, 200, JSON.stringify(open.body));
   const sessionId = open.body.session.id as string;
-  const saved = await cashier.queries("saveTableSession", { id: sessionId, items: lines });
+  const saved = await cashier.queries("saveTableSession", { id: sessionId, version: await sessionVersion(sessionId), items: lines });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   return sessionId;
 }
@@ -68,7 +68,10 @@ function assertBillInvariants(b: any) {
     const lineTax = items.reduce((s, i, k) => s + taxPaise(paise(i.lineTotal) - shares[k], Number(i.taxRate || 0)), 0);
     assert.equal(paise(b.tax), lineTax, `${b.bill_no}: tax = Σ per-line tax on the discounted value`);
   }
-  assert.equal(paise(b.grand_total), paise(b.subtotal) + paise(b.tax) - paise(b.discount), `${b.bill_no}: grand = sub + tax − discount`);
+  // Round-off (014): the payable is rounded to the nearest rupee, half-up.
+  const payable = paise(b.subtotal) + paise(b.tax) - paise(b.discount);
+  assert.equal(paise(b.round_off), Math.round(payable / 100) * 100 - payable, `${b.bill_no}: round-off to the nearest rupee`);
+  assert.equal(paise(b.grand_total), payable + paise(b.round_off), `${b.bill_no}: grand = sub + tax − discount + round-off`);
   assert.ok(paise(b.grand_total) >= 0, `${b.bill_no}: never negative`);
   if (b.type !== "ALCOHOL") assert.equal(paise(b.tax), 0, `${b.bill_no}: only alcohol is taxed`);
 }
@@ -104,13 +107,15 @@ test("QA-M2 a mixed table's discount splits pro-rata and the parts add up to the
   const beer = await seedItem(pool, { kind: "alcohol", categoryId: bar, name: "Beer", price: 249.99, taxRate: 18 });
   const peg = await seedItem(pool, { kind: "alcohol", categoryId: bar, name: "Peg", price: 175, taxRate: 22.5 });
   const cashier = await as("billing");
+  const manager = await as("manager");
 
   // food 333 + 2×45.5 = 424.00; bar 2×249.99 + 175 = 674.98; subtotal 1098.98
   const lines = [{ item_id: dal, qty: 1 }, { item_id: naan, qty: 2 }, { item_id: beer, qty: 2 }, { item_id: peg, qty: 1 }];
   const discounts = [0, 0.01, 0.03, 1, 33.33, 99.99, 100.01, 549.49, 1098.97, 1098.98];
   for (const [i, discount] of discounts.entries()) {
     const sessionId = await tableWith(cashier, `M${i}`, lines);
-    const res = await cashier.billing("settleTable", { session_id: sessionId, discount });
+    // Over 20% of the bill (₹219.79) is a manager's call (#50).
+    const res = await (discount > 219.79 ? manager : cashier).billing("settleTable", { session_id: sessionId, discount });
     assert.equal(res.status, 200, `discount ${discount}: ${JSON.stringify(res.body)}`);
     const bills = (await pool.query("SELECT * FROM bills WHERE table_session_id=$1 ORDER BY type DESC", [sessionId])).rows;
     assert.deepEqual(bills.map((b) => b.type), ["FOOD", "ALCOHOL"], "a mixed table settles into exactly one FOOD and one ALC bill");
@@ -140,7 +145,7 @@ test("QA-M3 (T-06) a 100% discount on a mixed table leaves nothing to pay: no ta
   const cashier = await as("billing");
   const sessionId = await tableWith(cashier, "T9", [{ item_id: thali, qty: 1 }, { item_id: beer, qty: 2 }]);
 
-  const res = await cashier.billing("settleTable", { session_id: sessionId, discount: 750 });
+  const res = await (await as("manager")).billing("settleTable", { session_id: sessionId, discount: 750 }); // a full discount is a manager's (#36)
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const bills = (await pool.query("SELECT * FROM bills WHERE table_session_id=$1 ORDER BY type DESC", [sessionId])).rows;
   for (const b of bills) assertBillInvariants(b);
@@ -198,8 +203,8 @@ test("QA-M5 counter bills: alcohol taxed per line at the menu rate, food and caf
   assert.equal(paise(byType.ALCOHOL.subtotal), 189214);
   assert.deepEqual(byType.ALCOHOL.items.map((i: any) => paise(i.discount)), [534, 476]);
   assert.equal(paise(byType.ALCOHOL.tax), 17904 + 19966);
-  assert.equal(paise(byType.ALCOHOL.grand_total), 189214 + 37870 - 1010);
-  assert.equal(paise(byType.CAFE.grand_total), 8750, "cafe ignores a client tax_percent");
+  assert.equal(paise(byType.ALCOHOL.grand_total), 226100, "189214 + 37870 − 1010 = 2260.74, rounded to the rupee");
+  assert.equal(paise(byType.CAFE.grand_total), 8800, "cafe ignores a client tax_percent: 87.50, rounded half-up");
 });
 
 /* QA-D2: the tills offer Cash / Card / UPI only, but the server used to store
@@ -245,12 +250,12 @@ test("T-06a the tester's table: ₹100 off food 280 + drinks 500 taxes the drink
   const [f, a] = (await pool.query("SELECT * FROM bills WHERE table_session_id=$1 ORDER BY type DESC", [sessionId])).rows;
   for (const b of [f, a]) assertBillInvariants(b);
   assert.equal(paise(f.discount), 3590);
-  assert.equal(paise(f.grand_total), 24410);
+  assert.equal(paise(f.grand_total), 24400, "244.10, rounded to the rupee");
   assert.equal(paise(a.discount), 6410, "₹64.10 of the discount is the drinks'");
   assert.equal(paise(a.tax), 7846, "18% of (500 − 64.10) = 78.462 → 78.46, not 90.00");
-  assert.equal(paise(a.grand_total), 50000 - 6410 + 7846);
+  assert.equal(paise(a.grand_total), 51400, "500 − 64.10 + 78.46 = 514.36, rounded to the rupee");
   assert.equal(paise(res.body.tax), 7846);
-  assert.equal(paise(res.body.grand_total), 24410 + 51436, "the reply matches the two stored bills");
+  assert.equal(paise(res.body.grand_total), 24400 + 51400, "the reply matches the two stored bills");
 });
 
 test("T-06b a counter bar bill with a discount is taxed on the discounted value; without one, nothing changes", async () => {
@@ -262,7 +267,7 @@ test("T-06b a counter bar bill with a discount is taxed on the discounted value;
   const rows = (await pool.query("SELECT * FROM bills ORDER BY bill_no")).rows;
   for (const b of rows) assertBillInvariants(b);
   assert.deepEqual(rows.map((b) => paise(b.tax)), [9000, 7846]);
-  assert.deepEqual(rows.map((b) => paise(b.grand_total)), [59000, 51436]);
+  assert.deepEqual(rows.map((b) => paise(b.grand_total)), [59000, 51400]);
 });
 
 test("T-06c a discount that lands wholly on the food bill leaves the drinks taxed in full", async () => {
@@ -296,7 +301,7 @@ test("T-06d rounding at exactly half a paisa goes up, on the counter and at a ta
   const rows = (await pool.query("SELECT * FROM bills ORDER BY bill_no")).rows;
   for (const b of rows) assertBillInvariants(b);
   assert.deepEqual(rows.map((b) => paise(b.tax)), [4955, 4955]);
-  assert.deepEqual(rows.map((b) => paise(b.grand_total)), [32480, 32480]);
+  assert.deepEqual(rows.map((b) => paise(b.grand_total)), [32500, 32500], "324.80, rounded to the rupee");
 });
 
 test("T-06e each ALC line records its share of the discount, its taxable value and its tax", async () => {

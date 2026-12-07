@@ -9,17 +9,21 @@
  * copied verbatim from the Firestore version, so the math is byte-identical.
  */
 import { randomUUID } from "crypto";
+import type { PoolClient } from "pg";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine, round2, paymentMethodOf } from "../../lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine, CleanFoodLine, round2, toPaise, paymentMethodOf } from "../../lib/money";
 import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
 import { auditInTx } from "../../lib/audit";
 import { getPool, withTransaction } from "../../lib/db";
-import { lockSessionById, TABLE_TX } from "../../lib/tableSession";
+import { lockSessionById, TABLE_TX, appendLinesToOpenSession, sessionTotals, assertFresh, assertFreshIfGiven, assertLive, releaseIfIdle } from "../../lib/tableSession";
 import { priceFromCatalog, Kind } from "../../lib/catalogPrices";
+import { MAX_BILL_LINES, MAX_TILL_DISCOUNT_PCT } from "../../lib/config";
 import { refreshRollingSoon } from "../../lib/statsService";
+import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
+import { kitchenTicketRow } from "../../lib/ticketRow";
 
 const OPERATIONAL = ["billing", "manager", "admin"] as const;
 
@@ -73,10 +77,8 @@ const toSessionLine = (i: any): SessionLine => ({
   bottleSize: i.bottleSize ?? i.bottle_size ?? "",
   price: Number(i.price) || 0,
   qty: Number(i.qty) || 0,
-  // Only alcohol is taxed (README rule 2). Enforced again here, at the moment
-  // money is taken, so a food line saved with a rate by an older build (or
-  // straight into the JSONB) still settles tax-free.
-  taxRate: i.kind === "alcohol" ? Number(i.taxRate ?? i.tax_rate) || 0 : 0,
+  // splitSettlement replaces a food line's rate with the GST chosen at settle.
+  taxRate: Number(i.taxRate ?? i.tax_rate) || 0,
   lineTotal: Number(i.lineTotal ?? i.line_total) || 0,
 });
 
@@ -95,6 +97,54 @@ async function settledResult(client: { query: (q: string, p: unknown[]) => Promi
   };
 }
 
+/** A food or cafe line as stored on a bill; the GST fields only when the bill carries GST. */
+/** #36/#50: a till may take at most MAX_TILL_DISCOUNT_PCT of the bill before
+ * tax, compared in paise; more needs a manager or admin. */
+function assertDiscountAllowed(role: string, discount: number, subtotal: number) {
+  if (role === "manager" || role === "admin") return;
+  if (Math.round(discount * 100) * 100 > Math.round(subtotal * 100) * MAX_TILL_DISCOUNT_PCT) {
+    throw new HttpError(403, "permission-denied", `Discounts over ${MAX_TILL_DISCOUNT_PCT}% need a manager`);
+  }
+}
+
+function foodBillLine({ itemName, price, qty, lineTotal, taxRate, discount, taxableValue, taxAmount }: CleanFoodLine) {
+  return taxRate ? { itemName, price, qty, lineTotal, taxRate, discount, taxableValue, taxAmount } : { itemName, price, qty, lineTotal };
+}
+
+/**
+ * Lock for a table transfer in the one lock order, order → table → session:
+ * the bill's waiter orders, both tables in id order, then the session and the
+ * target's open session - so a move only queues behind an accept or a cancel,
+ * and two moves can only queue. A move that waited and finds the bill settled
+ * or already moved is refused.
+ */
+async function lockMove(client: PoolClient, sessionId: string, toTableId: string) {
+  await client.query("SELECT public_ref FROM qr_orders WHERE table_session_id=$1 ORDER BY public_ref FOR UPDATE", [sessionId]);
+  const from = (await client.query("SELECT table_id FROM table_sessions WHERE id=$1", [sessionId])).rows[0];
+  if (!from) throw new HttpError(404, "not-found", "Table session not found");
+  if (from.table_id === toTableId) throw new HttpError(422, "invalid-argument", "Choose a different table");
+  const tables = (await client.query("SELECT id, table_no, status, archived FROM restaurant_tables WHERE id = ANY($1) ORDER BY id FOR UPDATE", [[from.table_id, toTableId]])).rows;
+  const to = tables.find((t: any) => t.id === toTableId);
+  if (!to) throw new HttpError(404, "not-found", "Table not found");
+  assertLive(to);
+  const sess = (await client.query("SELECT * FROM table_sessions WHERE id=$1 FOR UPDATE", [sessionId])).rows[0];
+  if (sess?.status !== "open" || sess.table_id !== from.table_id) throw new HttpError(409, "failed-precondition", "This table's bill has changed. Reload and try again.");
+  const target = (await client.query("SELECT id FROM table_sessions WHERE table_id=$1 AND status='open' LIMIT 1 FOR UPDATE", [toTableId])).rows[0];
+  return { sess, to, target };
+}
+
+/** #47: after a move commits, the kitchen gets each changed ticket (its new
+ * table, or #48's note), the board a quiet refresh and each waiter their frame.
+ * The tills and every waiter get tables.changed from the module wrapper. */
+async function announceMove(tickets: any[], orders: Array<{ public_ref: string; waiter_uid: string | null; status: string }>) {
+  const quiet = (e: unknown) => console.error("broadcast failed (non-fatal)", e);
+  for (const t of tickets) await broadcast("kitchen", { type: "ticket.updated", ticket: kitchenTicketRow(t) }).catch(quiet);
+  for (const o of orders) {
+    await broadcast("live_orders", { type: "qr_order.status", ref: o.public_ref, status: o.status }).catch(quiet);
+    await notifyWaiter(o.waiter_uid, "waiter_order.status", o.public_ref);
+  }
+}
+
 export const handler = dispatch({
   async createBill(body, event) {
     // Who first: a role with no till at all is refused before its body is
@@ -111,9 +161,10 @@ export const handler = dispatch({
     const isAlc = type === "ALCOHOL";
     const computed = isAlc
       ? computeAlcoholBill(rawItems, body?.discount)
-      // Food and cafe are never taxed (README rule 2), so a client-sent
-      // tax_percent is ignored rather than trusted.
-      : computeFoodBill(rawItems, body?.discount, 0);
+      // Food and cafe carry GST only at a rate the cashier chose from the GST
+      // slabs (README rule 2). The old free-form tax_percent stays ignored.
+      : computeFoodBill(rawItems, body?.discount, body?.gst_percent);
+    assertDiscountAllowed(caller.role, computed.discount, computed.subtotal);
 
     const paymentMethod = paymentMethodOf(body?.payment_method);
     const customerName = String(body?.customer_name ?? "-").trim() || "-";
@@ -123,7 +174,7 @@ export const handler = dispatch({
     const counterName: CounterName = type === "FOOD" ? "foodBill" : type === "CAFE" ? "cafeBill" : "alcoholBill";
 
     const billItems = !isAlc
-      ? computed.items.map((l: any) => ({ itemName: l.itemName, price: l.price, qty: l.qty, lineTotal: l.lineTotal }))
+      ? computed.items.map(foodBillLine)
       : computed.items.map((l: any) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal, discount: l.discount, taxableValue: l.taxableValue, taxAmount: l.taxAmount }));
 
     // A bill POST the browser had to retry - counter wifi, a reloaded tab, a
@@ -149,7 +200,7 @@ export const handler = dispatch({
         const row = buildBillRow({
           billNo, type: type as "FOOD" | "ALCOHOL" | "CAFE", source: type === "CAFE" ? "cafe" : undefined,
           tableId, tableSessionId, customerName, customerPhone, subtotal: computed.subtotal, discount: computed.discount,
-          tax: computed.tax, grandTotal: computed.grandTotal, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
+          tax: computed.tax, roundOff: computed.roundOff, grandTotal: computed.grandTotal, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
           clientRef,
         });
         await insertBill(client, billId, row);
@@ -211,8 +262,9 @@ export const handler = dispatch({
     // opener waits, then sees the session the first one made. SERIALIZABLE
     // made unrelated tables conflict and ran out of retries (QA-C9).
     return withTransaction(async (client) => {
-      const tableRes = await client.query("SELECT table_no FROM restaurant_tables WHERE id=$1 FOR UPDATE", [tableId]);
+      const tableRes = await client.query("SELECT table_no, archived FROM restaurant_tables WHERE id=$1 FOR UPDATE", [tableId]);
       if (!tableRes.rowCount) throw new HttpError(404, "not-found", "Table not found");
+      assertLive(tableRes.rows[0]);
 
       const openRes = await client.query("SELECT * FROM table_sessions WHERE table_id=$1 AND status='open' LIMIT 1 FOR UPDATE", [tableId]);
       if (openRes.rowCount) {
@@ -249,10 +301,13 @@ export const handler = dispatch({
       if (sessRes.rows[0].status === "settled") return { ...(await settledResult(client, sessRes.rows[0])), already_settled: true };
       if (sessRes.rows[0].status !== "open") throw new HttpError(409, "failed-precondition", "This table session is closed");
       const sess = sessRes.rows[0];
+      // A till that has not seen a just-accepted order cannot bill (R1-17).
+      assertFreshIfGiven(sess, body?.version);
       const rawItems: any[] = Array.isArray(sess.items) ? sess.items : [];
       if (rawItems.length === 0) throw new HttpError(409, "failed-precondition", "Add at least one item before settling the table");
       const lines = rawItems.map(toSessionLine);
-      const settlement = splitSettlement(lines, body?.discount);
+      const settlement = splitSettlement(lines, body?.discount, body?.gst_percent);
+      assertDiscountAllowed(caller.role, settlement.discount, settlement.subtotal);
 
       const stockSnaps = await readStockSnapshots(client, lines.map((l) => l.itemId));
       let foodNext = settlement.groups.some((g) => g.kind === "food") ? await peekCounter(client, "foodBill") : 0;
@@ -267,12 +322,12 @@ export const handler = dispatch({
         const billNo = await commitCounter(client, counterName, nextVal);
         const billId = "bill_" + randomUUID();
         const billItems = g.kind === "food"
-          ? g.items.map((l) => ({ itemName: l.itemName, price: l.price, qty: l.qty, lineTotal: l.lineTotal }))
+          ? g.items.map(foodBillLine)
           : g.items.map((l) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal, discount: l.discount ?? 0, taxableValue: l.taxableValue ?? l.lineTotal, taxAmount: l.taxAmount ?? 0 }));
         const row = buildBillRow({
           billNo, type: g.kind === "food" ? "FOOD" : "ALCOHOL", tableId: sess.table_id, tableSessionId: sessionId,
           customerName: sess.customer_name, customerPhone: sess.customer_phone, subtotal: g.subtotal, discount: g.discount,
-          tax: g.tax, grandTotal: g.total, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
+          tax: g.tax, roundOff: g.roundOff, grandTotal: g.total, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
         });
         await insertBill(client, billId, row);
         billIds.push(billId);
@@ -304,6 +359,83 @@ export const handler = dispatch({
    * it never held anything; a foreign key from any bill, ticket or QR order
    * would refuse the delete, which is the backstop.
    */
+  /** F2 "Move table": the whole running bill, its waiter orders and their KOT labels go to a free table. */
+  async moveTable(body, event) {
+    const caller = assertRole(event as any, [...OPERATIONAL]);
+    const sessionId = String(body?.session_id ?? "");
+    const out = await withTransaction(async (client) => {
+      const { sess, to, target } = await lockMove(client, sessionId, String(body?.to_table_id ?? ""));
+      assertFreshIfGiven(sess, body?.version);
+      if (target || to.status !== "available") throw new HttpError(409, "failed-precondition", `Table ${to.table_no} is not free`);
+      await client.query("UPDATE table_sessions SET table_id=$2, table_no=$3 WHERE id=$1", [sessionId, to.id, to.table_no]);
+      await client.query("UPDATE restaurant_tables SET status='available', open_session_id=NULL, updated_at=now() WHERE id=$1", [sess.table_id]);
+      await client.query("UPDATE restaurant_tables SET status='occupied', open_session_id=$2, updated_at=now() WHERE id=$1", [to.id, sessionId]);
+      const orders = (await client.query("UPDATE qr_orders SET table_id=$2, table_no=$3 WHERE table_session_id=$1 RETURNING public_ref, waiter_uid, status", [sessionId, to.id, to.table_no])).rows;
+      const tickets = (await client.query("UPDATE kitchen_tickets SET table_label=$3 WHERE (source='qr' AND source_id = ANY($1)) OR (source='counter' AND source_id LIKE $2 || ':%') RETURNING *", [orders.map((o: any) => o.public_ref), sessionId, to.table_no])).rows;
+      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.move", entityType: "table_session", entityId: sessionId, details: { from: sess.table_no, to: to.table_no } });
+      return { result: { session_id: sessionId, table_no: to.table_no }, tickets, orders };
+    }, TABLE_TX);
+    await announceMove(out.tickets, out.orders);
+    return out.result;
+  },
+
+  /**
+   * F2 "Move items": some lines, or part of a line's qty, to another table
+   * (opened if free). A waiter order's tag moves only if none of it stays.
+   */
+  async moveItems(body, event) {
+    const caller = assertRole(event as any, [...OPERATIONAL]);
+    const picks: any[] = Array.isArray(body?.lines) ? body.lines : [];
+    if (!picks.length || picks.length > MAX_BILL_LINES) throw new HttpError(422, "invalid-argument", "Choose the items to move");
+    const out = await withTransaction(async (client) => {
+      const { sess, to } = await lockMove(client, String(body?.session_id ?? ""), String(body?.to_table_id ?? ""));
+      assertFresh(sess, body?.version);
+      const items: any[] = [...(sess.items || [])];
+      const moved: any[] = [];
+      const seen = new Set<number>();
+      for (const p of picks) {
+        // #14: a real, distinct line number - never "constructor", -1 or 1.5.
+        if (!Number.isInteger(p?.index) || p.index < 0 || p.index >= items.length || seen.has(p.index)) throw new HttpError(422, "invalid-argument", "Choose the items to move");
+        seen.add(p.index);
+        const l = items[p.index], qty = Number(p?.qty);
+        if (!l || String(l.itemId) !== String(p.item_id) || !Number.isInteger(qty) || qty < 1 || qty > l.qty) {
+          throw new HttpError(409, "failed-precondition", "This table's bill has changed. Reload and try again.");
+        }
+        // `kot` (qty already sent to the kitchen) is split with the qty.
+        const part = (q: number, kot?: number) => ({ ...l, qty: q, lineTotal: toPaise(l.price) * q / 100, ...(l.kot != null && { kot }) });
+        moved.push(part(qty, Math.min(l.kot, qty)));
+        items[p.index] = part(l.qty - qty, Math.max(0, l.kot - qty));
+      }
+      const left = items.filter((l) => l.qty > 0);
+      const leftRefs = new Set(left.filter((l) => l.src).map((l) => l.src.ref));
+      for (const m of moved) if (m.src && leftRefs.has(m.src.ref)) delete m.src;
+      const t = sessionTotals(left);
+      await client.query("UPDATE table_sessions SET items=$2, subtotal=$3, tax=$4, grand_total=$5 WHERE id=$1", [sess.id, JSON.stringify(left), t.subtotal, t.tax, t.grandTotal]);
+      const { sessionId } = await appendLinesToOpenSession(client, { tableId: to.id, tableNo: to.table_no, customerName: "Walk-in", openedByUid: caller.uid }, moved);
+      const tickets: any[] = [];
+      /* #48: part of an order, or a counter line, moved: its ticket stays on
+         this table, so say so on it, e.g. "1× Chicken Tikka moved to T18". */
+      for (const m of moved.filter((x) => !x.src)) {
+        tickets.push(...(await client.query(
+          `UPDATE kitchen_tickets SET note = concat_ws(E'\n', nullif(note, ''), $2::text), updated_at = now()
+            WHERE id = (SELECT id FROM kitchen_tickets WHERE status IN ('QUEUED','PREPARING','READY') AND items @> $3::jsonb
+              AND ((source='qr' AND source_id IN (SELECT public_ref FROM qr_orders WHERE table_session_id=$1)) OR (source='counter' AND source_id LIKE $1 || ':%'))
+              ORDER BY created_at DESC LIMIT 1) RETURNING *`,
+          [sess.id, `${m.qty}× ${m.itemName} moved to ${to.table_no}`, JSON.stringify([{ name: m.itemName }])])).rows);
+      }
+      const whole = [...new Set(moved.filter((m) => m.src).map((m) => m.src.ref))];
+      let orders: any[] = [];
+      if (whole.length) {
+        orders = (await client.query("UPDATE qr_orders SET table_id=$2, table_no=$3, table_session_id=$4 WHERE public_ref = ANY($1) RETURNING public_ref, waiter_uid, status", [whole, to.id, to.table_no, sessionId])).rows;
+        tickets.push(...(await client.query("UPDATE kitchen_tickets SET table_label=$2 WHERE source='qr' AND source_id = ANY($1) RETURNING *", [whole, to.table_no])).rows);
+      }
+      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.move_items", entityType: "table_session", entityId: sess.id, details: { from: sess.table_no, to: to.table_no, lines: moved.map((m) => ({ name: m.itemName, qty: m.qty })) } });
+      return { result: { session_id: sess.id, to_session_id: sessionId, table_no: to.table_no }, tickets, orders };
+    }, TABLE_TX);
+    await announceMove(out.tickets, out.orders);
+    return out.result;
+  },
+
   async releaseTable(body, event) {
     const caller = assertRole(event as any, [...OPERATIONAL]);
     const sessionId = String(body?.session_id ?? "");
@@ -316,8 +448,8 @@ export const handler = dispatch({
         if (Array.isArray(sess.items) && sess.items.length > 0) {
           throw new HttpError(409, "failed-precondition", "This table has items on it — settle it instead.");
         }
-        await client.query("UPDATE restaurant_tables SET status='available', open_session_id=NULL, updated_at=now() WHERE id=$1 AND open_session_id=$2", [sess.table_id, sessionId]);
-        await client.query("DELETE FROM table_sessions WHERE id=$1", [sessionId]);
+        // #46: only a live order holds it; cancelled and rejected ones never do.
+        if (!(await releaseIfIdle(client, sess))) throw new HttpError(409, "failed-precondition", "This table has an order waiting on it — accept or reject it first.");
         await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.release", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no } });
         return { table_no: sess.table_no, released: true };
       }, TABLE_TX);

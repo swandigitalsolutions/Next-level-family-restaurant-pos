@@ -74,6 +74,7 @@
   padding: 4px 8px;
   border-radius: var(--r-pill);
   background: var(--bar-chip);
+  color: var(--on-bar); /* #49: "Live" was measured at 1.2:1 when it inherited */
 }
 .shell-conn i {
   width: 8px;
@@ -279,6 +280,30 @@
   .shell-main {
     padding-bottom: 28px;
   }
+  /* A fixed frame on a counter screen: the top bar and the side menu stay
+     put, and each part scrolls on its own. The page itself never scrolls, so
+     the menu cannot slide away under a long list. */
+  .shell {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+  }
+  .shell-body {
+    overflow: hidden;
+  }
+  .shell-side {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .shell-main {
+    overflow-y: auto;
+    min-height: 0;
+  }
+  /* The tills manage their own scrolling (screens/Billing.css): only the
+     item grid moves. */
+  .shell-main:has(> .till) {
+    padding-bottom: 14px;
+  }
 }
 
 /* bottom tabs (phone) */
@@ -397,4 +422,9 @@
 .shell-more a.is-active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* One section (the waiter): no tab bar, so no room kept for it (#8). */
+.shell.is-single .shell-main {
+  padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
 }

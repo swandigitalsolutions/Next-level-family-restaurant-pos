@@ -7,7 +7,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as queriesHandler } from "../src/handlers/callable/queries";
 import { handler as billingHandler } from "../src/handlers/callable/billing";
 import { handler as catalogHandler } from "../src/handlers/callable/catalogAdmin";
@@ -72,6 +72,7 @@ test("a food line saved to a table never picks up tax, whatever tax_rate the cli
   const sessionId = opened.body.session.id;
   const saved = await q("saveTableSession", {
     id: sessionId,
+    version: await sessionVersion(sessionId),
     items: [
       { item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }, // no tax_rate at all
       { item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1, tax_rate: 18 },
@@ -99,7 +100,7 @@ test("a counter FOOD bill ignores a tax_percent sent by the client", async () =>
 test("a negative price sent for a table line is ignored: the menu price is saved", async () => {
   const { food, tableId } = await menu();
   const opened = await b("openTable", { table_id: tableId });
-  const res = await q("saveTableSession", { id: opened.body.session.id, items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: -500, qty: 1 }] });
+  const res = await q("saveTableSession", { id: opened.body.session.id, version: await sessionVersion(opened.body.session.id), items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: -500, qty: 1 }] });
   assert.equal(res.status, 200);
   assert.equal(res.body.subtotal, 260, "it would otherwise settle into a bill that pays the guest");
 });
@@ -108,9 +109,9 @@ test("a settled table session cannot be rewritten", async () => {
   const { food, tableId } = await menu();
   const opened = await b("openTable", { table_id: tableId });
   const id = opened.body.session.id;
-  await q("saveTableSession", { id, items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }] });
+  await q("saveTableSession", { id, version: await sessionVersion(id), items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }] });
   assert.equal((await b("settleTable", { session_id: id })).status, 200);
-  const res = await q("saveTableSession", { id, items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 1, qty: 1 }] });
+  const res = await q("saveTableSession", { id, version: await sessionVersion(id), items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 1, qty: 1 }] });
   assert.equal(res.status, 409);
   const row = (await (await getPool()).query("SELECT items FROM table_sessions WHERE id=$1", [id])).rows[0];
   assert.equal(row.items[0].price, 260, "the settled session still matches the bills it produced");
@@ -118,7 +119,7 @@ test("a settled table session cannot be rewritten", async () => {
 
 test("saving to a session that does not exist is a 404, not a 500", async () => {
   await menu();
-  const res = await q("saveTableSession", { id: "sess_nope", items: [] });
+  const res = await q("saveTableSession", { id: "sess_nope", version: await sessionVersion("sess_nope"), items: [] });
   assert.equal(res.status, 404);
 });
 

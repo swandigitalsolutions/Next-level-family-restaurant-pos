@@ -9,6 +9,26 @@ export const REGION = "asia-south1";
 /** Restaurant local timezone for "today" / hourly rollups (backend/database.py LOCAL_TZ). */
 export const RESTAURANT_TZ = process.env.RESTAURANT_TZ || "Asia/Kolkata";
 
+/** #54: a setting that is unset is its default; one that is set but invalid is
+ * logged loudly and also the default, never NaN (which would switch a check
+ * off) and never a crash (which would take the tills down). */
+export function envNumber(name: string, raw: string | undefined, def: number, ok: (n: number) => boolean): number {
+  if (raw === undefined) return def;
+  const n = raw.trim() === "" ? NaN : Number(raw);
+  if (Number.isFinite(n) && ok(n)) return n;
+  console.error(`CONFIG ERROR: ${name}=${JSON.stringify(raw)} is not valid; using ${def}.`);
+  return def;
+}
+export function envFlag(name: string, raw: string | undefined, def: boolean): boolean {
+  if (raw === undefined) return def;
+  if (/^(true|false)$/i.test(raw.trim())) return raw.trim().toLowerCase() === "true";
+  console.error(`CONFIG ERROR: ${name}=${JSON.stringify(raw)} is not true or false; using ${def}.`);
+  return def;
+}
+
+/** #52: the business day ends at this hour, restaurant time (0-23); the day close runs after it. */
+export const DAY_CLOSE_HOUR = envNumber("DAY_CLOSE_HOUR", process.env.DAY_CLOSE_HOUR, 4, (n) => Number.isInteger(n) && n >= 0 && n <= 23);
+
 /** Shown on the customer QR menu + printed bills (backend/app.py RESTAURANT_NAME). */
 export const RESTAURANT_NAME =
   process.env.RESTAURANT_NAME || "Next Level Family Restaurant";
@@ -50,13 +70,15 @@ export const KITCHEN_ROLES: Role[] = ["admin", "manager", "kitchen"];
 export const WAITER_ROLES: Role[] = ["waiter"];
 /** Read-only support view of the waiter screens (tables, menu). */
 export const WAITER_SUPPORT_ROLES: Role[] = ["waiter", "manager", "admin"];
-/** Waiter activity report: admin, owner and manager - never the general audit log. */
-export const WAITER_ACTIVITY_ROLES: Role[] = ["admin", "owner", "manager"];
+/** Waiter activity report: admin and manager (#20: the owner has no such screen) - never the general audit log. */
+export const WAITER_ACTIVITY_ROLES: Role[] = ["admin", "manager"];
 /** Waiter order limits (security R8/R11). */
 export const MAX_WAITER_ORDER_NOTE = 300;
 export const MAX_REASON = 300;
 export const WAITER_ORDERS_PER_MINUTE = 30;
 
+/** Reports (GST, day-end): read-only, so the owner sees them too. */
+export const REPORT_ROLES: Role[] = ["admin", "manager", "owner"];
 /** Audit log read — admin + owner ONLY (manager is deliberately excluded). */
 export const AUDIT_ROLES: Role[] = ["admin", "owner"];
 /** Dashboard (sales figures) — the roles the web nav shows it to. The kitchen
@@ -128,6 +150,12 @@ export const EXPORT_MAX_ROWS = Number(process.env.EXPORT_MAX_ROWS || 20000);
 export const MAX_BILL_LINE_QTY = 999;
 export const MAX_BILL_LINES = 200;
 
+/** #50: the most a till (not a manager or admin) may discount, in % of the bill before tax. */
+export const MAX_TILL_DISCOUNT_PCT = envNumber("MAX_TILL_DISCOUNT_PCT", process.env.MAX_TILL_DISCOUNT_PCT, 20, (n) => n >= 0 && n <= 100);
+
+/** #13: the printed KOT shows rates and amounts (the owner's choice); the kitchen SCREEN never does. */
+export const KOT = { showPrices: envFlag("KOT_SHOW_PRICES", process.env.KOT_SHOW_PRICES, true) };
+
 /** Bill-number counters + prefixes (backend/database.py _seed + next_bill_number). */
 export const COUNTERS = {
   foodBill: { doc: "foodBill", prefix: "FOOD" },
@@ -191,5 +219,3 @@ export const ADVANCE_RATE = 0.5;
 
 /* Login throttle limits: see lib/loginGuard.ts LOGIN_GUARD_RULES. */
 
-/** Default sample GSTIN printed on receipts (frontend/js/common.js RESTAURANT_GSTIN). */
-export const RESTAURANT_GSTIN = process.env.RESTAURANT_GSTIN || "22AAAAA0000A1Z5";

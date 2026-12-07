@@ -9,7 +9,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as queriesHandler } from "../src/handlers/callable/queries";
 import { handler as billingHandler } from "../src/handlers/callable/billing";
 
@@ -50,14 +50,14 @@ test("an empty table opened by mistake can be released, and is free again", asyn
 
 test("a table with anything on it cannot be released — it is a sale and must settle", async () => {
   const { food, sessionId } = await openT1();
-  await q("saveTableSession", { id: sessionId, items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }] });
+  await q("saveTableSession", { id: sessionId, version: await sessionVersion(sessionId), items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }] });
   const res = await b("releaseTable", { session_id: sessionId });
   assert.equal(res.status, 409);
 });
 
 test("a settled or unknown session cannot be released", async () => {
   const { food, sessionId } = await openT1();
-  await q("saveTableSession", { id: sessionId, items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }] });
+  await q("saveTableSession", { id: sessionId, version: await sessionVersion(sessionId), items: [{ item_kind: "food", item_id: food, item_name: "Biryani", price: 260, qty: 1 }] });
   assert.equal((await b("settleTable", { session_id: sessionId })).status, 200);
   assert.equal((await b("releaseTable", { session_id: sessionId })).status, 404);
   assert.equal((await b("releaseTable", { session_id: "sess_nope" })).status, 404);

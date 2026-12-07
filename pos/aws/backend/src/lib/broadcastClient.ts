@@ -32,6 +32,14 @@ export function setBroadcastSink(fn: BroadcastSink | null): void {
   sink = fn;
 }
 
+/** #45: someone's access changed (deactivated, new role, deleted). The server
+ * re-checks its open sockets now rather than at the next periodic sweep. */
+let recheck: (() => void) | null = null;
+export function setSocketRecheck(fn: (() => void) | null): void {
+  recheck = fn;
+}
+export const accessChanged = () => recheck?.();
+
 let client: ApiGatewayManagementApiClient | undefined;
 function getClient(): ApiGatewayManagementApiClient | null {
   const endpoint = process.env.WS_API_ENDPOINT;
@@ -63,6 +71,18 @@ export async function broadcast(channel: BroadcastChannel, payload: unknown): Pr
       }
     }
   }));
+}
+
+/** A table's state changed (opened, saved, settled, moved, an order on it):
+ * every till (live_orders) and every waiter tablet refetches its tables. No
+ * ids, no money. Never throws. */
+export const tablesChanged = () => changed("tables.changed");
+/** #41: the menu changed (an item, a price, availability): tills and waiter tablets refetch the catalog. */
+export const menuChanged = () => changed("menu.changed");
+async function changed(type: string): Promise<void> {
+  for (const channel of ["live_orders", "waiter"] as const) {
+    await broadcast(channel, { type }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+  }
 }
 
 /** Tell one waiter that one of their orders changed. The frame carries only

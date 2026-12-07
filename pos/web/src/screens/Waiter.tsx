@@ -13,12 +13,13 @@
  * press Send again without ordering twice.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery, useAction, type QueryState } from "../lib/useQuery";
+import { useQuery, useAction, useTicker, type QueryState } from "../lib/useQuery";
 import { useRealtime, useSession } from "../lib/session";
 import { callable, ApiError } from "../lib/api";
 import { RESYNC_EVENT } from "../lib/realtime";
-import { money, time } from "../lib/format";
+import { elapsed, money, time } from "../lib/format";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { useMenuSync, useTableSync } from "../lib/useTableSync";
 import {
   addItem, setQty, removeLine, setLineNote, quote, cartLinesForServer, reasonError, cleanNote,
   loadDraft, saveDraft, clearDraft, MAX_QTY, MAX_LINE_NOTE, MAX_ORDER_NOTE, type Draft,
@@ -30,8 +31,10 @@ import "./Waiter.css";
 
 const STATUS_LABEL: Record<WaiterStatus, string> = {
   PENDING: "Pending", ACCEPTED: "Accepted", PREPARING: "Preparing", READY: "Ready",
-  COMPLETED: "Completed", REJECTED: "Rejected", CANCELLED: "Cancelled",
+  COMPLETED: "Served", REJECTED: "Rejected", CANCELLED: "Cancelled",
 };
+/** R1-20: still in play, so its card counts the time since it was placed. */
+const LIVE: WaiterStatus[] = ["PENDING", "ACCEPTED", "PREPARING", "READY"];
 const STATUS_TONE: Record<WaiterStatus, PillTone> = {
   PENDING: "new", ACCEPTED: "working", PREPARING: "working", READY: "ready",
   COMPLETED: "done", REJECTED: "danger", CANCELLED: "neutral",
@@ -45,6 +48,10 @@ const WAITER_EVENTS = ["waiter_order.created", "waiter_order.accepted", "waiter_
 
 type Tab = "tables" | "orders";
 
+/** My orders still in play: not completed or cancelled, and not a rejection already resubmitted. */
+const needsAttention = (list: WaiterOrder[]) =>
+  list.filter((o) => !["COMPLETED", "CANCELLED"].includes(o.display_status) && !(o.display_status === "REJECTED" && list.some((x) => x.resubmitted_from === o.ref))).length;
+
 export function WaiterScreen() {
   const { user, connection } = useSession();
   const uid = user?.id ?? "anon";
@@ -56,14 +63,18 @@ export function WaiterScreen() {
   const orders = useQuery<{ orders: WaiterOrder[] }>("waiter", "listMyOrders");
   const reloadAll = useCallback(() => { tables.reload(); orders.reload(); }, [tables.reload, orders.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   useRealtime(reloadAll, WAITER_EVENTS);
+  useTableSync(tables.reload);
 
   function flash(message: string, tone: "ok" | "error" = "ok") {
     setToast({ message, tone });
     setTimeout(() => setToast(null), 3200);
   }
 
-  /** Open the order screen for a table, optionally to edit a rejected order. */
+  /** Open the order screen for a table, optionally to edit a rejected order.
+   * Tapping the table is always a new order: an Edit & resubmit left unsent
+   * does not hold it. */
   function openTable(t: WaiterTable, resubmit?: WaiterOrder) {
+    if (!resubmit && loadDraft(uid, t.id).resubmitOf) clearDraft(uid, t.id);
     if (resubmit) {
       const d = loadDraft(uid, t.id);
       saveDraft(uid, t.id, {
@@ -103,7 +114,7 @@ export function WaiterScreen() {
           onChange={setTab}
           options={[
             { value: "tables", label: "Tables" },
-            { value: "orders", label: "My orders", count: (orders.data?.orders ?? []).filter((o) => !["COMPLETED", "CANCELLED"].includes(o.display_status)).length },
+            { value: "orders", label: "My orders", count: needsAttention(orders.data?.orders ?? []) },
           ]}
         />
       </header>
@@ -145,7 +156,8 @@ function TablesView({ state, onOpen }: { state: QueryState<{ tables: WaiterTable
     <ul className="wtr-tables" aria-label="Tables">
       {list.map((t) => {
         const st = TABLE_STATE[t.state];
-        const live = t.my_orders.filter((o) => !["COMPLETED", "CANCELLED"].includes(o.display_status));
+        // A rejected, cancelled or completed order never sticks to the table.
+        const live = t.my_orders.filter((o) => !["COMPLETED", "CANCELLED", "REJECTED"].includes(o.display_status));
         return (
           <li key={t.id}>
             <button type="button" className={`wtr-table is-${t.state}`} onClick={() => onOpen(t)}>
@@ -172,6 +184,7 @@ function OrderView({ uid, table, offline, onBack, onSent }: {
   uid: string; table: WaiterTable; offline: boolean; onBack: () => void; onSent: (o: WaiterOrder) => void;
 }) {
   const menu = useQuery<{ categories: Array<{ category: string; items: WaiterMenuItem[] }> }>("waiter", "getMenu");
+  useMenuSync(menu.reload); // #41
   const [draft, setDraft] = useState<Draft>(() => loadDraft(uid, table.id));
   const [category, setCategory] = useState<string>("");
   const [search, setSearch] = useState("");
@@ -266,7 +279,7 @@ function OrderView({ uid, table, offline, onBack, onSent }: {
                       onClick={() => update({ lines: addItem(draft.lines, it) })}
                       aria-label={`Add ${it.name}, ${money(it.price)}${it.available ? "" : ", unavailable"}`}
                     >
-                      {it.image_url ? <DishPhoto src={it.image_url} width={96} height={72} /> : <span className="wtr-item-ph" aria-hidden="true" />}
+                      {it.image_url && <DishPhoto src={it.image_url} width={96} height={72} />}
                       <span className="wtr-item-name">{it.name}{it.bottle_size ? ` · ${it.bottle_size}` : ""}</span>
                       <span className="wtr-item-price num">{money(it.price)}{it.kind === "alcohol" && it.tax_rate ? ` + ${it.tax_rate}%` : ""}</span>
                       {!it.available && <span className="wtr-item-off">Unavailable</span>}
@@ -330,6 +343,8 @@ function CartPanel({ draft, total, busy, offline, notConfirmed, error, onQty, on
       <dl className="wtr-cart-total">
         <div><dt>Items</dt><dd className="num">{money(total.subtotal)}</dd></div>
         {total.tax > 0 && <div><dt>Tax (bar)</dt><dd className="num">{money(total.tax)}</dd></div>}
+        {/* Food GST is chosen at the till, so the waiter's total leaves it out. */}
+        {draft.lines.some((l) => l.kind === "food") && <div><dt>GST</dt><dd>at billing</dd></div>}
         <div className="is-grand"><dt>Total</dt><dd className="num">{money(total.total)}</dd></div>
       </dl>
       {notConfirmed && (
@@ -353,6 +368,7 @@ function MyOrders({ state, onResubmit, onChanged }: {
   onChanged: (message: string, tone: "ok" | "error") => void;
 }) {
   const [cancelling, setCancelling] = useState<WaiterOrder | null>(null);
+  const now = useTicker(1000);
   if (state.initial) return <Spinner label="Loading your orders" />;
   if (state.error) return <ErrorNote message={state.error} onRetry={state.reload} />;
   const list = state.data?.orders ?? [];
@@ -367,7 +383,7 @@ function MyOrders({ state, onResubmit, onChanged }: {
               <div className="wtr-ord-top">
                 <div>
                   <strong className="num">{o.order_no}</strong>
-                  <span className="wtr-ord-where">Table {o.table_no} · {time(o.created_at)}</span>
+                  <span className="wtr-ord-where">Table {o.table_no} · {LIVE.includes(o.display_status) ? <span className="num">{elapsed(o.created_at, now)}</span> : time(o.created_at)}</span>
                 </div>
                 <Pill tone={STATUS_TONE[o.display_status]}>{STATUS_LABEL[o.display_status]}</Pill>
               </div>
@@ -381,7 +397,7 @@ function MyOrders({ state, onResubmit, onChanged }: {
                 ))}
               </ul>
               {o.note && <p className="wtr-ord-note">“{o.note}”</p>}
-              <div className="wtr-ord-total"><span>Total</span><strong className="num">{money(o.grand_total)}</strong></div>
+              <div className="wtr-ord-total"><span>Total{o.items.some((l) => l.kind === "food") && <small> + GST at billing</small>}</span><strong className="num">{money(o.grand_total)}</strong></div>
               {o.display_status === "REJECTED" && (
                 <div className="wtr-ord-reject" role="note">
                   <strong>Rejected by billing:</strong> <span>{o.reject_reason}</span>

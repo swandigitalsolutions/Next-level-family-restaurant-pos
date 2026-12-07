@@ -13,7 +13,7 @@ import { RESTAURANT_NAME, RESTAURANT_TZ, QR_STATUSES, MAX_QR_LINES } from "../..
 import { getPool, withTransaction } from "../../lib/db";
 import { peekCounter, commitCounter } from "../../lib/counters";
 import { dateKey, ValidationError } from "../../lib/money";
-import { broadcast } from "../../lib/broadcastClient";
+import { broadcast, tablesChanged } from "../../lib/broadcastClient";
 import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
 import { issueGuestSession, verifyGuestSession, guestSessionHash, guestSessionFrom } from "../../lib/guestSession";
 
@@ -23,6 +23,9 @@ function ok(data: unknown, status = 200): APIGatewayProxyResultV2 {
 function err(message: string, status = 400): APIGatewayProxyResultV2 {
   return { statusCode: status, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ success: false, error: message }) };
 }
+
+/** The QR code of a deleted (archived, migration 016) table. */
+const TABLE_GONE = "This table is no longer in use. Please ask our staff.";
 
 async function tableByToken(token: string) {
   const pool = await getPool();
@@ -84,6 +87,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     if (method === "GET" && parts[0] === "menu" && parts[1]) {
       const table = await tableByToken(parts[1]);
       if (!table) return err("This table code is not valid. Please ask our staff.", 404);
+      if (table.archived) return err(TABLE_GONE, 410);
 
       const categories = await buildQrMenu(pool);
       return ok({ restaurant: RESTAURANT_NAME, table: { id: table.id, label: table.table_no, token: parts[1] }, categories });
@@ -107,6 +111,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       if (rawItems.length > MAX_QR_LINES) return err(`An order can have at most ${MAX_QR_LINES} different items.`);
       const table = await tableByToken(token);
       if (!table) return err("This table code is not valid. Please ask our staff.", 404);
+      if (table.archived) return err(TABLE_GONE, 410);
 
       const customerName = String(body.customer_name || "Guest").trim().slice(0, 60) || "Guest";
       const note = String(body.note || "").trim().slice(0, 280) || null;
@@ -161,11 +166,13 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       const publicRef = randomUUID().replace(/-/g, "");
       const now = new Date();
 
-      let created: boolean;
+      let created: boolean | null;
       try {
         created = await withTransaction(async (client) => {
           // A simultaneous retry may have committed since the check above.
           if (clientRef && (await client.query("SELECT 1 FROM qr_orders WHERE client_ref=$1", [clientRef])).rowCount) return false;
+          // #51: held against a delete (FOR UPDATE there) until this order commits.
+          if (!(await client.query("SELECT 1 FROM restaurant_tables WHERE id=$1 AND NOT archived FOR SHARE", [table.id])).rowCount) return null;
           const cur = await peekCounter(client, "qrOrder");
           const orderNo = await commitCounter(client, "qrOrder", cur + 1);
           await client.query(
@@ -188,8 +195,10 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
         if (winner) return winner;
         throw e;
       }
+      if (created === null) return err(TABLE_GONE, 410);
       if (!created) return (await replay())!;
       const saved = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1", [publicRef])).rows[0];
+      await tablesChanged();
       await broadcast("live_orders", { type: "qr_order.created", ref: publicRef }).catch((e) => console.error("broadcast failed (non-fatal)", e));
       return ok({ ...qrOrderPayload(saved), table_label: table.table_no, guest_session: guestSession }, 201);
     }

@@ -47,6 +47,16 @@ async function upsert(body: unknown) {
   return { status: res.statusCode as number, body: JSON.parse(res.body) };
 }
 
+test("a drink's tax rate must be 0–40%", async () => {
+  const cat = await seedCategory(await getPool(), "alcohol", "Beer");
+  const base = { kind: "alcohol", name: "Kingfisher", category_id: cat, price: 200 };
+  assert.equal((await upsert({ ...base, tax_rate: 500 })).status, 422);
+  assert.equal((await upsert({ ...base, tax_rate: 40.01 })).status, 422);
+  const ok = await upsert({ ...base, tax_rate: 40 });
+  assert.equal(ok.status, 200);
+  assert.equal((await upsert({ ...base, id: ok.body.id, tax_rate: 41 })).status, 422, "an edit is checked too");
+});
+
 test("a second live dish with the same name is refused, whatever the case", async () => {
   const pool = await getPool();
   const cat = await seedCategory(pool, "food", "Mains");

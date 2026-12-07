@@ -106,7 +106,9 @@ test("L3: a waiter's order over the real server rings reception, and the waiter 
   await new Promise((r) => setTimeout(r, 500));
   ws.s.close(); rs.s.close();
   assert.ok(rs.got.some((f) => f.channel === "live_orders" && f.type === "qr_order.created" && f.ref === o.body.ref), "reception rang");
-  const mine = ws.got.filter((f) => f.channel);
+  // "tables.changed" goes to every waiter and carries nothing at all (#6).
+  for (const f of ws.got.filter((g) => g.type === "tables.changed")) assert.deepEqual(Object.keys(f).sort(), ["channel", "serverTime", "type"]);
+  const mine = ws.got.filter((f) => f.channel && f.type !== "tables.changed");
   assert.ok(mine.length >= 2, JSON.stringify(mine));
   for (const f of mine) {
     assert.equal(f.channel, "waiter");

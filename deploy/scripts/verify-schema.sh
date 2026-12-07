@@ -9,8 +9,8 @@ q() { psql_su -d posdb -tAc "$1"; }
 fail=0
 check() { if [ "$2" = "$3" ]; then log "PASS $1"; else log "FAIL $1 (got '$2', expected '$3')"; fail=1; fi; }
 
-check "migrations 001-004, 006-013 recorded" \
-  "$(q "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[0-3])_'")" 12
+check "migrations 001-004, 006-019 recorded" \
+  "$(q "SELECT count(*) FROM schema_migrations WHERE name ~ '^(00[1-4]|00[6-9]|01[0-9])_'")" 18
 check "pos_app has no privilege on schema_migrations" \
   "$(q "SELECT has_table_privilege('pos_app','schema_migrations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')")" f
 check "no invalid indexes" "$(q "SELECT count(*) FROM pg_index WHERE NOT indisvalid")" 0

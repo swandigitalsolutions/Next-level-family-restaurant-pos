@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { randomUUID } from "crypto";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as kitchenHandler } from "../src/handlers/callable/kitchen";
 import { handler as qrAdmin } from "../src/handlers/callable/qrOrdersAdmin";
 import { handler as websiteAdmin } from "../src/handlers/callable/websiteOrdersAdmin";
 import { handler as billing } from "../src/handlers/callable/billing";
 import { handler as queries } from "../src/handlers/callable/queries";
-import { toPositiveInt, ValidationError } from "../src/lib/money";
+import { dateKey, toPositiveInt, ValidationError } from "../src/lib/money";
+import { RESTAURANT_TZ } from "../src/lib/config";
 
 /**
  * Findings of the 21 Nov 2026 audit (docs/audit/BUG_FIX_REPORT.md).
@@ -38,8 +39,9 @@ async function seedQrOrder() {
   const ref = randomUUID().replace(/-/g, "");
   await pool.query(
     `INSERT INTO qr_orders (public_ref, order_no, table_id, table_no, customer_name, status, subtotal, tax, grand_total, pushed_to_bill, created_at, updated_at, date_key, items)
-     VALUES ($1,$4,$2,'T9','Guest','NEW',260,0,260,false,now(),now(),'2026-11-21',$3)`,
-    [ref, tableId, JSON.stringify([{ itemName: "Biryani", kind: "food", qty: 1, price: 260, lineTotal: 260 }]), `QR-${String(++orderSeq).padStart(6, "0")}`],
+     VALUES ($1,$4,$2,'T9','Guest','NEW',260,0,260,false,now(),now(),$5,$3)`,
+    // Today: an order from a past day is closed by the day close (#27).
+    [ref, tableId, JSON.stringify([{ itemName: "Biryani", kind: "food", qty: 1, price: 260, lineTotal: 260 }]), `QR-${String(++orderSeq).padStart(6, "0")}`, dateKey(new Date(), RESTAURANT_TZ)],
   );
   return ref;
 }
@@ -65,7 +67,12 @@ test("F-1: cancelling an accepted QR order takes its ticket off the kitchen scre
   const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED" });
   assert.equal(c.status, 200, JSON.stringify(c.body));
 
-  assert.deepEqual(await openTickets(), [], "the kitchen must stop seeing a cancelled order");
+  // #30 (R1-23): it stays on the kitchen screen, marked CANCELLED, so the cook stops; not as a live ticket.
+  const shown = (await as(queries, "kitchen", "listKitchenTickets", { scope: "open" })).body.tickets;
+  assert.deepEqual(shown.map((t: any) => [t.id, t.status]), [[ticket, "CANCELLED"]]);
+  // ...for 10 minutes, then it leaves the board.
+  await (await getPool()).query("UPDATE kitchen_tickets SET updated_at = now() - interval '11 minutes' WHERE id=$1", [ticket]);
+  assert.deepEqual(await openTickets(), [], "gone after 10 minutes");
   const pool = await getPool();
   const t = (await pool.query("SELECT status FROM kitchen_tickets WHERE id=$1", [ticket])).rows[0];
   assert.equal(t.status, "CANCELLED", "kept as history, not deleted, not passed off as DONE");
@@ -197,6 +204,6 @@ test("F-4: a table line with qty 1.5 is refused", async () => {
   const item = await seedItem(pool, { kind: "food", categoryId: cat, name: "Biryani", price: 260 });
   const tableId = await seedTable(pool, "T2");
   const open = await as(billing, "billing", "openTable", { table_id: tableId });
-  const r = await as(queries, "billing", "saveTableSession", { id: open.body.session.id, items: [{ item_id: item, qty: 1.5 }] });
+  const r = await as(queries, "billing", "saveTableSession", { id: open.body.session.id, version: await sessionVersion(open.body.session.id), items: [{ item_id: item, qty: 1.5 }] });
   assert.equal(r.status, 422, JSON.stringify(r.body));
 });

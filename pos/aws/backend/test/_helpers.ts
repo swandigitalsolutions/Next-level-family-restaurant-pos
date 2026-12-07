@@ -84,3 +84,8 @@ export async function seedTable(pool: Awaited<ReturnType<typeof getPool>>, table
   await pool.query(`INSERT INTO restaurant_tables (id, table_no, seats, status, qr_token, created_at, updated_at) VALUES ($1,$2,4,'available',$3,now(),now())`, [id, tableNo, randomUUID()]);
   return id;
 }
+
+/** The version a till would have loaded for this table bill (migration 017). */
+export async function sessionVersion(sessionId: string): Promise<number> {
+  return (await (await getPool()).query("SELECT version FROM table_sessions WHERE id=$1", [sessionId])).rows[0]?.version ?? 0;
+}

@@ -214,7 +214,8 @@ test("reception's screen receives the new-order alarm over the WebSocket", async
     });
     assert.equal(placed.status, 201, await placed.text());
 
-    const alarm = await next();
+    let alarm = await next();
+    if (alarm.type === "tables.changed") alarm = await next(); // a content-free refresh signal (#6), not the alarm
     assert.equal(alarm.channel, "live_orders");
     assert.equal(alarm.type, "qr_order.created");
     assert.ok(alarm.ref);

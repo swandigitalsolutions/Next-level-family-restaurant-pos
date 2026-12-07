@@ -50,7 +50,7 @@ if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(host) && process.env.POS_ALLOW_RE
 
   // Arithmetic consistency of every stored bill.
   const bad = (await app.query(`
-    WITH l AS (SELECT b.id, b.bill_no, b.subtotal, b.tax, b.discount, b.grand_total,
+    WITH l AS (SELECT b.id, b.bill_no, b.subtotal, b.tax, b.discount, b.round_off, b.grand_total,
                  (SELECT coalesce(sum((i->>'lineTotal')::numeric),0) FROM jsonb_array_elements(b.items) i) lines,
                  -- T-06: an ALC line is taxed on (line − its share of the discount). Bills
                  -- written before T-06 carry no line discount and were taxed on the full line.
@@ -59,11 +59,15 @@ if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(host) && process.env.POS_ALLOW_RE
                  (SELECT coalesce(sum((i->>'discount')::numeric),0) FROM jsonb_array_elements(b.items) i) ldisc,
                  (SELECT bool_and((i->>'lineTotal')::numeric = round((i->>'price')::numeric * (i->>'qty')::numeric,2)) FROM jsonb_array_elements(b.items) i) lines_ok
                FROM bills b)
-    SELECT * FROM l WHERE lines <> subtotal OR grand_total <> subtotal + tax - discount OR NOT lines_ok OR (tax <> ltax) OR (has_ldisc AND ldisc <> discount)`)).rows;
+    SELECT * FROM l WHERE lines <> subtotal OR grand_total <> subtotal + tax - discount + round_off OR NOT lines_ok OR (tax <> ltax) OR (has_ldisc AND ldisc <> discount)`)).rows;
   const n = (await app.query("select count(*)::int n from bills")).rows[0].n;
-  out.push(`${bad.length === 0 ? "PASS" : "FAIL"} ${n} bills: lines sum to subtotal, line = price×qty, tax = Σ line tax on the discounted value, line discounts = bill discount, grand = sub + tax − discount` + (bad.length ? " BAD: " + JSON.stringify(bad) : ""));
-  const foodTax = (await app.query("select count(*)::int n from bills where type in ('FOOD','CAFE') and tax<>0")).rows[0].n;
-  out.push(`${foodTax === 0 ? "PASS" : "FAIL"} no FOOD/CAFE bill carries tax (${foodTax})`);
+  out.push(`${bad.length === 0 ? "PASS" : "FAIL"} ${n} bills: lines sum to subtotal, line = price×qty, tax = Σ line tax on the discounted value, line discounts = bill discount, grand = sub + tax − discount + round-off` + (bad.length ? " BAD: " + JSON.stringify(bad) : ""));
+  // A FOOD/CAFE bill may carry GST only at one of the GST slabs the cashier
+  // chose, recorded on every line (the sum itself is checked above).
+  const foodTax = (await app.query(`select count(*)::int n from bills b where type in ('FOOD','CAFE') and tax<>0 and not (
+      select bool_and(coalesce((i->>'taxRate')::numeric, -1) in (5,12,18,28)) and count(distinct i->>'taxRate') = 1
+      from jsonb_array_elements(b.items) i)`)).rows[0].n;
+  out.push(`${foodTax === 0 ? "PASS" : "FAIL"} FOOD/CAFE tax only as one GST slab recorded on every line (${foodTax})`);
   const orphan = (await app.query("select count(*)::int n from restaurant_tables t where status='occupied' and not exists (select 1 from table_sessions s where s.id=t.open_session_id and s.status='open')")).rows[0].n;
   out.push(`${orphan === 0 ? "PASS" : "FAIL"} no table marked occupied without an open session (${orphan})`);
   const settle = (await app.query(`select s.id, s.settled_bill_ids, (select count(*) from bills b where b.table_session_id=s.id) nb from table_sessions s where status='settled'`)).rows;

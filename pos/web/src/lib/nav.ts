@@ -42,12 +42,14 @@ const ALL_NAV: NavItem[] = [
   { path: "/orders", label: "Bill history", short: "Bills", icon: "receipt", roles: [...ALL_OPS, "owner"] },
   { path: "/menu", label: "Menu", short: "Menu", icon: "menu", roles: ["admin", "manager"] },
   { path: "/tables", label: "Tables & QR", short: "Tables", icon: "tables", roles: ["admin", "manager"] },
-  { path: "/staff", label: "Staff", short: "Staff", icon: "staff", roles: ["admin"] },
+  // The owner's Staff is view-only (isReadOnly; the server allows it the list alone).
+  { path: "/staff", label: "Staff", short: "Staff", icon: "staff", roles: ["admin", "owner"] },
   { path: "/audit", label: "Audit log", short: "Audit", icon: "audit", roles: ["admin", "owner"] },
-  { path: "/waiter-activity", label: "Waiter activity", short: "Waiters", icon: "staff", roles: ["admin", "manager", "owner"] },
+  { path: "/reports", label: "Reports", short: "Reports", icon: "receipt", roles: ["admin", "manager", "owner"] },
+  { path: "/waiter-activity", label: "Waiter activity", short: "Waiters", icon: "staff", roles: ["admin", "manager"] },
   // The waiter tablet. Waiter only: no other role places waiter orders, and a
   // waiter reaches no other screen (the server refuses every other action).
-  { path: "/waiter", label: "Tables & orders", short: "Tables", icon: "tables", roles: ["waiter"] },
+  { path: "/waiter", label: "My tables", short: "Tables", icon: "tables", roles: ["waiter"] },
 ];
 
 /** Paths belonging to a feature that is not in service. */

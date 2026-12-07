@@ -75,7 +75,8 @@ test("stage 1 — a guest QR order broadcasts on live_orders so reception rings"
   }) as any);
   assert.equal(res.statusCode, 201, res.body);
 
-  const alerts = captured.filter((c) => c.channel === "live_orders");
+  // tables.changed is a content-free refresh signal (#6), not an alert.
+  const alerts = captured.filter((c) => c.channel === "live_orders" && c.payload.type !== "tables.changed");
   assert.equal(alerts.length, 1, "exactly one reception alert per placed order");
   assert.equal(alerts[0].payload.type, "qr_order.created");
   assert.ok(alerts[0].payload.ref, "the alert carries the order ref so the board can jump to it");

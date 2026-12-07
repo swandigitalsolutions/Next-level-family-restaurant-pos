@@ -73,8 +73,8 @@ export function whenRefreshIdle(): Promise<void> {
 }
 
 /* ── per-day aggregates ──────────────────────────────────────────────────
-   The 30-day figures used to be four aggregations over every bill of the
-   last 30 days, recomputed after each burst of sales. Now each day is
+   The window's figures used to be four aggregations over every bill in it,
+   recomputed after each burst of sales. Now each day is
    aggregated on its own; CLOSED days (two or more days ago) are kept in
    stats_day_cache (migration 010) and reused, and only today and yesterday
    are computed live. Yesterday stays live so a bill that commits just after
@@ -92,7 +92,8 @@ export function whenRefreshIdle(): Promise<void> {
    - Bills are never written for past days by the app (created_at is now());
      after an import or data migration, admin rebuildStats clears the cache. */
 const LIVE_DAYS = 2;
-const WINDOW_DAYS = 30;
+/** The 7-day trend; payment mix, hours and top items are today's only (D4). */
+const WINDOW_DAYS = 7;
 
 interface Agg { n: number; paise: number }
 interface DayAgg {
@@ -187,13 +188,6 @@ export async function clearDayCache(): Promise<void> {
 }
 
 const rupees = (paise: number) => round2(paise / 100);
-function sumInto(target: Record<string, Agg>, src: Record<string, Agg>) {
-  for (const [k, v] of Object.entries(src)) {
-    const cur = target[k] || (target[k] = { n: 0, paise: 0 });
-    cur.n += v.n;
-    cur.paise += v.paise;
-  }
-}
 
 export async function computeRolling() {
   const pool = await getPool();
@@ -238,18 +232,7 @@ export async function computeRolling() {
     trend.push({ day: k, label: weekdayLabel(k), total: rupees(all.reduce((a, v) => a + v.paise, 0)), orders: all.reduce((a, v) => a + v.n, 0) });
   }
 
-  const pay: Record<string, Agg> = {}, hours: Record<string, Agg> = {};
-  const items: Record<string, { qty: number; paise: number }> = {};
-  for (const k of keys) {
-    const d = day(k);
-    sumInto(pay, d.byPayment);
-    sumInto(hours, d.byHour);
-    for (const [name, v] of Object.entries(d.items)) {
-      const cur = items[name] || (items[name] = { qty: 0, paise: 0 });
-      cur.qty += v.qty;
-      cur.paise += v.paise;
-    }
-  }
+  const { byPayment: pay, byHour: hours, items } = day(today);
   const paymentMix = Object.entries(pay)
     .sort((a, b) => b[1].paise - a[1].paise || a[0].localeCompare(b[0]))
     .map(([method, v]) => ({ method, total: rupees(v.paise), orders: v.n }));

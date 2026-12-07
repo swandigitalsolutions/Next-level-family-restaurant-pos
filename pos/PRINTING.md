@@ -18,21 +18,31 @@ from a second device.
 `pos/web/src/components/Receipt.tsx`, styled by `Receipt.css`:
 
 ```
+           [ logo ]
    NEXT LEVEL FAMILY RESTAURANT
-        GSTIN: <when set>
-            FOOD BILL
-           FOOD-000123
-       2026-09-27 21:04:11
+     GSTIN: 29DAJPM7356F1Z8
+  FSSAI Lic. No: 21226012000778
+           TAX INVOICE
 - - - - - - - - - - - - - - - -
-Customer: ...       Payment: Cash
+Bill No: FOOD-000123
+Date: 05 Dec 2026, 09:04 pm
+Table: T7
+Cashier: Ravi Kumar
 - - - - - - - - - - - - - - - -
-Masala Dosa x2            240.00
-Butter Naan x1             50.00
+Masala Dosa
+  2 × 120.00              240.00
+Butter Naan
+  1 × 50.00                50.00
 - - - - - - - - - - - - - - - -
 Subtotal                  290.00
 Discount                  -20.00
-GRAND TOTAL               270.00
+CGST @2.5%                  6.75
+SGST @2.5%                  6.75
+Round off                 +0.50
+GRAND TOTAL               284.00
+Paid by                     Cash
 
+          SAC 996331
      Thank you, visit again!
 ```
 
@@ -49,18 +59,37 @@ GRAND TOTAL               270.00
 - **Always black on white**, whatever theme the till is in. Thermal paper has
   no dark mode; a dark-theme receipt prints as a solid black rectangle and
   empties the roll.
-- **Tax is only shown when there is tax.** Only alcohol is taxed, so a zero tax
-  line on a food bill is noise.
+- **A full tax invoice.** The logo (`public/brand/logo-badge.png`, 30mm,
+  printed in greyscale for the thermal head), name, GSTIN, FSSAI licence and
+  "TAX INVOICE"; the bill number, the date and time with the year
+  (Asia/Kolkata), the table for a table bill and the cashier; each line as
+  `qty × rate` and its amount; `SAC 996331` (restaurant service) at the foot.
+  The logo has a fixed size so the page is measured right before it loads,
+  and printing waits until it is decoded (`printWhenReady` in
+  `lib/receipts.ts`), so the first bill of the day is not missing it.
+- **Round off.** Every bill's total is rounded to the nearest rupee, half-up
+  (₹283.50 → ₹284, ₹283.49 → ₹283); the difference prints as `Round off` and
+  is stored on the bill (`bills.round_off`, migration 014). No line when it is 0.
+- **GST is shown only when there is some.** A food or cafe bill prints its GST
+  as `CGST @x%` and `SGST @x%` halves after the discount; a bar bill prints one
+  `Tax` line (each drink has its own rate).
 - A mixed table settles into two bills — `FOOD-` and `ALC-` — and prints them
   as **two receipts, one per page**.
+- **The day-end (Z) report** (Reports → Day-end, admin, manager and owner)
+  prints through the same 80mm path: bills, gross, discounts, tax, round-off
+  and net sales (equal to the dashboard's "Sales today"), by payment mode and
+  by bill type, and the cancelled bills.
 
-## The GSTIN
+## The GSTIN and the FSSAI licence
 
-Not yet issued, so it is blank and the line is **omitted** rather than printed
-empty. Set it in `pos/web/.env` and rebuild:
+The restaurant's GSTIN, **29DAJPM7356F1Z8**, prints under the name on every
+bill, and its FSSAI licence, **21226012000778**, under that (defaults in
+`components/Receipt.tsx`). To override either, set it in `pos/web/.env` and
+rebuild:
 
 ```
-VITE_RESTAURANT_GSTIN=29ABCDE1234F1Z5
+VITE_RESTAURANT_GSTIN=29DAJPM7356F1Z8
+VITE_RESTAURANT_FSSAI=21226012000778
 ```
 
 It is read at build time (`import.meta.env`), so `npm run build` has to run

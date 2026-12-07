@@ -128,7 +128,13 @@ export async function downloadReport(params: { type: string; from?: string; to?:
     throw new ApiError(res.status, "export-failed", message);
   }
   const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "sales-report.csv";
-  const url = URL.createObjectURL(await res.blob());
+  saveFile(await res.blob(), name);
+  return name;
+}
+
+/** Hand the browser a file to save. */
+export function saveFile(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -136,7 +142,6 @@ export async function downloadReport(params: { type: string; from?: string; to?:
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  return name;
 }
 
 /** Call a staff action. Throws ApiError on anything but 2xx. */

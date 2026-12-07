@@ -10,7 +10,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as queriesHandler } from "../src/handlers/callable/queries";
 import { handler as billingHandler } from "../src/handlers/callable/billing";
 
@@ -107,6 +107,7 @@ test("a table is saved and settled at menu prices, whatever the till sends", asy
   const id = opened.body.session.id;
   const saved = await q("saveTableSession", {
     id,
+    version: await sessionVersion(id),
     items: [
       { item_kind: "food", item_id: biryani, item_name: "Chicken Biryani", price: 1, qty: 2 },
       { item_kind: "food", item_id: lager, item_name: "Lager", price: 1, qty: 1, tax_rate: 0 },
@@ -123,14 +124,14 @@ test("a table is saved and settled at menu prices, whatever the till sends", asy
 test("a cafe item cannot be put on a restaurant table", async () => {
   const { chai, tableId } = await menu();
   const opened = await b("openTable", { table_id: tableId });
-  const res = await q("saveTableSession", { id: opened.body.session.id, items: [{ item_id: chai, item_name: "Chai", price: 20, qty: 1 }] });
+  const res = await q("saveTableSession", { id: opened.body.session.id, version: await sessionVersion(opened.body.session.id), items: [{ item_id: chai, item_name: "Chai", price: 20, qty: 1 }] });
   assert.equal(res.status, 422);
 });
 
 test("an empty table can still be saved (every line removed)", async () => {
   const { tableId } = await menu();
   const opened = await b("openTable", { table_id: tableId });
-  const res = await q("saveTableSession", { id: opened.body.session.id, items: [] });
+  const res = await q("saveTableSession", { id: opened.body.session.id, version: await sessionVersion(opened.body.session.id), items: [] });
   assert.equal(res.status, 200);
   assert.equal(res.body.subtotal, 0);
 });
