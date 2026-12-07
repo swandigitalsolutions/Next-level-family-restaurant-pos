@@ -303,7 +303,7 @@ test("an export of more than 20,000 bills streams instead of being refused, and 
   assert.equal(lines.length, 21001, "header + 21,000 bills");
   const pool = await getPool();
   const ref = Number((await pool.query("SELECT sum(grand_total) s FROM bills")).rows[0].s);
-  const sum = lines.slice(1).reduce((a, l) => a + Number(l.split(",")[8]), 0);
+  const sum = lines.slice(1).reduce((a, l) => a + Number(l.split(",")[11]), 0); // Grand Total
   assert.equal(Math.round(sum * 100), Math.round(ref * 100));
   const nos = lines.slice(1).map((l) => l.split(",")[1]);
   assert.equal(new Set(nos).size, 21000, "every bill exactly once");

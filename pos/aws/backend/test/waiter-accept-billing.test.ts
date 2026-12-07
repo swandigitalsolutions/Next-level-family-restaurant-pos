@@ -281,7 +281,7 @@ test("W-AB-20d (#40): only some of its lines remain - the cancel takes off what 
   const s = (await openSession(t8))[0];
   await pool.query("UPDATE table_sessions SET items=$2 WHERE id=$1", [s.id, JSON.stringify([s.items[0]])]);
   assert.equal((await cancelAccepted(ref, "x")).status, 200);
-  assert.deepEqual((await openSession(t8))[0].items, []);
+  assert.deepEqual(await openSession(t8), [], "nothing left on it: the table frees itself (#46)");
   assert.equal((await ticketOf(ref)).status, "CANCELLED");
 });
 

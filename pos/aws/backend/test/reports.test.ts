@@ -53,11 +53,11 @@ test("GST report: per rate, food and cafe split into CGST/SGST bill by bill, bar
   const r = await callAs(reports, "gstReport", { from: today, to: today }, "manager");
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.rows, [
-    // CGST takes the odd paisa on each bill: 6.00 + 6.18 + 0.53
-    { group: "FOOD_CAFE", rate: 5, taxable: 508, cgst: 12.71, sgst: 12.69, tax: 25.4 },
+    // #44: CGST and SGST are each rounded and equal on every bill: 6.00 + 6.18 + 0.53
+    { group: "FOOD_CAFE", rate: 5, taxable: 508, cgst: 12.71, sgst: 12.71, tax: 25.42 },
     { group: "ALCOHOL", rate: 18, taxable: 400, cgst: null, sgst: null, tax: 72 },
   ]);
-  assert.deepEqual(r.body.totals, { taxable: 908, cgst: 12.71, sgst: 12.69, tax: 97.4 });
+  assert.deepEqual(r.body.totals, { taxable: 908, cgst: 12.71, sgst: 12.71, tax: 97.42 });
   assert.equal(r.body.bills, 4);
 });
 
@@ -81,7 +81,7 @@ test("day-end report: totals, payment and type splits, voids listed, and net equ
   const r = await callAs(reports, "dayEnd", { date: today }, "admin");
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const d = r.body;
-  assert.deepEqual(d.totals, { bills: 4, gross: 915, discount: 7, tax: 97.4, round_off: -0.4, net: 1005 });
+  assert.deepEqual(d.totals, { bills: 4, gross: 915, discount: 7, tax: 97.42, round_off: -0.42, net: 1005 });
   assert.deepEqual(d.by_payment, [
     { key: "Card", bills: 1, net: 22 },
     { key: "Cash", bills: 2, net: 731 },

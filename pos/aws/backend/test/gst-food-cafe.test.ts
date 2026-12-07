@@ -107,7 +107,7 @@ const billRow = async (id: string) => (await (await getPool()).query("SELECT tax
 
 test("a counter FOOD bill with 5% GST stores the tax on the discounted value", async () => {
   const { food } = await menu();
-  const res = await b("createBill", { type: "FOOD", items: [{ item_id: food, qty: 1 }], discount: 60, gst_percent: 5 });
+  const res = await b("createBill", { type: "FOOD", items: [{ item_id: food, qty: 1 }], discount: 60, gst_percent: 5 }, "manager"); // 23%: over the till cap (#50)
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const bill = await billRow(res.body.id);
   assert.equal(Number(bill.tax), 10, "5% of 200");

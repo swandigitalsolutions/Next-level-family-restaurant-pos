@@ -168,7 +168,9 @@ test("a move racing a waiter order's accept and another's cancel on the same tab
       : call("billing", "moveTable", cashier, { session_id: sid, to_table_id: b });
     const rs = await Promise.all([move, call("kitchen", "acceptOrderToKitchen", cashier, { source: "qr", id: stays }),
       call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref: gone, status: "CANCELLED", reason: "race" })]);
-    for (const r of rs) assert.ok([200, 409].includes(r.status), JSON.stringify(r.body));
+    // The cancel can empty the bill first; the table then frees itself (#46) and the move finds no bill (404).
+    assert.ok([200, 404, 409].includes(rs[0].status), JSON.stringify(rs[0].body));
+    for (const r of rs.slice(1)) assert.ok([200, 409].includes(r.status), JSON.stringify(r.body));
     // the accepted order is on an open bill at its own table; the cancelled one's dosa is gone
     const o = (await q("SELECT table_id, table_session_id, status FROM qr_orders WHERE public_ref=$1", [stays]))[0];
     const s = (await q("SELECT table_id, status FROM table_sessions WHERE id=$1", [o.table_session_id]))[0];

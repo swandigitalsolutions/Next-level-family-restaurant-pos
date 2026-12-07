@@ -29,8 +29,8 @@ test("food, cafe and bar bills carry the round-off in the grand total", () => {
   assert.deepEqual([up.roundOff, up.grandTotal], [0.5, 199]);
   const down = computeFoodBill([{ name: "Dosa", price: 198.49, qty: 1 }]);
   assert.deepEqual([down.roundOff, down.grandTotal], [-0.49, 198]);
-  const gst = computeFoodBill([{ name: "Thali", price: 247, qty: 1 }], 0, 5); // 247 + 12.35 = 259.35
-  assert.deepEqual([gst.tax, gst.roundOff, gst.grandTotal], [12.35, -0.35, 259]);
+  const gst = computeFoodBill([{ name: "Thali", price: 247, qty: 1 }], 0, 5); // 247 + 6.18 + 6.18 (#44) = 259.36
+  assert.deepEqual([gst.tax, gst.roundOff, gst.grandTotal], [12.36, -0.36, 259]);
   const bar = computeAlcoholBill([{ name: "Lager", price: 100, qty: 1, taxRate: 18.5 }]); // 118.50
   assert.deepEqual([bar.roundOff, bar.grandTotal], [0.5, 119]);
 });
@@ -78,9 +78,9 @@ test("a counter bill stores its round-off, and getBill returns it", async () => 
 test("a CAFE bill with GST is rounded", async () => {
   const pool = await getPool();
   const tea = await seedItem(pool, { kind: "cafe", categoryId: await seedCategory(pool, "cafe"), name: "Chai", price: 21 });
-  const res = await b("createBill", { type: "CAFE", items: [{ item_id: tea, qty: 1 }], gst_percent: 5 }, "cafe_billing"); // 22.05
+  const res = await b("createBill", { type: "CAFE", items: [{ item_id: tea, qty: 1 }], gst_percent: 5 }, "cafe_billing"); // 21 + 0.53 + 0.53 (#44) = 22.06
   const r = await row(res.body.id);
-  assert.deepEqual([Number(r.tax), Number(r.round_off), Number(r.grand_total)], [1.05, -0.05, 22]);
+  assert.deepEqual([Number(r.tax), Number(r.round_off), Number(r.grand_total)], [1.06, -0.06, 22]);
 });
 
 test("a settled table's bills are each rounded, and the reply is their sum", async () => {

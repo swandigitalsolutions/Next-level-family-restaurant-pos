@@ -70,8 +70,8 @@ export const KITCHEN_ROLES: Role[] = ["admin", "manager", "kitchen"];
 export const WAITER_ROLES: Role[] = ["waiter"];
 /** Read-only support view of the waiter screens (tables, menu). */
 export const WAITER_SUPPORT_ROLES: Role[] = ["waiter", "manager", "admin"];
-/** Waiter activity report: admin, owner and manager - never the general audit log. */
-export const WAITER_ACTIVITY_ROLES: Role[] = ["admin", "owner", "manager"];
+/** Waiter activity report: admin and manager (#20: the owner has no such screen) - never the general audit log. */
+export const WAITER_ACTIVITY_ROLES: Role[] = ["admin", "manager"];
 /** Waiter order limits (security R8/R11). */
 export const MAX_WAITER_ORDER_NOTE = 300;
 export const MAX_REASON = 300;

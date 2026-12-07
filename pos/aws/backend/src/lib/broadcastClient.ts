@@ -32,6 +32,14 @@ export function setBroadcastSink(fn: BroadcastSink | null): void {
   sink = fn;
 }
 
+/** #45: someone's access changed (deactivated, new role, deleted). The server
+ * re-checks its open sockets now rather than at the next periodic sweep. */
+let recheck: (() => void) | null = null;
+export function setSocketRecheck(fn: (() => void) | null): void {
+  recheck = fn;
+}
+export const accessChanged = () => recheck?.();
+
 let client: ApiGatewayManagementApiClient | undefined;
 function getClient(): ApiGatewayManagementApiClient | null {
   const endpoint = process.env.WS_API_ENDPOINT;

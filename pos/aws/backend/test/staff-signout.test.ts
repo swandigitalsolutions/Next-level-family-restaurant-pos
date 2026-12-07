@@ -33,11 +33,11 @@ after(async () => {
 beforeEach(resetDb);
 
 const token = (uid: string) => jwt.sign({ uid }, process.env.JWT_SECRET!, { expiresIn: 3600 });
-function openSocket(tok: string): Promise<Promise<number>> {
+function openSocket(tok: string): Promise<{ closed: Promise<number> }> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${base.replace("http", "ws")}/ws?token=${encodeURIComponent(tok)}`);
     const closed = new Promise<number>((r) => ws.on("close", (code) => r(code)));
-    ws.once("message", () => resolve(closed));
+    ws.once("message", () => resolve({ closed }));
     ws.on("error", reject);
   });
 }
@@ -57,7 +57,7 @@ for (const [what, action, body] of [
     const pool = await getPool();
     const admin = await seedUser(pool, "admin", "boss");
     const cashier = await seedUser(pool, "billing", "till1");
-    const closed = await openSocket(token(cashier));
+    const { closed } = await openSocket(token(cashier));
     await staffAdmin(admin, action, { uid: cashier, ...body });
     assert.equal(await within(closed), 4401);
   });
@@ -67,7 +67,7 @@ test("editing only a phone number leaves the person signed in", async () => {
   const pool = await getPool();
   const admin = await seedUser(pool, "admin", "boss");
   const cashier = await seedUser(pool, "billing", "till1");
-  const closed = await openSocket(token(cashier));
+  const { closed } = await openSocket(token(cashier));
   await staffAdmin(admin, "updateStaff", { uid: cashier, phone: "9876543210" });
   assert.equal(await within(closed, 500), -1);
 });

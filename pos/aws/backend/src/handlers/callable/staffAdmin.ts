@@ -20,6 +20,7 @@ import {
 } from "../../lib/repo";
 import { createAuthUser, setStaffPassword, setRoleClaim, setDisabled, deleteAuthUser } from "../../lib/cognitoAuth";
 import { withTransaction } from "../../lib/db";
+import { accessChanged } from "../../lib/broadcastClient";
 
 const USERNAME_RE = /^[a-z0-9_.]{3,32}$/;
 
@@ -110,6 +111,7 @@ export const handler = dispatch({
     }
     await setRoleClaim(existing.username, role as Role);
     await setDisabled(existing.username, status !== "active");
+    if (role !== existing.role || status !== existing.status || wantsPasswordReset) accessChanged(); // #45
     await writeAudit({
       actorUid: caller.uid, actorUsername: caller.username, actorRole: caller.role, action: "staff.update",
       entityType: "user", entityId: uid,
@@ -130,6 +132,7 @@ export const handler = dispatch({
     }
     await updateUserProfile(uid, { status: "inactive" });
     await setDisabled(existing.username, true);
+    accessChanged(); // #45
     await writeAudit({ actorUid: caller.uid, actorUsername: caller.username, actorRole: caller.role, action: "staff.deactivate", entityType: "user", entityId: uid, details: { username: existing.username } });
     return { message: "Staff account deactivated" };
   },
@@ -157,6 +160,7 @@ export const handler = dispatch({
       throw e?.code === "23503" ? history : e;
     });
     await deleteAuthUser(existing.username);
+    accessChanged(); // #45
     await writeAudit({ actorUid: caller.uid, actorUsername: caller.username, actorRole: caller.role, action: "staff.delete", entityType: "user", entityId: uid, details: { username: existing.username } });
     return { message: "Staff account deleted" };
   },

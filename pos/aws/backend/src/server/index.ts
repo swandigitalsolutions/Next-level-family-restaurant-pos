@@ -26,7 +26,7 @@ import { join, resolve } from "node:path";
 import { installThumbnails } from "./thumbnails";
 import { installJsonCompression } from "./compress";
 
-import { setBroadcastSink } from "../lib/broadcastClient";
+import { setBroadcastSink, setSocketRecheck } from "../lib/broadcastClient";
 import { setIdentityProvider } from "../lib/cognitoAuth";
 import { localIdentityProvider } from "./localIdentity";
 import { getPool } from "../lib/db";
@@ -130,14 +130,18 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
   /* A socket is authenticated once, at the handshake; re-check them all on a
      timer so signing out, a password reset, deactivation or a role change
      also ends the live feed, not just the next HTTP call. */
-  const sweep = setInterval(() => {
+  const recheck = () =>
     void hub.revalidate(async (uid, role, iat) => {
       const auth = await authenticateClaims({ uid, iat });
       return auth.ok && auth.caller.role === role;
     });
-  }, Number(process.env.WS_REVALIDATE_MS) || 15_000);
+  const sweep = setInterval(recheck, Number(process.env.WS_REVALIDATE_MS) || 15_000);
   sweep.unref?.();
-  app.addHook("onClose", async () => clearInterval(sweep));
+  setSocketRecheck(recheck); // #45: a staff change re-checks at once
+  app.addHook("onClose", async () => {
+    clearInterval(sweep);
+    setSocketRecheck(null);
+  });
 
   // Staff identity lives in Postgres here, not in a Cognito user pool. Without
   // this every Staff-screen action (create, reset password, change role,
