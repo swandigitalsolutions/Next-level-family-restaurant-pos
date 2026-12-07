@@ -65,6 +65,7 @@
 .wtr-table.is-pending { border-color: var(--warn); }
 .wtr-table.is-occupied { background: var(--surface-dim); }
 .wtr-table-no {
+  overflow-wrap: anywhere;
   font-family: var(--font-display);
   font-size: 1.5rem;
   font-weight: 700;
@@ -97,16 +98,12 @@
   gap: 0.75rem;
   min-width: 0;
 }
-/* Long category lists scroll inside their own strip, never the page. */
 .wtr-cats {
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
   max-width: 100%;
 }
-.wtr-cats .ui-seg { width: max-content; }
 
 .wtr-items {
+  align-items: start; /* a photo-less card stays compact beside a photo card */
   list-style: none;
   margin: 0;
   padding: 0;
@@ -133,8 +130,7 @@
 .wtr-item:hover:not(:disabled) { border-color: var(--accent); }
 .wtr-item:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .wtr-item:disabled { cursor: not-allowed; opacity: 0.55; }
-.wtr-item img,
-.wtr-item-ph {
+.wtr-item img {
   width: 100%;
   height: auto;
   aspect-ratio: 4 / 3;

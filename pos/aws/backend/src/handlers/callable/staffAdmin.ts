@@ -11,14 +11,15 @@
  * Auth().updateUser({disabled:true}) did.
  */
 import { dispatch } from "../../lib/callable";
-import { HttpError, assertAdmin } from "../../lib/authz";
+import { HttpError, assertAdmin, assertRole } from "../../lib/authz";
 import { VALID_ROLES, Role, normalizeRole } from "../../lib/config";
 import { generatePasswordHash } from "../../lib/werkzeugHash";
 import {
   getUserByUid, usernameTaken, countActiveAdmins, createUserProfile, updateUserProfile,
   listUserProfiles, writeCredential, updateCredential, revokeSessions, writeAudit, UserProfile,
 } from "../../lib/repo";
-import { createAuthUser, setStaffPassword, setRoleClaim, setDisabled } from "../../lib/cognitoAuth";
+import { createAuthUser, setStaffPassword, setRoleClaim, setDisabled, deleteAuthUser } from "../../lib/cognitoAuth";
+import { withTransaction } from "../../lib/db";
 
 const USERNAME_RE = /^[a-z0-9_.]{3,32}$/;
 
@@ -33,7 +34,8 @@ function validRole(r: string): r is Role { return (VALID_ROLES as readonly strin
 
 export const handler = dispatch({
   async listStaff(_body, event) {
-    assertAdmin(event as any);
+    // The owner reads the list (Staff, view-only); every write stays admin-only.
+    assertRole(event as any, ["admin", "owner"]);
     const profiles = await listUserProfiles();
     return { staff: profiles.map(publicUser) };
   },
@@ -130,5 +132,32 @@ export const handler = dispatch({
     await setDisabled(existing.username, true);
     await writeAudit({ actorUid: caller.uid, actorUsername: caller.username, actorRole: caller.role, action: "staff.deactivate", entityType: "user", entityId: uid, details: { username: existing.username } });
     return { message: "Staff account deactivated" };
+  },
+
+  /** #7: only an account with no history goes. Every table that records who
+   * did something (bills, orders, sessions, audit...) points at users, so the
+   * database itself refuses the delete when there is any. */
+  async deleteStaff(body, event) {
+    const caller = assertAdmin(event as any);
+    const uid = String(body?.uid ?? "");
+    if (!uid) throw new HttpError(422, "invalid-argument", "uid is required");
+    if (uid === caller.uid) throw new HttpError(409, "failed-precondition", "You cannot remove your own account");
+    const existing = await getUserByUid(uid);
+    if (!existing) throw new HttpError(404, "not-found", "Staff member not found");
+    if (existing.role === "admin" && existing.status === "active" && (await countActiveAdmins(uid)) === 0) {
+      throw new HttpError(409, "failed-precondition", "At least one active admin account must remain");
+    }
+    const history = new HttpError(409, "failed-precondition", "This account has history (bills, orders or audit entries). Deactivate it instead.");
+    await withTransaction(async (client) => {
+      // #55: the one record of who did something with no foreign key to users.
+      if ((await client.query("SELECT 1 FROM bill_voids WHERE voided_by_uid=$1 LIMIT 1", [uid])).rowCount) throw history;
+      await client.query("DELETE FROM ws_connections WHERE uid=$1", [uid]);
+      await client.query("DELETE FROM users WHERE uid=$1", [uid]); // credentials cascade
+    }).catch((e) => {
+      throw e?.code === "23503" ? history : e;
+    });
+    await deleteAuthUser(existing.username);
+    await writeAudit({ actorUid: caller.uid, actorUsername: caller.username, actorRole: caller.role, action: "staff.delete", entityType: "user", entityId: uid, details: { username: existing.username } });
+    return { message: "Staff account deleted" };
   },
 });

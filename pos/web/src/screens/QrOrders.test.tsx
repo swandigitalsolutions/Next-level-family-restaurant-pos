@@ -59,6 +59,7 @@ describe("QR orders board", () => {
     expect(screen.getByText("Table 6")).toBeInTheDocument();
     expect(screen.getByText("Masala Dosa")).toBeInTheDocument();
     expect(screen.getAllByText("₹240.00").length).toBeGreaterThan(0);
+    expect(screen.getByText("+ GST at billing")).toBeInTheDocument();
   });
 
   test("Accept to Kitchen is the primary action on a new order", async () => {
@@ -150,6 +151,8 @@ describe("QR orders board", () => {
       },
     });
     renderScreen(<QrOrdersScreen />);
+    // Served: off the working view, under its own filter.
+    await userEvent.click(await screen.findByRole("tab", { name: /^Served/ }));
     await screen.findByText("QR-000001");
     expect(screen.queryByRole("button", { name: /^cancel$/i })).toBeNull();
     expect(screen.getByRole("button", { name: /add to table bill/i })).toBeEnabled();
@@ -257,5 +260,23 @@ describe("closed orders", () => {
     for (const no of ["QR-000011", "WTR-000012", "WTR-000013"]) expect(screen.getByText(no)).toBeInTheDocument();
     expect(screen.queryByText("QR-000010")).not.toBeInTheDocument();
     expect(screen.getByText(/No stock/)).toBeInTheDocument();
+  });
+});
+
+/* A served order is done: no running timer, it says when it was served, and it
+   leaves the working view for its own Served filter. */
+describe("served orders", () => {
+  const served = order({ public_ref: "s1", id: "s1", order_no: "QR-000009", status: "SERVED", effective_status: "SERVED",
+    created_at: new Date(Date.now() - 6 * 3600_000).toISOString(), updated_at: "2026-12-05T09:42:00.000Z" });
+
+  test("are off the All view and have no elapsed timer under Served", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [order(), served] } });
+    renderScreen(<QrOrdersScreen />);
+    expect(await screen.findByText("QR-000001")).toBeInTheDocument();
+    expect(screen.queryByText("QR-000009")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: /^Served/ }));
+    const card = (await screen.findByText("QR-000009")).closest(".board-card") as HTMLElement;
+    expect(card.textContent).not.toMatch(/\dh \d+m/);
+    expect(card.textContent).toMatch(/Served \d{1,2}:\d{2}\s?(am|pm)/i);
   });
 });

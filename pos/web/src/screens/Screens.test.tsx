@@ -227,6 +227,30 @@ describe("guest QR menu", () => {
     expect(calls.some((c) => c.includes("/api/qr/orders"))).toBe(true);
   });
 
+  /* #32 (R1-25): the line under the steps follows the stage. A rejected order
+     used to read "Your food is on its way to the kitchen". */
+  test.each([
+    ["NEW", /restaurant has your order/i],
+    ["ACCEPTED", /sent to the kitchen/i],
+    ["PREPARING", /kitchen is cooking/i],
+    ["READY", /ready/i],
+    ["SERVED", /served, enjoy your meal/i],
+    ["REJECTED", /sorry, the restaurant could not take this order/i],
+    ["CANCELLED", /this order was cancelled/i],
+  ])("a %s order tells the guest where it is", async (status, text) => {
+    mockFetch((url) =>
+      url.includes("/api/qr/menu/") ? { ok: true, body: { data: menu } } : { ok: true, body: { data: { public_ref: "r1", order_no: "QR-000001", status, grand_total: 120 } } },
+    );
+    const { container } = renderScreen(<GuestMenuScreen />, "/menu/tok");
+    await userEvent.click(await screen.findByRole("button", { name: /^add$/i }));
+    await userEvent.click(screen.getByRole("button", { name: /view order/i }));
+    await userEvent.click(screen.getByRole("button", { name: /place order/i }));
+    await screen.findByText("Order placed");
+    const line = container.querySelector(".guest-hint, .guest-cancelled")!.textContent!;
+    expect(line).toMatch(text);
+    if (status !== "NEW") expect(line).not.toMatch(/on its way to the kitchen/i);
+  });
+
   /* 21 Nov 2026 audit S-2: an order is readable only with the guest session the
      server issued to the phone that placed it. */
   describe("guest session", () => {
@@ -455,6 +479,23 @@ describe("audit log", () => {
     expect(await screen.findByText(/"from": 120/)).toBeInTheDocument();
   });
 
+  /* #42 (R1-37): days are the restaurant's (IST), not UTC; a row names the bill, table or person, not an internal id. */
+  test("groups by the IST day and shows the bill / table / username instead of the id", async () => {
+    const e = (id: number, entity_id: string, details: unknown) => ({ id, actor_id: "u1", actor_username: "anita", actor_role: "manager", action: "x", entity_type: "bill", entity_id, details, created_at: "2026-09-19T20:00:00.000Z" });
+    callable.fn = makeCallable({ "queries.auditLog": { entries: [
+      e(1, "bill_9f2c", { bill_no: "FOOD-000123" }),
+      e(2, "tbl_77aa", { table_no: { from: "T1", to: "T2" } }),
+      e(3, "u_31bd", { username: "ravi" }),
+      e(4, "s_x", {}),
+    ], total: 4 } });
+    renderScreen(<AuditScreen />);
+    expect(await screen.findByRole("heading", { name: /^Sun, 20 Sept,? 2026$/ })).toBeInTheDocument(); // 01:30 IST on the 20th
+    expect(screen.getByText("FOOD-000123")).toHaveAttribute("title", "bill_9f2c");
+    expect(screen.getByText("T2")).toBeInTheDocument();
+    expect(screen.getByText("ravi")).toBeInTheDocument();
+    expect(screen.getByText("s_x")).toBeInTheDocument(); // nothing better to show
+  });
+
   test("pages by has_more, without a total", async () => {
     const entry = { id: 1, actor_id: "u1", actor_username: "anita", actor_role: "manager", action: "bill.create", entity_type: "food_bill", entity_id: "b1", details: {}, created_at: "2026-09-19T10:00:00.000Z" };
     callable.fn = makeCallable({ "queries.auditLog": { entries: [entry], has_more: true, total: null } });
@@ -491,7 +532,15 @@ describe("cafe till", () => {
     expect(screen.getByText("₹2,21,450.00")).toBeInTheDocument();
   });
 
-  test("settles a sale as a CAFE bill with no tax", async () => {
+  test("D3 the View bill bar shows the payable total, GST included", async () => {
+    callable.fn = makeCallable({ "queries.listCategories": [cat], "queries.listCatalogItems": [chai], "queries.listBills": [] });
+    renderScreen(<CafeScreen />);
+    await userEvent.click(await screen.findByText("Cafe Chai"));
+    const bar = await screen.findByRole("button", { name: /view bill/i });
+    expect(within(bar).getByText("₹21.00")).toBeInTheDocument(); // 20 + 5%
+  });
+
+  test("settles a sale as a CAFE bill; its lines send no tax rate (the menu sets it)", async () => {
     const spy = makeCallable({
       "queries.listCategories": [cat],
       "queries.listCatalogItems": [chai],
@@ -512,7 +561,7 @@ describe("cafe till", () => {
     await waitFor(() => {
       const call = spy.mock.calls.find((c) => c[1] === "createBill");
       expect((call![2] as any).type).toBe("CAFE");
-      expect((call![2] as any).items[0].tax_rate).toBe(0);
+      expect((call![2] as any).items[0]).not.toHaveProperty("tax_rate");
     });
   });
 
@@ -550,7 +599,21 @@ describe("cafe till", () => {
 /* ── tables ─────────────────────────────────────────────────────────────── */
 
 describe("tables and QR codes", () => {
-  const t = { id: "t1", table_no: "6", seats: 4, status: "available", qr_token: "tok", open_orders: 0, new_orders: 0, menu_url: "/menu/tok" };
+  const t = { id: "t1", table_no: "6", seats: 4, status: "available", qr_token: "tok", open_orders: 0, new_orders: 0, menu_url: "/menu/tok", bill: null };
+
+  /* #23: each card says at a glance whether the table is free, its running bill, or an order waiting. */
+  test("cards show Free, Occupied with the running bill, and an order pending", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminTables": [
+      t,
+      { ...t, id: "t2", table_no: "7", bill: 480 },
+      { ...t, id: "t3", table_no: "8", new_orders: 1, open_orders: 1 },
+    ] });
+    renderScreen(<TablesScreen />);
+    const card = async (n: string) => (await screen.findByText(`Table ${n}`)).closest(".tbl-card") as HTMLElement;
+    expect(within(await card("6")).getByText("Free")).toBeInTheDocument();
+    expect(within(await card("7")).getByText("Occupied ₹480.00")).toBeInTheDocument();
+    expect(within(await card("8")).getByText(/order pending/i)).toBeInTheDocument();
+  });
 
   test("lists tables and offers a printable code", async () => {
     callable.fn = makeCallable({ "queries.qrAdminTables": [t] });
@@ -561,12 +624,83 @@ describe("tables and QR codes", () => {
     expect(screen.getByText(/scan to see the menu and order/i)).toBeInTheDocument();
   });
 
+  /* #15 / #25: a name over 16 characters and seats outside 1-50 are said inline and block Save; 0 seats is never saved as 4. */
+  test("the table form checks the name length and the seats inline", async () => {
+    const sent: unknown[] = [];
+    callable.fn = makeCallable({ "queries.qrAdminTables": [t], "tablesAdmin.createTable": (b: unknown) => { sent.push(b); return { id: "t9" }; } });
+    renderScreen(<TablesScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "+ Table" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByLabelText(/table number or name/i);
+    const seats = within(dialog).getByLabelText(/seats/i);
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    await userEvent.type(name, "Garden Table 16ch");
+    expect(within(dialog).getByText("16 characters at most.")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.type(name, "{Backspace}");
+    await userEvent.clear(seats);
+    await userEvent.type(seats, "0");
+    expect(within(dialog).getByText("Seats must be a whole number from 1 to 50.")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.clear(seats);
+    await userEvent.type(seats, "6");
+    await userEvent.click(save);
+    await waitFor(() => expect(sent).toEqual([{ id: undefined, table_no: "Garden Table 16c", seats: 6 }]));
+  });
+
+  /* #24: an in-app sheet, not the browser's confirm(): Cancel changes nothing; confirming makes the new code. */
   test("regenerating a code warns that the printed one stops working", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
-    callable.fn = makeCallable({ "queries.qrAdminTables": [t] });
+    const sent: unknown[] = [];
+    callable.fn = makeCallable({ "queries.qrAdminTables": [t], "tablesAdmin.regenerateQrToken": (b: unknown) => { sent.push(b); return { id: "t1" }; } });
     renderScreen(<TablesScreen />);
     await userEvent.click(await screen.findByRole("button", { name: /new code/i }));
-    expect(confirmSpy.mock.calls[0][0]).toMatch(/STOP WORKING/);
+    let dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/The printed QR on this table will stop working\. Generate a new code\?/);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(sent).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: /new code/i }));
+    dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Generate new code" }));
+    await waitFor(() => expect(sent).toEqual([{ id: "t1" }]));
+  });
+
+  /* #22: T2 before T10, as a person counts. */
+  test("tables are listed in natural order", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminTables": ["T10", "T2", "T1"].map((n, i) => ({ ...t, id: `t${i}`, table_no: n })) });
+    renderScreen(<TablesScreen />);
+    await screen.findByText("Table T10");
+    expect([...document.querySelectorAll(".tbl-card strong")].map((e) => e.textContent)).toEqual(["Table T1", "Table T2", "Table T10"]);
+  });
+
+  test("Delete table asks first, then deletes and the table leaves the list", async () => {
+    let list = [t];
+    const sent: unknown[] = [];
+    callable.fn = makeCallable({
+      "queries.qrAdminTables": () => list,
+      "tablesAdmin.deleteTable": (body: unknown) => { sent.push(body); list = []; return { id: "t1", table_no: "6", archived: true }; },
+    });
+    renderScreen(<TablesScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /delete table 6/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/history/i);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+    expect(sent).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: /delete table 6/i }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete table" }));
+    await waitFor(() => expect(sent).toEqual([{ id: "t1" }]));
+    expect(await screen.findByText(/table 6 removed/i)).toBeInTheDocument();
+    expect(screen.queryByText("Table 6")).toBeNull();
+  });
+
+  test("a table with an open bill is not deleted, and the reason shows", async () => {
+    callable.fn = makeCallable({
+      "queries.qrAdminTables": [t],
+      "tablesAdmin.deleteTable": () => { throw new Error("Table 6 has an open bill or a pending order. Settle, release or reject it first."); },
+    });
+    renderScreen(<TablesScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /delete table 6/i }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete table" }));
+    expect(await screen.findByText(/has an open bill/i)).toBeInTheDocument();
   });
 });
 

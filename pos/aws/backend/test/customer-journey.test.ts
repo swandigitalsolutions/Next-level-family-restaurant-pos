@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test, before, after, beforeEach } from "node:test";
 import WebSocket from "ws";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, sessionVersion } from "./_helpers";
 import { writeCredential } from "../src/lib/repo";
 import { generatePasswordHash } from "../src/lib/werkzeugHash";
 import { setBroadcastSink } from "../src/lib/broadcastClient";
@@ -304,12 +304,14 @@ test("ACT 2 — dine-in: QR order rings reception, kitchen rings on accept, more
       ...session.items.map((l: any) => ({
         item_kind: l.item_kind, item_id: l.item_id, name: l.item_name,
         brand: l.brand, bottle_size: l.bottle_size, price: l.price, qty: l.qty, tax_rate: l.tax_rate,
+        order_ref: l.order_ref, // as the till sends it: the guest order's lines stay its own (#0)
       })),
       { item_kind: "food", item_id: biryani, name: "Chicken Biryani", price: 260, qty: 1, tax_rate: 0 },
       { item_kind: "alcohol", item_id: beer, name: "Kingfisher", brand: "Kingfisher", bottle_size: "650ml", price: 180, qty: 2, tax_rate: 18 },
     ];
     session = await call<any>(reception.token, "queries", "saveTableSession", {
-      id: opened.session.id, items: withExtras, customer_name: "Priya", customer_phone: "9000000001",
+      id: opened.session.id,
+      version: await sessionVersion(opened.session.id), items: withExtras, customer_name: "Priya", customer_phone: "9000000001",
     });
 
     // 310 + 260 + 360 = 930 food+drink subtotal; tax only on the 360 of beer.
@@ -347,7 +349,7 @@ test("ACT 2 — dine-in: QR order rings reception, kitchen rings on accept, more
 
     // What she actually hands over.
     const paid = Number(food.grand_total) + Number(bar.grand_total);
-    assert.equal(Math.round(paid * 100) / 100, 887.83, "570 + 360 + 57.83 tax - 100 discount (T-06; was 894.80)");
+    assert.equal(Math.round(paid * 100) / 100, 888, "570 + 360 + 57.83 tax - 100 discount (T-06; was 894.80), each bill rounded to the rupee: 508.71 → 509, 379.12 → 379");
 
     /* 8. The table is free again for the next guests. */
     const tables = await call<any[]>(reception.token, "queries", "listTables", {});
@@ -385,7 +387,7 @@ test("ACT 3 — the day's takings reach the owner's dashboard, split by till", a
   const stats = await call<any>(owner.token, "queries", "dashboard", {});
 
   assert.equal(stats.food_sales_today, 520, "2 biryani");
-  assert.equal(stats.alcohol_sales_today, 212.4, "180 + 18% tax");
+  assert.equal(stats.alcohol_sales_today, 212, "180 + 18% tax = 212.40, rounded to the rupee");
   assert.equal(stats.total_bills_today, 2);
   assert.equal(
     Math.round((stats.food_sales_today + stats.alcohol_sales_today) * 100) / 100,
@@ -401,12 +403,13 @@ test("ACT 3 — the owner can watch but cannot touch anything", async () => {
   // Allowed to look.
   await call(owner.token, "queries", "dashboard", {});
   await call(owner.token, "queries", "auditLog", { limit: 10 });
+  await call(owner.token, "staffAdmin", "listStaff", {}); // Staff, view-only
 
   // Not allowed to do.
   for (const [mod, action, body] of [
     ["billing", "createBill", { type: "FOOD", items: [{ item_id: biryani, name: "X", price: 10, qty: 1 }], payment_method: "Cash" }],
     ["catalogAdmin", "upsertCatalogItem", { kind: "food", name: "Sneaky", price: 1 }],
-    ["staffAdmin", "listStaff", {}],
+    ["staffAdmin", "createStaff", { username: "sneaky", password: "Sneaky#2026", full_name: "S", role: "admin" }],
     ["kitchen", "acceptOrderToKitchen", { source: "qr", id: "anything" }],
   ] as const) {
     const res = await fetch(`${base}/api/callable/${mod}/${action}`, {
@@ -639,6 +642,7 @@ test("a discount larger than the bill is refused rather than paying the guest", 
   const opened = await call<{ session: { id: string } }>(reception.token, "billing", "openTable", { table_id: tableId });
   await call(reception.token, "queries", "saveTableSession", {
     id: opened.session.id,
+    version: await sessionVersion(opened.session.id),
     items: [{ item_kind: "food", item_id: biryani, name: "Chicken Biryani", price: 260, qty: 1, tax_rate: 0 }],
   });
 

@@ -216,3 +216,22 @@ describe("a dead link is noticed even though the socket never closes", () => {
     expect(client.getState()).toBe("offline");
   });
 });
+
+/* #45 (R1-38): the server closes a deactivated or re-roled user's socket with
+   4401 (4403: refused). The screen used to just say "offline" and stay open on
+   the old role until the next tap; it now signs out at once, like a 401. */
+test.each([4401, 4403])("a %s close signs the user out", (code) => {
+  const lost = vi.fn();
+  window.addEventListener("nlfr:auth-lost", lost);
+  FakeSocket.last!.onclose?.({ code });
+  window.removeEventListener("nlfr:auth-lost", lost);
+  expect(lost).toHaveBeenCalledTimes(1);
+});
+
+test("an ordinary drop does not sign anyone out", () => {
+  const lost = vi.fn();
+  window.addEventListener("nlfr:auth-lost", lost);
+  FakeSocket.last!.onclose?.({ code: 1006 });
+  window.removeEventListener("nlfr:auth-lost", lost);
+  expect(lost).not.toHaveBeenCalled();
+});

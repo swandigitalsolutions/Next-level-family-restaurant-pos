@@ -63,6 +63,15 @@ describe("the waiter tablet", () => {
     expect(list.textContent).not.toMatch(/₹/);
   });
 
+  /* A dish with no photo gets a compact card: no empty picture box taking a row of the grid. */
+  test("a dish without a photo has no empty picture box", async () => {
+    callable.fn.mockImplementation(makeCallable({ "waiter.listTables": { tables }, "waiter.listMyOrders": { orders: [] }, "waiter.getMenu": menu }));
+    renderScreen(<WaiterScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /T05/ }));
+    const tikka = await screen.findByRole("button", { name: /Add Chicken Tikka/ });
+    expect(tikka.querySelector("img, .wtr-item-ph")).toBeNull();
+  });
+
   test("an order goes to billing as ids and quantities only, with a retry key, and lands in My orders", async () => {
     const sent: any[] = [];
     callable.fn.mockImplementation(makeCallable({
@@ -79,6 +88,7 @@ describe("the waiter tablet", () => {
     await user.click(tikka);
     expect(screen.getByRole("button", { name: /Add Veg Roll.*unavailable/ }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByText("Total").nextElementSibling?.textContent).toMatch(/400/);
+    expect(screen.getByText("GST").nextElementSibling?.textContent).toBe("at billing"); // food: GST is set at the till
     await user.click(screen.getByRole("button", { name: "Send to billing" }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ tableId: "t5", items: [{ id: "tikka", qty: 2 }], clientRef: expect.stringMatching(/^[A-Za-z0-9_-]{22,128}$/) });
@@ -151,8 +161,69 @@ describe("the waiter tablet", () => {
     const user = userEvent.setup();
     renderScreen(<WaiterScreen />);
     await user.click(await screen.findByRole("tab", { name: /My orders/ }));
-    for (const label of ["Pending", "Accepted", "Preparing", "Ready", "Completed", "Cancelled"]) {
+    for (const label of ["Pending", "Accepted", "Preparing", "Ready", "Served", "Cancelled"]) {
       expect(await screen.findByText(label)).toBeTruthy();
     }
+  });
+
+  /* R1-20: a live order shows how long it has been waiting, counting; a finished one its clock time. */
+  test("a live order shows a running timer; a served one shows the time it was placed", async () => {
+    const placed = new Date(Date.now() - 125_000).toISOString();
+    callable.fn.mockImplementation(makeCallable({ "waiter.listTables": { tables }, "waiter.listMyOrders": { orders: [
+      order({ ref: "a", order_no: "WTR-000011", display_status: "PREPARING", created_at: placed }),
+      order({ ref: "b", order_no: "WTR-000012", display_status: "COMPLETED", created_at: placed }),
+    ] } }));
+    const user = userEvent.setup();
+    renderScreen(<WaiterScreen />);
+    await user.click(await screen.findByRole("tab", { name: /My orders/ }));
+    const live = (await screen.findByText("WTR-000011")).closest("li")!;
+    expect(live.textContent).toMatch(/Table T05 · 2m \d+s/);
+    const done = screen.getByText("WTR-000012").closest("li")!;
+    expect(done.textContent).toMatch(/Table T05 · \d{1,2}:\d{2}/);
+  });
+
+  test("a rejected order never sticks to the table tile: the table is free and tapping it starts a new order", async () => {
+    const rejected = order({ status: "REJECTED", display_status: "REJECTED", reject_reason: "No tikka" });
+    const sent: any[] = [];
+    callable.fn.mockImplementation(makeCallable({
+      // Even if an older server still lists it on the tile.
+      "waiter.listTables": { tables: [{ ...tables[0], my_orders: [{ ref: "r1", order_no: "WTR-000001", display_status: "REJECTED" }] }] },
+      "waiter.listMyOrders": { orders: [rejected] },
+      "waiter.getMenu": menu,
+      "waiter.createOrder": (body: any) => { sent.push(body); return order({ ref: "r3", order_no: "WTR-000003" }); },
+    }));
+    const user = userEvent.setup();
+    renderScreen(<WaiterScreen />);
+    const list = await screen.findByRole("list", { name: "Tables" });
+    expect(within(list).getByText("Free")).toBeTruthy();
+    expect(list.textContent).not.toMatch(/Rejected/);
+    // Edit & resubmit, then back out without sending...
+    await user.click(screen.getByRole("tab", { name: /My orders/ }));
+    await user.click(await screen.findByRole("button", { name: "Edit & resubmit" }));
+    await user.click(await screen.findByRole("button", { name: "Back to tables" }));
+    // ...and tapping the table is a plain new order, not stuck in resubmit.
+    await user.click(screen.getByRole("tab", { name: /Tables/ }));
+    await user.click(await screen.findByRole("button", { name: /T05/ }));
+    expect(await screen.findByRole("heading", { name: "Table T05" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: /Add Chicken Tikka/ }));
+    await user.click(screen.getByRole("button", { name: "Send to billing" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ tableId: "t5", items: [{ id: "tikka", qty: 1 }] });
+  });
+
+  test("a rejected order already resubmitted no longer counts as needing attention", async () => {
+    callable.fn.mockImplementation(makeCallable({
+      "waiter.listTables": { tables },
+      "waiter.listMyOrders": { orders: [
+        order({ ref: "r2", order_no: "WTR-000002", status: "ACCEPTED", display_status: "COMPLETED", resubmitted_from: "r1" }),
+        order({ status: "REJECTED", display_status: "REJECTED", reject_reason: "No tikka" }),
+      ] },
+    }));
+    const user = userEvent.setup();
+    renderScreen(<WaiterScreen />);
+    const tab = await screen.findByRole("tab", { name: /My orders/ });
+    await user.click(tab);
+    await screen.findByText("WTR-000002");
+    expect(tab.textContent).toBe("My orders0");
   });
 });

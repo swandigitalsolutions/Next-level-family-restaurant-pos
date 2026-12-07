@@ -46,7 +46,9 @@ beforeEach(async () => {
   beer = await seedItem(pool, { kind: "alcohol", categoryId: bar, name: "Kingfisher Premium", price: 250, taxRate: 18, stockQty: 500 });
   cafeItem = await seedItem(pool, { kind: "cafe", categoryId: cafe, name: "Latte", price: 120 });
   frames.length = 0;
-  setBroadcastSink((channel, payload) => { frames.push({ channel, payload }); });
+  // The content-free "tables.changed" refresh signal is covered in table-sync.test.ts;
+  // these tests check the order frames themselves.
+  setBroadcastSink((channel, payload: any) => { if (payload?.type !== "tables.changed") frames.push({ channel, payload }); });
 });
 afterEach(() => setBroadcastSink(null));
 

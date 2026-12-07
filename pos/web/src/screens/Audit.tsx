@@ -15,6 +15,21 @@ import { Button, EmptyState, ErrorNote, Field, Input, Pill, Select, Spinner } fr
 import type { AuditEntry } from "../lib/types";
 import "./Audit.css";
 
+/** #42: the restaurant's day (IST), not the UTC date: 01:30 IST belongs to that morning. */
+const dayOf = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
+/** #42: what a person calls the thing - the bill no, the table, the username - else the id. */
+function entityLabel(e: AuditEntry): string {
+  const d = (e.details ?? {}) as Record<string, unknown>;
+  for (const key of ["bill_no", "table_no", "order_no", "kot_no", "username", "name"]) {
+    const v = d[key] as unknown;
+    const shown = v && typeof v === "object" ? (v as { to?: unknown }).to : v;
+    if (typeof shown === "string" && shown) return shown;
+  }
+  return e.entity_id;
+}
+
 const ENTITY_TYPES = ["", "bill", "table_session", "user", "catalog_item", "category", "kitchen_ticket", "website_order", "restaurant_table"];
 
 export function AuditScreen() {
@@ -39,7 +54,7 @@ export function AuditScreen() {
 
   // Group by day so a long ledger stays scannable.
   const days = entries.reduce<Array<{ day: string; rows: AuditEntry[] }>>((acc, entry) => {
-    const day = (entry.created_at ?? "").slice(0, 10);
+    const day = entry.created_at ? dayOf(entry.created_at) : "";
     const last = acc[acc.length - 1];
     if (last && last.day === day) last.rows.push(entry);
     else acc.push({ day, rows: [entry] });
@@ -105,7 +120,7 @@ export function AuditScreen() {
                           {entry.actor_username}
                           <Pill tone="neutral">{entry.actor_role}</Pill>
                         </span>
-                        <span className="aud-entity num">{entry.entity_id}</span>
+                        <span className="aud-entity num" title={entry.entity_id}>{entityLabel(entry)}</span>
                       </button>
                       {open && (
                         <pre className="aud-detail">{JSON.stringify(entry.details ?? {}, null, 2)}</pre>

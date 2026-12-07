@@ -102,8 +102,10 @@ who just walked out — takes effect on their next tap, with no re-login.
 1. **Bills are immutable.** Enforced by `REVOKE UPDATE, DELETE` in
    `002_privileges.sql`, not by omitting a button. The app must connect as
    `pos_app`, never a superuser, or the guarantee is silently lost.
-2. **Only alcohol is taxed.** Food and cafe lines never are. It looks like a
-   bug; it is the rule.
+2. **GST: each drink carries its own rate; food and cafe take one GST rate
+   the cashier chooses** (0, 5, 12, 18 or 28 %, 5 % by default on the tills),
+   charged on the value after the discount, per line, in whole paise, and
+   printed as CGST + SGST. The server refuses any other rate.
 3. **A mixed table settles into two bills**, `FOOD-` and `ALC-`, with any
    discount split pro-rata and the rounding remainder on the last group, so the
    parts sum to exactly the discount entered.

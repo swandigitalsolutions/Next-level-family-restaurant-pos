@@ -27,7 +27,7 @@ const MAX_LINES = 200;
 export const MAX_BILL_AMOUNT = 99_999_999.99;
 
 function assertFits(amount: number, what: string): void {
-  if (amount > MAX_BILL_AMOUNT) {
+  if (!Number.isFinite(amount) || amount > MAX_BILL_AMOUNT) {
     throw new ValidationError(`${what} is too large — please check the prices and quantities`);
   }
 }
@@ -132,24 +132,44 @@ export function allocatePaise(totalPaise: number, weights: number[]): number[] {
 }
 
 /** Half-up tax on a whole-paise amount at a percentage rate (up to 3 decimals). */
-export function lineTaxPaise(taxablePaise: number, ratePct: number): number {
-  return Math.round((taxablePaise * Math.round((Number(ratePct) || 0) * 1000)) / 100000);
+export function lineTaxPaise(taxablePaise: number, ratePct: number, gst = false): number {
+  const r = Math.round((Number(ratePct) || 0) * 1000);
+  // #44 GST: CGST and SGST are each rounded to the paisa (half up) and are
+  // equal on the invoice; the tax is the two together. The bar's tax is one figure.
+  return gst ? 2 * Math.round((taxablePaise * r) / 200000) : Math.round((taxablePaise * r) / 100000);
 }
 
 export interface LineTax { discount: number; taxableValue: number; taxAmount: number }
 
 /** Spread `discount` over the lines and tax each on what is left. Amounts in rupees. */
-export function taxAfterDiscount(lines: Array<{ lineTotal: unknown; taxRate?: unknown }>, discount: unknown): { tax: number; perLine: LineTax[] } {
+export function taxAfterDiscount(lines: Array<{ lineTotal: unknown; taxRate?: unknown }>, discount: unknown, gst = false): { tax: number; perLine: LineTax[] } {
   const totals = lines.map((l) => toPaise(l.lineTotal));
   const shares = allocatePaise(toPaise(discount), totals);
   let taxP = 0;
   const perLine = lines.map((l, i) => {
     const taxable = totals[i] - shares[i];
-    const t = lineTaxPaise(taxable, Number(l.taxRate) || 0);
+    const t = lineTaxPaise(taxable, Number(l.taxRate) || 0, gst);
     taxP += t;
     return { discount: shares[i] / 100, taxableValue: taxable / 100, taxAmount: t / 100 };
   });
   return { tax: taxP / 100, perLine };
+}
+
+/** The GST rate a cashier chose for a food or cafe bill: a GST slab, or nothing for none. */
+export const GST_SLABS = [0, 5, 12, 18, 28];
+export function gstPercentOf(raw: unknown): number {
+  if (raw == null || raw === "") return 0;
+  const s = typeof raw === "number" || typeof raw === "string" ? String(raw).trim() : "";
+  if (!/^\d{1,2}$/.test(s) || !GST_SLABS.includes(Number(s))) {
+    throw new ValidationError(`GST must be one of ${GST_SLABS.join(", ")}%`);
+  }
+  return Number(s);
+}
+
+/** The round-off that brings a payable amount (whole paise, ≥ 0) to the nearest
+ * rupee, half-up: 20850 → +50, 20849 → −49. A till collects whole rupees. */
+export function roundOffPaise(payablePaise: number): number {
+  return Math.floor((payablePaise + 50) / 100) * 100 - payablePaise;
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +195,12 @@ export interface CleanFoodLine {
   qty: number;
   lineTotal: number;
   itemId: number | string | null;
+  /** Present only when the bill carries GST: the rate, this line's share of
+   * the discount, what is taxed and its tax (the same fields a bar line has). */
+  taxRate?: number;
+  discount?: number;
+  taxableValue?: number;
+  taxAmount?: number;
 }
 
 export interface CleanAlcoholLine extends CleanFoodLine {
@@ -191,6 +217,7 @@ export interface FoodBillResult {
   subtotal: number;
   discount: number;
   tax: number;
+  roundOff: number;
   grandTotal: number;
   items: CleanFoodLine[];
 }
@@ -199,6 +226,7 @@ export interface AlcoholBillResult {
   subtotal: number;
   discount: number;
   tax: number;
+  roundOff: number;
   grandTotal: number;
   items: CleanAlcoholLine[];
 }
@@ -210,11 +238,15 @@ function lineItemId(raw: RawLine): number | string | null {
   return null;
 }
 
-/** backend/app.py create_food_bill body math. */
+/**
+ * A food or cafe bill. `gstPercentInput` is the GST rate the cashier chose
+ * (0 = none); like a bar bill (T-06) it is charged on the value after the
+ * discount, per line, in whole paise.
+ */
 export function computeFoodBill(
   items: RawLine[],
   discountInput: unknown = 0,
-  taxPercentInput: unknown = 0,
+  gstPercentInput: unknown = 0,
 ): FoodBillResult {
   if (!Array.isArray(items) || items.length === 0) {
     throw new ValidationError("Bill must contain at least one item");
@@ -223,7 +255,7 @@ export function computeFoodBill(
     throw new ValidationError(`A bill cannot have more than ${MAX_LINES} lines`);
   }
   const discount = toFloat(discountInput, "discount");
-  const taxPercent = toFloat(taxPercentInput, "tax_percent");
+  const gst = gstPercentOf(gstPercentInput);
 
   let subtotal = 0;
   const clean: CleanFoodLine[] = [];
@@ -241,13 +273,20 @@ export function computeFoodBill(
   if (discount > subtotal) {
     throw new ValidationError("Discount cannot exceed subtotal");
   }
-  const tax = round2((subtotal * taxPercent) / 100);
-  const grandTotal = round2(subtotal - discount + tax);
-  if (grandTotal < 0) {
+  let tax = 0;
+  if (gst > 0) {
+    const taxed = taxAfterDiscount(clean.map((l) => ({ lineTotal: l.lineTotal, taxRate: gst })), discount, true);
+    clean.forEach((l, i) => Object.assign(l, { taxRate: gst }, taxed.perLine[i]));
+    tax = taxed.tax;
+  }
+  const payableP = toPaise(subtotal) - toPaise(discount) + toPaise(tax);
+  if (payableP < 0) {
     throw new ValidationError("Grand total cannot be negative");
   }
+  const roundOffP = roundOffPaise(payableP);
+  const grandTotal = (payableP + roundOffP) / 100;
   assertFits(Math.max(subtotal, grandTotal), "This bill");
-  return { subtotal, discount, tax, grandTotal, items: clean };
+  return { subtotal, discount, tax, roundOff: roundOffP / 100, grandTotal, items: clean };
 }
 
 /** backend/app.py create_alcohol_bill body math (per-line tax_rate). */
@@ -296,12 +335,14 @@ export function computeAlcoholBill(
   const taxed = taxAfterDiscount(clean, discount);
   clean.forEach((l, i) => Object.assign(l, taxed.perLine[i]));
   const taxTotal = taxed.tax;
-  const grandTotal = (toPaise(subtotal) + toPaise(taxTotal) - toPaise(discount)) / 100;
-  if (grandTotal < 0) {
+  const payableP = toPaise(subtotal) + toPaise(taxTotal) - toPaise(discount);
+  if (payableP < 0) {
     throw new ValidationError("Grand total cannot be negative");
   }
+  const roundOffP = roundOffPaise(payableP);
+  const grandTotal = (payableP + roundOffP) / 100;
   assertFits(Math.max(subtotal, grandTotal), "This bill");
-  return { subtotal, discount, tax: taxTotal, grandTotal, items: clean };
+  return { subtotal, discount, tax: taxTotal, roundOff: roundOffP / 100, grandTotal, items: clean };
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +368,7 @@ export interface SettlementGroup {
   subtotal: number;
   tax: number;
   discount: number;
+  roundOff: number;
   total: number;
   items: SessionLine[];
 }
@@ -353,7 +395,9 @@ const sumLineTax = (rows: SessionLine[]) =>
 export function splitSettlement(
   items: SessionLine[],
   discountInput: unknown = 0,
+  foodGstPercentInput: unknown = 0,
 ): SettlementResult {
+  const foodGst = gstPercentOf(foodGstPercentInput);
   if (!Array.isArray(items) || items.length === 0) {
     throw new ValidationError("Add at least one item before settling the table");
   }
@@ -371,14 +415,16 @@ export function splitSettlement(
     }
   }
   const discount = toFloat(discountInput, "discount");
-  const subtotal = sumLineTotal(items);
-  assertFits(subtotal + sumLineTax(items), "This table's bill");
+  // Bar lines keep their own rates; food lines take the GST rate chosen for this settle.
+  const rated = items.map((r) => (r.itemKind === "food" ? { ...r, taxRate: foodGst } : r));
+  const subtotal = sumLineTotal(rated);
+  assertFits(subtotal + sumLineTax(rated), "This table's bill");
   if (discount > subtotal) {
     throw new ValidationError("Discount cannot exceed subtotal");
   }
 
-  const food = items.filter((r) => r.itemKind === "food");
-  const alcohol = items.filter((r) => r.itemKind === "alcohol");
+  const food = rated.filter((r) => r.itemKind === "food");
+  const alcohol = rated.filter((r) => r.itemKind === "alcohol");
   const groupsIn: Array<["food" | "alcohol", SessionLine[]]> = [];
   if (food.length) groupsIn.push(["food", food]);
   if (alcohol.length) groupsIn.push(["alcohol", alcohol]);
@@ -392,22 +438,27 @@ export function splitSettlement(
   let discountLeftP = discountP;
   let settledSubtotalP = 0;
   let settledTaxP = 0;
+  let settledRoundOffP = 0;
   const groups: SettlementGroup[] = groupsIn.map(([kind, group], index) => {
     const groupSubtotalP = group.reduce((s, r) => s + toPaise(r.lineTotal), 0);
     const isLast = index === groupsIn.length - 1;
     const groupDiscountP = isLast ? discountLeftP : subtotalP ? Math.round((discountP * groupSubtotalP) / subtotalP) : 0;
     discountLeftP -= groupDiscountP;
-    const taxed = taxAfterDiscount(group, groupDiscountP / 100);
+    const taxed = taxAfterDiscount(group, groupDiscountP / 100, kind === "food");
     const groupTaxP = toPaise(taxed.tax);
-    const lines = kind === "alcohol" ? group.map((r, i) => ({ ...r, ...taxed.perLine[i] })) : group;
+    const lines = kind === "alcohol" || foodGst > 0 ? group.map((r, i) => ({ ...r, ...taxed.perLine[i] })) : group;
+    const payableP = groupSubtotalP + groupTaxP - groupDiscountP;
+    const roundOffP = roundOffPaise(payableP);
     settledSubtotalP += groupSubtotalP;
     settledTaxP += groupTaxP;
+    settledRoundOffP += roundOffP;
     return {
       kind,
       subtotal: groupSubtotalP / 100,
       tax: groupTaxP / 100,
       discount: groupDiscountP / 100,
-      total: (groupSubtotalP + groupTaxP - groupDiscountP) / 100,
+      roundOff: roundOffP / 100,
+      total: (payableP + roundOffP) / 100,
       items: lines,
     };
   });
@@ -417,7 +468,7 @@ export function splitSettlement(
     subtotal: settledSubtotalP / 100,
     tax: settledTaxP / 100,
     discount,
-    grandTotal: (settledSubtotalP + settledTaxP - discountP) / 100,
+    grandTotal: (settledSubtotalP + settledTaxP - discountP + settledRoundOffP) / 100,
   };
 }
 

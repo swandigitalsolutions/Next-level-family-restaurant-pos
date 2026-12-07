@@ -4,7 +4,7 @@
 
 .cat-group { display: flex; flex-direction: column; gap: 6px; }
 .cat-group-head {
-  position: sticky; top: 56px; z-index: 5; background: var(--bg);
+  position: sticky; top: calc(var(--tap) + 19px + env(safe-area-inset-top, 0px)); z-index: 5; background: var(--bg);
   font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
   color: var(--text-faint); padding: 7px 0 5px; display: flex; gap: 8px; align-items: baseline;
 }
@@ -28,8 +28,13 @@
   flex: none; width: 58px; border: 1px solid var(--border); border-radius: var(--r-md);
   background: var(--surface-dim); color: var(--text-faint); font-weight: 700; font-size: .8rem; cursor: pointer;
 }
-.cat-toggle.is-on { background: var(--ok); border-color: var(--ok); color: #fff; }
+.cat-toggle.is-on { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
 
 .cat-price-change { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 1rem; }
 .cat-price-change span { font-size: 1.15rem; font-family: var(--font-display); }
 .cat-price-change b { color: var(--accent); }
+
+/* Below the top bar (a tap-size button, 9px padding each side, 1px border).
+   From 1024px the main area scrolls on its own (app/Shell.css): flush with its
+   top, cancelling its 14px padding so rows cannot show through. */
+@media (min-width: 1024px) { .cat-group-head { top: -14px; } }

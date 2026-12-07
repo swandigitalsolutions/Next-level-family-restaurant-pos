@@ -123,7 +123,7 @@ into `DATABASE_URL` in §4.
 
 ```bash
 cd /opt/nlpos/pos/aws/db/migrations
-for f in 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key 012_revoke_schema_migrations 013_waiter_orders; do
+for f in 001_init 002_privileges 003_signout 004_bill_voids 006_kitchen_ticket_cancelled 007_qr_guest_session 008_fk_indexes 009_phone_search_index 010_stats_day_cache 011_qr_order_retry_key 012_revoke_schema_migrations 013_waiter_orders 014_bill_round_off 015_counter_kot 016_table_archive 017_table_session_version 018_kot_number 019_session_updated_at; do
   sudo -u postgres psql -d posdb -v ON_ERROR_STOP=1 -f $f.sql || break
 done
 ```
@@ -132,7 +132,8 @@ done
   break; without 004, bill history and the dashboard break; without 006,
   cancelling an order that the kitchen has accepted fails; without 007, no
   guest can place a QR order; without 010, the dashboard fails; without 011, no guest can place a QR
-  order (the server writes its retry key). 008 and 009
+  order (the server writes its retry key); without 014, no bill can be saved
+  (the server writes its round-off). 008 and 009
   are what keep table release and phone search fast.
 - **Apply 008 and 009 with `psql -f` exactly as above, never with
   `--single-transaction` or a SQL editor that wraps a transaction.** They build
@@ -146,7 +147,7 @@ done
 - Several older documents list only 001–002 or 001–003. **This guide is the
   current list.**
 - 001 cannot be re-run (it stops with "relation users already exists" and
-  changes nothing). 002, 003, 004 and 006–011 are safe to re-run; 002 re-asserts that
+  changes nothing). 002, 003, 004 and 006–019 are safe to re-run; 002 re-asserts that
   cancelled-bill records stay unchangeable.
 - **`005_supabase_lockdown.sql` is for a Supabase database only**: it locks
   the POS tables away from Supabase's public Data API (background in
@@ -159,7 +160,7 @@ table of your own:
 
 ```bash
 sudo -u postgres psql -d posdb -c "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now());
-  INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache'),('011_qr_order_retry_key'),('012_revoke_schema_migrations'),('013_waiter_orders') ON CONFLICT DO NOTHING;"
+  INSERT INTO schema_migrations(name) VALUES ('001_init'),('002_privileges'),('003_signout'),('004_bill_voids'),('006_kitchen_ticket_cancelled'),('007_qr_guest_session'),('008_fk_indexes'),('009_phone_search_index'),('010_stats_day_cache'),('011_qr_order_retry_key'),('012_revoke_schema_migrations'),('013_waiter_orders'),('014_bill_round_off'),('015_counter_kot'),('016_table_archive'),('017_table_session_version'),('018_kot_number'),('019_session_updated_at') ON CONFLICT DO NOTHING;"
 ```
 
 ### 3.3 Load the menu  [verified]
@@ -261,7 +262,6 @@ ones in the code as of 24 Nov 2026.
 | `DB_CA_BUNDLE`, `DB_CA_PEM` | only for a hosted database | — | CA certificate (file path, or PEM text) to verify a hosted database's TLS certificate, e.g. a managed PostgreSQL. With `NODE_ENV=production` a non-local database must use TLS. |
 | `DB_SSL` | no | from the URL | `true` or `false` overrides the URL's `sslmode`. `false` is the only way to reach a non-local database without TLS in production; use it only on a private network. |
 | `DB_TLS_INSECURE` | never in production | — | `true` turns off certificate verification. |
-| `RESTAURANT_GSTIN` | no | a sample value | Server-side fallback only. The GSTIN printed on receipts is `VITE_RESTAURANT_GSTIN` below. |
 
 The server also reads a few variables only for the old AWS Lambda deployment
 (`DB_SECRET_ARN`, `DB_PROXY_ENDPOINT`, `DB_NAME`, `AWS_REGION`,
@@ -289,7 +289,8 @@ unset; they are due to be removed with that code.
 
 | Variable | Required | Default | What it does / what happens if it is wrong |
 |---|---|---|---|
-| `VITE_RESTAURANT_GSTIN` | no | blank | GSTIN printed on receipts. Leave it blank to omit the line. |
+| `VITE_RESTAURANT_GSTIN` | no | `29DAJPM7356F1Z8` | GSTIN printed on receipts; set only to override the restaurant's own. |
+| `VITE_RESTAURANT_FSSAI` | no | `21226012000778` | FSSAI licence number printed under the GSTIN; set only to override the restaurant's own. |
 
 ---
 

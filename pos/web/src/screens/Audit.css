@@ -4,7 +4,7 @@
 
 .aud-day { display: flex; flex-direction: column; gap: 4px; }
 .aud-day h2 {
-  position: sticky; top: 56px; z-index: 5; background: var(--bg);
+  position: sticky; top: calc(var(--tap) + 19px + env(safe-area-inset-top, 0px)); z-index: 5; background: var(--bg);
   font-family: var(--font-mono); font-size: .78rem; font-weight: 600;
   letter-spacing: .08em; color: var(--text-faint); padding: 7px 0 5px;
 }
@@ -35,3 +35,8 @@
 
 .aud-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
 .aud-pager span { font-size: .8rem; color: var(--text-faint); }
+
+/* Below the top bar (a tap-size button, 9px padding each side, 1px border).
+   From 1024px the main area scrolls on its own (app/Shell.css): flush with its
+   top, cancelling its 14px padding so rows cannot show through. */
+@media (min-width: 1024px) { .aud-day h2 { top: -14px; } }

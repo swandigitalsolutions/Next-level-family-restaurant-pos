@@ -29,6 +29,10 @@ describe("the role matrix", () => {
     expect(navFor("admin").map((n) => n.path)).not.toContain("/waiter");
   });
 
+  test("reports are for admin, manager and owner only", () => {
+    for (const r of ROLES) expect(canAccess(r, "/reports")).toBe(["admin", "manager", "owner"].includes(r));
+  });
+
   test("manager gets everything EXCEPT staff and the audit log", () => {
     const paths = navFor("manager").map((n) => n.path);
     expect(paths).not.toContain("/staff");
@@ -37,12 +41,10 @@ describe("the role matrix", () => {
     expect(paths).toContain("/billing");
   });
 
-  test("owner gets the dashboard, bill history and the audit log — and is read-only", () => {
-    const paths = navFor("owner").map((n) => n.path);
-    expect(paths).toContain("/dashboard");
-    expect(paths).toContain("/audit");
-    expect(paths).not.toContain("/billing");
-    expect(paths).not.toContain("/kitchen");
+  test("owner gets exactly Dashboard, Staff (view-only), Bill history, Audit log and Reports — and is read-only", () => {
+    const labels = navFor("owner").map((n) => n.label);
+    expect([...labels].sort()).toEqual(["Audit log", "Bill history", "Dashboard", "Reports", "Staff"]);
+    expect(canAccess("owner", "/waiter-activity")).toBe(false);
     expect(isReadOnly("owner")).toBe(true);
     for (const r of ROLES.filter((r) => r !== "owner")) expect(isReadOnly(r)).toBe(false);
   });
@@ -85,9 +87,10 @@ describe("canAccess", () => {
     expect(canAccess("kitchen", "/kitchen")).toBe(true);
   });
 
-  test("only the admin reaches staff management", () => {
+  test("only the admin manages staff; the owner may look (view-only)", () => {
     expect(canAccess("admin", "/staff")).toBe(true);
-    for (const r of ROLES.filter((r) => r !== "admin")) expect(canAccess(r, "/staff")).toBe(false);
+    expect(canAccess("owner", "/staff")).toBe(true);
+    for (const r of ROLES.filter((r) => r !== "admin" && r !== "owner")) expect(canAccess(r, "/staff")).toBe(false);
   });
 
   test("the manager is deliberately excluded from the audit log", () => {
@@ -172,10 +175,17 @@ describe("the waiter role", () => {
     }
   });
 
-  test("waiter activity is for admin, manager and owner", () => {
+  test("waiter activity is for admin and manager (not on the owner's menu)", () => {
     expect(canAccess("admin", "/waiter-activity")).toBe(true);
     expect(canAccess("manager", "/waiter-activity")).toBe(true);
-    expect(canAccess("owner", "/waiter-activity")).toBe(true);
+    expect(canAccess("owner", "/waiter-activity")).toBe(false);
     expect(canAccess("billing", "/waiter-activity")).toBe(false);
   });
+});
+
+/* #16: the waiter's header read "Tables &…" at 390 px. The title fits. */
+test("the waiter's screen title is short enough for a phone header", () => {
+  const w = navFor("waiter")[0];
+  expect(w.label).toBe("My tables");
+  expect(w.label.length).toBeLessThanOrEqual(10);
 });

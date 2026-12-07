@@ -49,6 +49,14 @@ export async function commitCounter(client: PoolClient, name: CounterName, nextV
   return formatBillNo(PREFIX[name], nextValue);
 }
 
+/** #39: the next KOT number for a restaurant day. The 'kot' counters row is
+ * the lock (taken last: after any order, table and session lock); the number
+ * is that day's highest plus one, so each day starts again at 1. */
+export async function nextKotNo(client: PoolClient, dateKey: string): Promise<number> {
+  await client.query("SELECT 1 FROM counters WHERE name='kot' FOR UPDATE");
+  return (await client.query("SELECT coalesce(max(kot_no), 0) + 1 AS n FROM kitchen_tickets WHERE date_key=$1", [dateKey])).rows[0].n;
+}
+
 /** Convenience one-shot: lock, read, advance, commit — for handlers that mint
  * exactly one number and do nothing else with the counter row. */
 export async function nextNumber(

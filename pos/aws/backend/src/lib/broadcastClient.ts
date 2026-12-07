@@ -65,6 +65,18 @@ export async function broadcast(channel: BroadcastChannel, payload: unknown): Pr
   }));
 }
 
+/** A table's state changed (opened, saved, settled, moved, an order on it):
+ * every till (live_orders) and every waiter tablet refetches its tables. No
+ * ids, no money. Never throws. */
+export const tablesChanged = () => changed("tables.changed");
+/** #41: the menu changed (an item, a price, availability): tills and waiter tablets refetch the catalog. */
+export const menuChanged = () => changed("menu.changed");
+async function changed(type: string): Promise<void> {
+  for (const channel of ["live_orders", "waiter"] as const) {
+    await broadcast(channel, { type }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+  }
+}
+
 /** Tell one waiter that one of their orders changed. The frame carries only
  * {type, ref}; the tablet refetches through waiter.listMyOrders, which checks
  * ownership. Never throws: a missed frame is caught up on reconnect. */

@@ -10,6 +10,7 @@
  * authenticated client, because the guest has no session and never gets one.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMenuSync } from "../lib/useTableSync";
 import { Link, useParams } from "react-router-dom";
 import { money } from "../lib/format";
 import { Button, EmptyState, Field, Input, Sheet, Spinner, NumberStepper } from "../components/ui";
@@ -102,6 +103,14 @@ const STEP_LABEL: Record<string, string> = {
   READY: "Ready",
   SERVED: "Served",
 };
+/* #32: the line under the steps follows the stage. */
+const STEP_HINT: Record<string, string> = {
+  NEW: "The restaurant has your order and will confirm it shortly.",
+  ACCEPTED: "Accepted and sent to the kitchen.",
+  PREPARING: "The kitchen is cooking your order.",
+  READY: "Your order is ready and on its way to your table.",
+  SERVED: "Served, enjoy your meal! Wave to a server if you need anything.",
+};
 
 export function GuestMenuScreen() {
   const { token = "" } = useParams();
@@ -116,26 +125,32 @@ export function GuestMenuScreen() {
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [activeCategory, setActiveCategory] = useState<string>("");
+  const [search, setSearch] = useState("");
   const [guestSession, setGuestSession] = useState<string | null>(() => loadGuestSession(token));
 
+  // #41: refetched when the menu changes (on focus, and every minute: a guest has no live socket).
+  const [refresh, setRefresh] = useState(0);
+  useMenuSync(useCallback(() => setRefresh((n) => n + 1), []));
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/qr/menu/${encodeURIComponent(token)}`)
       .then(async (res) => {
         const body = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(body?.error?.message ?? body?.message ?? "This table code is not valid.");
+        // The server's own words (e.g. a deleted table: "no longer in use").
+        if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) ?? body?.message ?? "This table code is not valid.");
         return body?.data ?? body;
       })
       .then((data: MenuPayload) => {
         if (cancelled) return;
         setMenu(data);
-        setActiveCategory(data.categories[0]?.category ?? "");
+        setActiveCategory((c) => c || (data.categories[0]?.category ?? ""));
       })
-      .catch((err) => !cancelled && setLoadError(err instanceof Error ? err.message : "Could not load the menu."));
+      // A failed refresh keeps the menu on screen; only the first load shows the error.
+      .catch((err) => !cancelled && !refresh && setLoadError(err instanceof Error ? err.message : "Could not load the menu."));
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, refresh]);
 
   /* The one public page. The shell's title and description are the staff
      app's ("Next Level POS", "Point of sale for…"), which is what a guest saw
@@ -163,6 +178,13 @@ export function GuestMenuScreen() {
   }, [menu]);
 
   const allItems = useMemo(() => (menu?.categories ?? []).flatMap((c) => c.items), [menu]);
+  /* Search by dish name across every category; only sections with a match stay. */
+  const groups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const all = menu?.categories ?? [];
+    if (!q) return all;
+    return all.map((c) => ({ ...c, items: c.items.filter((i) => i.name.toLowerCase().includes(q)) })).filter((c) => c.items.length > 0);
+  }, [menu, search]);
   const lines = useMemo(
     () =>
       Object.entries(cart)
@@ -179,7 +201,8 @@ export function GuestMenuScreen() {
   );
   const subtotal = bills.reduce((a, b) => a + b.subtotal, 0);
   const tax = bills.reduce((a, b) => a + b.tax, 0);
-  const total = Math.round(bills.reduce((a, b) => a + b.total, 0) * 100) / 100;
+  // Not the bills' rounded totals: a QR order is stored unrounded; its table bill is rounded when settled.
+  const total = Math.round((subtotal + tax) * 100) / 100;
   const count = lines.reduce((a, l) => a + l.qty, 0);
 
   const setQty = useCallback((id: string, qty: number) => {
@@ -288,8 +311,10 @@ export function GuestMenuScreen() {
           </ol>
           {placed.status === "CANCELLED" ? (
             <p className="guest-cancelled">This order was cancelled. Please speak to a member of staff.</p>
+          ) : placed.status === "REJECTED" ? (
+            <p className="guest-cancelled">Sorry, the restaurant could not take this order. Please speak to a member of staff.</p>
           ) : (
-            <p className="guest-hint">Your food is on its way to the kitchen. Wave to a server if you need anything.</p>
+            <p className="guest-hint">{STEP_HINT[placed.status] ?? STEP_HINT.NEW}</p>
           )}
           <Button onClick={() => { setPlaced(null); setPlaceError(null); }}>Order something else</Button>
         </div>
@@ -301,23 +326,49 @@ export function GuestMenuScreen() {
     <div className="guest">
       <GuestHeader restaurant={menu.restaurant} table={menu.table.label} />
 
-      <nav className="guest-cats" aria-label="Menu sections">
-        {menu.categories.map((c) => (
-          <button
-            key={c.category}
-            type="button"
-            className={activeCategory === c.category ? "is-active" : ""}
-            onClick={() => {
-              setActiveCategory(c.category);
-              document.getElementById(`cat-${c.category}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }}
-          >
-            {c.category}
-          </button>
-        ))}
-      </nav>
+      <div className="guest-bar">
+        <div className="guest-search" role="search">
+          <input
+            type="search"
+            className="ui-input"
+            aria-label="Search dishes"
+            placeholder="Search dishes"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            enterKeyHint="search"
+            autoComplete="off"
+          />
+          {search && (
+            <button type="button" className="guest-search-clear" aria-label="Clear search" onClick={() => setSearch("")}>
+              ×
+            </button>
+          )}
+        </div>
+        {!search.trim() && (
+          <nav className="guest-cats" aria-label="Menu sections">
+            {menu.categories.map((c) => (
+              <button
+                key={c.category}
+                type="button"
+                className={activeCategory === c.category ? "is-active" : ""}
+                onClick={() => {
+                  setActiveCategory(c.category);
+                  document.getElementById(`cat-${c.category}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              >
+                {c.category}
+              </button>
+            ))}
+          </nav>
+        )}
+      </div>
 
-      {menu.categories.map((group) => (
+      {search.trim() && groups.length === 0 && (
+        <p className="guest-nomatch" role="status">
+          <strong>No dishes match</strong> <span>“{search.trim()}”</span>
+        </p>
+      )}
+      {groups.map((group) => (
         <section key={group.category} id={`cat-${group.category}`} className="guest-group">
           <h2>{group.category}</h2>
           <ul className="guest-items">

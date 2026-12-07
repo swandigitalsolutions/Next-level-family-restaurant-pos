@@ -13,7 +13,7 @@ import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { getPool } from "../../lib/db";
 import { writeAudit } from "../../lib/audit";
 import { normalizeRole, EXPORT_MAX_ROWS } from "../../lib/config";
-import { csvCell, localStamp } from "../../lib/csvExport";
+import { CSV_HEADER, csvLine, localStamp } from "../../lib/csvExport";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -91,12 +91,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     });
   }
 
-  const header = ["Type", "Bill No", "Date", "Customer", "Phone", "Subtotal", "Discount", "Tax", "Grand Total", "Payment Method", "Status", "Cancelled", "Cancelled By", "Cancel Reason"];
-  const lines = [header.join(",")];
-  for (const r of rows) {
-    lines.push([r.type, r.bill_no, localStamp(new Date(r.created_at)), r.customer_name, r.customer_phone, r.subtotal, r.discount, r.tax, r.grand_total, r.payment_method, r.status,
-      r.voided_at ? "YES" : "", r.voided_by_username ?? "", r.void_reason ?? ""].map(csvCell).join(","));
-  }
+  const lines = [CSV_HEADER.join(","), ...rows.map(csvLine)];
 
   const stamp = localStamp(new Date()).replace(/[- :]/g, "").slice(0, 15);
   await writeAudit({ actorUid: claims["custom:pos_uid"] || claims.sub, actorUsername: claims["cognito:username"] || null, actorRole: role, action: "report.export", entityType: "bills", entityId: null, details: { type, from, to, rows: rows.length } });

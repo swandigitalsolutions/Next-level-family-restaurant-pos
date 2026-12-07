@@ -6,13 +6,15 @@
  * says, in plain words, what that person will and will not be able to do. The
  * consequence of the choice has to be obvious without a manual.
  *
- * Accounts are deactivated, never deleted, because settled bills record who
- * created them and that trail must not break.
+ * Accounts with any history are deactivated, never deleted, because settled
+ * bills record who created them and that trail must not break. One made by
+ * mistake and never used can be deleted (#7; the server decides which).
  */
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable } from "../lib/api";
 import { useSession } from "../lib/session";
+import { isReadOnly } from "../lib/nav";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, Pill, Sheet, Spinner, Toast } from "../components/ui";
 import type { Role, Staff } from "../lib/types";
 import "./Staff.css";
@@ -73,12 +75,15 @@ interface Draft {
 }
 
 export function StaffScreen() {
-  const { user } = useSession();
+  const { user, role } = useSession();
+  // The owner sees who works here; only an admin changes anything (server: assertAdmin).
+  const readOnly = isReadOnly(role);
   const { data, error, initial, reload } = useQuery<Staff[] | { staff: Staff[] }>("staffAdmin", "listStaff");
   const action = useAction();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [resetting, setResetting] = useState<{ staff: Staff; password: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Staff | null>(null);
 
   const staff: Staff[] = Array.isArray(data) ? data : (data?.staff ?? []);
 
@@ -91,7 +96,7 @@ export function StaffScreen() {
      so an error written on the page (a username already taken, a password
      too short) was invisible: Save seemed to do nothing. Open and close each
      sheet with a clean slate, and show its errors inside it. */
-  const sheetOpen = draft !== null || resetting !== null;
+  const sheetOpen = draft !== null || resetting !== null || deleting !== null;
   // On a phone the admin has scrolled down to the roles and Save; the
   // refusal sits at the top of the sheet, so bring it into view.
   const sheetError = useRef<HTMLDivElement>(null);
@@ -139,6 +144,20 @@ export function StaffScreen() {
     }
   }
 
+  function openDelete(next: Staff | null) {
+    action.clearError();
+    setDeleting(next);
+  }
+  async function remove() {
+    if (!deleting) return;
+    const out = await action.run(() => callable("staffAdmin", "deleteStaff", { uid: deleting.id }));
+    if (out) {
+      flash(`${deleting.username} was deleted`);
+      setDeleting(null);
+      reload();
+    }
+  }
+
   async function toggleActive(member: Staff) {
     const active = (member.status || "active") === "active";
     if (active) {
@@ -164,9 +183,11 @@ export function StaffScreen() {
         <p>Who can sign in, and what each person is allowed to do.</p>
       </header>
 
-      <Button variant="primary" onClick={() => openDraft({ username: "", full_name: "", phone: "", role: "billing", password: "" })}>
-        + Add a staff member
-      </Button>
+      {!readOnly && (
+        <Button variant="primary" onClick={() => openDraft({ username: "", full_name: "", phone: "", role: "billing", password: "" })}>
+          + Add a staff member
+        </Button>
+      )}
 
       {action.error && !sheetOpen && <ErrorNote message={action.error} />}
       {error && <ErrorNote message={error} onRetry={reload} />}
@@ -190,11 +211,11 @@ export function StaffScreen() {
                       <Pill tone={member.role === "admin" ? "new" : "neutral"}>
                         {ROLE_CARDS.find((r) => r.role === member.role)?.title ?? member.role}
                       </Pill>
-                      {!active && <Pill tone="danger">Deactivated</Pill>}
+                      {active ? readOnly && <Pill tone="done">Active</Pill> : <Pill tone="danger">Deactivated</Pill>}
                       {isSelf && <Pill tone="warn">You</Pill>}
                     </div>
                   </div>
-                  <div className="stf-card-actions">
+                  {!readOnly && <div className="stf-card-actions">
                     <Button
                       onClick={() =>
                         openDraft({
@@ -218,7 +239,8 @@ export function StaffScreen() {
                     >
                       {active ? "Deactivate" : "Reactivate"}
                     </Button>
-                  </div>
+                    {!isSelf && <Button variant="danger" onClick={() => openDelete(member)} disabled={action.busy}>Delete</Button>}
+                  </div>}
                 </Card>
               </li>
             );
@@ -309,6 +331,21 @@ export function StaffScreen() {
             </Field>
           </>
         )}
+      </Sheet>
+
+      <Sheet
+        open={deleting !== null}
+        onClose={() => openDelete(null)}
+        title={`Delete ${deleting?.full_name || deleting?.username || ""}?`}
+        footer={
+          <>
+            <Button onClick={() => openDelete(null)}>Cancel</Button>
+            <Button variant="danger" onClick={remove} disabled={action.busy}>Delete account</Button>
+          </>
+        }
+      >
+        <div ref={sheetError}>{action.error && <ErrorNote message={action.error} />}</div>
+        <p>Only an account with no bills, orders or audit entries can be deleted. Anyone who has worked a shift is deactivated instead, so the records keep their name.</p>
       </Sheet>
 
       {toast && <Toast message={toast} />}

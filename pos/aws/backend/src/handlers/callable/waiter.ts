@@ -25,6 +25,9 @@ import { auditInTx } from "../../lib/audit";
 import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
 import { waiterDisplayStatus } from "../../lib/waiterStatus";
 import { cleanText } from "../../lib/cleanText";
+import { releaseIdleTables, TABLE_TX } from "../../lib/tableSession";
+import { cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
+import { takeOffTheBill } from "./qrOrdersAdmin";
 
 /** The tablet's retry key for one submit: the same shape as a guest phone's. */
 const CLIENT_REF_RE = /^[A-Za-z0-9_-]{22,128}$/;
@@ -65,8 +68,9 @@ async function placeOrder(caller: Caller, input: NewOrder): Promise<Record<strin
   const note = cleanText(input.note, MAX_WAITER_ORDER_NOTE, "The order note");
   const tableId = String(input.tableId ?? "").trim();
   if (!tableId) throw unprocessable("Choose a table.");
-  const table = (await pool.query("SELECT id, table_no FROM restaurant_tables WHERE id=$1", [tableId])).rows[0];
+  const table = (await pool.query("SELECT id, table_no, archived FROM restaurant_tables WHERE id=$1", [tableId])).rows[0];
   if (!table) throw unprocessable("That table does not exist.");
+  if (table.archived) throw unprocessable("That table is no longer in use.");
 
   /* Waiter keys share qr_orders' one unique client_ref index with guest
      phones, so they are stored as w:<uid>:<key>. A guest key cannot contain
@@ -126,6 +130,10 @@ async function placeOrder(caller: Caller, input: NewOrder): Promise<Record<strin
           throw new HttpError(409, "failed-precondition", "This order has already been resubmitted.");
         }
       }
+      // #51: held against a delete (FOR UPDATE there) until this order commits.
+      if (!(await client.query("SELECT 1 FROM restaurant_tables WHERE id=$1 AND NOT archived FOR SHARE", [table.id])).rowCount) {
+        throw new HttpError(409, "failed-precondition", "That table is no longer in use.");
+      }
       const cur = await peekCounter(client, "waiterOrder");
       const orderNo = await commitCounter(client, "waiterOrder", cur + 1);
       await client.query(
@@ -171,10 +179,11 @@ export const handler = dispatch({
    * details, nothing about other waiters' orders (security R5). */
   async listTables(_body, event) {
     const caller = assertRole(event as any, WAITER_SUPPORT_ROLES);
+    await releaseIdleTables(); // #11
     const pool = await getPool();
     const today = dateKey(new Date(), RESTAURANT_TZ);
     const [tables, open, pending, mine] = await Promise.all([
-      pool.query("SELECT id, table_no, seats FROM restaurant_tables ORDER BY table_no LIMIT 500"),
+      pool.query("SELECT id, table_no, seats FROM restaurant_tables WHERE NOT archived ORDER BY table_no LIMIT 500"),
       pool.query("SELECT table_id FROM table_sessions WHERE status='open'"),
       // Today's pending orders only: a NEW order left from another day must not
       // mark a table pending for ever, nor make this a scan of history (L6).
@@ -185,8 +194,13 @@ export const handler = dispatch({
     const pendingSet = new Set(pending.rows.map((r) => r.table_id));
     const myByTable = new Map<string, Array<{ ref: string; order_no: string; display_status: string }>>();
     for (const o of mine.rows) {
+      // Only what still holds the table: a pending order, or one on its open
+      // bill. Rejected, cancelled and completed orders, and those on a bill
+      // already settled, stay in My orders and never stick to the tile.
+      const ds = waiterDisplayStatus(o);
+      if (!(ds === "PENDING" || (openSet.has(o.table_id) && ["ACCEPTED", "PREPARING", "READY"].includes(ds)))) continue;
       const list = myByTable.get(o.table_id) ?? [];
-      list.push({ ref: o.public_ref, order_no: o.order_no, display_status: waiterDisplayStatus(o) });
+      list.push({ ref: o.public_ref, order_no: o.order_no, display_status: ds });
       myByTable.set(o.table_id, list);
     }
     // Natural order, as the floor is numbered: T1, T2 ... T10 (N4).
@@ -247,28 +261,36 @@ export const handler = dispatch({
     const ref = String(body?.ref ?? "");
     if (!ref) throw unprocessable("ref is required");
     const reason = cleanText(body?.reason, MAX_REASON, "The reason");
+    let closedTicket: string | null = null;
+    /* Pending: cancel freely. Accepted: only with a reason and while the KOT is
+       still QUEUED (#10) - its lines come off the bill and the KOT is cancelled.
+       Locks: the order, then its ticket, then the table and session (as the
+       kitchen's own status change does), so a cook's tap and this queue. */
     const out = await withTransaction(async (client) => {
-      const upd = await client.query(
-        `UPDATE qr_orders SET status='CANCELLED', updated_at=now()
-          WHERE public_ref=$1 AND waiter_uid=$2 AND status='NEW' AND kitchen_ticket_id IS NULL
-          RETURNING order_no, table_no, grand_total`,
-        [ref, caller.uid],
-      );
-      if (!upd.rowCount) {
-        const owned = (await client.query("SELECT status FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2", [ref, caller.uid])).rows[0];
-        if (!owned) throw notFound();
-        throw new HttpError(409, "failed-precondition", "Only a pending order can be cancelled. Ask billing to cancel it.");
+      const o = (await client.query("SELECT * FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2 FOR UPDATE", [ref, caller.uid])).rows[0];
+      if (!o) throw notFound();
+      let removed: { lines: number; amount: number } | null = null;
+      if (o.status === "ACCEPTED") {
+        // 409, not 422: it is the order that moved on (a pending cancel racing an accept).
+        if (!reason) throw new HttpError(409, "failed-precondition", "This order has been accepted. Give a reason to cancel it.");
+        const t = (await client.query("SELECT status FROM kitchen_tickets WHERE id=$1 FOR UPDATE", [o.kitchen_ticket_id])).rows[0];
+        if (t?.status !== "QUEUED") throw new HttpError(409, "failed-precondition", "The kitchen has started this order. Ask billing to cancel it.");
+        removed = await takeOffTheBill(client, o);
+        closedTicket = await cancelKitchenTicketInTx(client, "qr", ref);
+      } else if (o.status !== "NEW" || o.kitchen_ticket_id) {
+        throw new HttpError(409, "failed-precondition", "This order can no longer be cancelled here. Ask billing to cancel it.");
       }
-      const o = upd.rows[0];
+      await client.query("UPDATE qr_orders SET status='CANCELLED', updated_at=now() WHERE public_ref=$1", [ref]);
       await auditInTx(client, {
         actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role,
         action: "waiter_order.cancel", entityType: "qr_order", entityId: ref,
-        details: { order_no: o.order_no, table_no: o.table_no, waiter_uid: caller.uid, from: "NEW", reason, grand_total: Number(o.grand_total) },
+        details: { order_no: o.order_no, table_no: o.table_no, waiter_uid: caller.uid, from: o.status, reason, grand_total: Number(o.grand_total), ...(removed ? { lines_removed: removed.lines, amount_removed: removed.amount } : {}) },
       });
       return { ref, status: "CANCELLED" };
-    });
-    // Billing's card goes away; the type does not ring.
+    }, TABLE_TX);
+    // Billing's card goes away; the type does not ring. The kitchen drops the ticket.
     await broadcast("live_orders", { type: "qr_order.status", ref, status: "CANCELLED" }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    if (closedTicket) await broadcast("kitchen", { type: "ticket.updated", ticket: { id: closedTicket, status: "CANCELLED" } }).catch((e) => console.error("broadcast failed (non-fatal)", e));
     // The same waiter's other tablets update too.
     await notifyWaiter(caller.uid, "waiter_order.cancelled", ref);
     return out;

@@ -3,19 +3,26 @@
 .till-head h1 { font-size: 1.35rem; }
 .till-taxnote { margin: 3px 0 0; font-size: .82rem; color: var(--text-soft); }
 
-/* table strip */
-.till-table-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
-.till-table-strip::-webkit-scrollbar { display: none; }
+/* table strip: every table in sight. Chips wrap into rows; past about two
+   and a half rows the strip scrolls down, with a scrollbar that shows (a
+   hidden one left T10, T11 ... out of reach). */
+.till-table-strip {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px;
+  max-height: 212px; overflow-y: auto; overscroll-behavior: contain; padding: 2px 4px 2px 0;
+  scrollbar-width: thin; scrollbar-color: var(--text-soft) transparent;
+}
 .till-table {
-  flex: none; min-width: 96px; min-height: 76px; padding: 9px 11px;
+  min-width: 0; min-height: 76px; padding: 9px 11px;
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
   border: 2px solid var(--border); border-radius: var(--r-md);
   background: var(--surface); color: var(--text); cursor: pointer;
 }
-.till-table strong { font-family: var(--font-display); font-size: 1.05rem; }
+.till-table strong { font-family: var(--font-display); font-size: 1.05rem; overflow-wrap: anywhere; }
 .till-table span { font-size: .8rem; color: var(--text-soft); }
 .till-table em { font-style: normal; font-size: .72rem; color: var(--text-faint); }
 .till-table.is-open { border-color: var(--warn); background: var(--surface-dim); }
+.till-table.is-pending { border-color: var(--accent); }
+.till-table-pending { font-size: .72rem; font-weight: 700; color: var(--on-accent); background: var(--accent); border-radius: var(--r-pill); padding: 1px 7px; }
 .till-table.is-active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
 .till-session-note { margin: 0; font-size: .85rem; color: var(--text-soft); }
@@ -37,7 +44,7 @@
 }
 /* The photo is the top third of the tile, bled to the edges. */
 .till-item-photo {
-  display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden;
+  display: block; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; flex-shrink: 0;
   margin-bottom: 7px;
   /* A neutral wash under the photo. Images are lazy-loaded, so this is
      what a tile below the fold shows until it is scrolled to — without it the
@@ -51,6 +58,10 @@
 .till-item-name, .till-item-sub, .till-item-price, .till-item-stock { padding: 0 11px; }
 /* Tiles without a photo still need the top padding the photo was providing. */
 .till-item > .till-item-name:first-child { padding-top: 11px; }
+/* A tile with no photo keeps its own height: stretched to a photo tile's
+   height in the same row it showed a block of empty space. Photo tiles still
+   stretch, so their prices line up. */
+.till-item:not(:has(.till-item-photo)) { align-self: start; }
 
 @media (hover: hover) and (pointer: fine) {
   .till-item:not(:disabled):hover {
@@ -123,30 +134,54 @@
  * does not have to change.
  */
 @media (min-width: 1100px) {
+  /* The till fills the shell's main area (a fixed-height frame from 1024px,
+     app/Shell.css) and only the item grid scrolls: the tabs, tables, search
+     and categories stay where the cashier's hand expects them, and so does
+     the bill on the right. */
   .till {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: minmax(0, 1fr);
     column-gap: 18px;
-    align-content: start;
-    padding-bottom: 16px;
+    height: 100%;
+    padding-bottom: 0;
   }
   .till-main {
     grid-column: 1;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 11px;
   }
+  /* Everything above the grid keeps its size; only the grid gives way. */
+  .till-main > :not(.till-grid) {
+    flex-shrink: 0;
+  }
+  .till-main > .till-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    /* Rows (and the photos in them) stay their natural height inside the
+       scroll box instead of being squeezed to fit it. */
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+    /* Room for the scrollbar and for a tile's hover lift, which overflow
+       would otherwise clip. */
+    padding: 4px 10px 12px 2px;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    /* At least 3:1 on the page in both themes; --border was about 1.1:1. */
+    scrollbar-color: var(--text-soft) transparent;
+  }
   .till-cart {
     grid-column: 2;
     grid-row: 1;
-    position: sticky;
-    /* Clears the shell's sticky top bar. */
-    top: 74px;
     align-self: start;
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 96px);
+    max-height: 100%;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
@@ -178,6 +213,15 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+  /* #28: a long bill scrolls; its totals stay in view, just above Settle. */
+  .till-cart-body > .till-totals {
+    position: sticky;
+    bottom: -14px;
+    margin: 0 -16px -14px;
+    padding: 10px 16px 14px;
+    background: var(--surface);
+    border-top: 1px solid var(--border-soft);
   }
   .till-cart-foot {
     padding: 12px 16px;
@@ -307,3 +351,6 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* F2: one row per bill line in the Move sheet. */
+.till-move-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }

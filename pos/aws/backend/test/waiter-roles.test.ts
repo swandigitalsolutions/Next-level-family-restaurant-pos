@@ -92,10 +92,10 @@ test("reject is for billing, manager and admin only", async () => {
   }
 });
 
-test("W-UI-05: waiter activity is for admin, owner and manager only", async () => {
+test("W-UI-05 / #20: waiter activity is for admin and manager only (the owner has no such screen)", async () => {
   for (const role of [...OTHER_ROLES, "waiter"]) {
     const r = await call("queries", "waiterActivity", role, {});
-    if (["admin", "owner", "manager"].includes(role)) assert.equal(r.status, 200, role);
+    if (["admin", "manager"].includes(role)) assert.equal(r.status, 200, role);
     else assert.equal(r.status, 403, `${role} -> waiterActivity answered ${r.status}`);
   }
 });

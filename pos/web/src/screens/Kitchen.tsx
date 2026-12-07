@@ -6,24 +6,27 @@
  * at it between tasks and may have wet hands.
  *
  * Two rules are absolute here:
- *   1. NO MONEY. No price, no total, no payment state. The server does not
- *      even send it (see the alarm-chain test that asserts this), and there is
- *      nowhere on this screen it could go.
+ *   1. NO MONEY on the screen. No price, no total, no payment state. The
+ *      server does not even send it (see the alarm-chain test that asserts
+ *      this). Only the printed KOT may carry rates (#13, the owner's
+ *      KOT_SHOW_PRICES, fetched per KOT from kitchen.printKot).
  *   2. Oldest first. The opposite of every other board — the oldest ticket is
  *      the most urgent, because someone has been waiting for it longest.
  *
  * The whole card is the button. A cook advances a ticket by hitting a large
  * target, not by finding a small one.
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQuery, useTicker, useAction } from "../lib/useQuery";
 import { useRealtime, useSession } from "../lib/session";
 import { RESYNC_EVENT } from "../lib/realtime";
 import { callable } from "../lib/api";
-import { elapsed, minutesSince } from "../lib/format";
+import { elapsed, minutesSince, money } from "../lib/format";
 import { useAlarm, useAudioUnlockOnFirstGesture } from "../alarm/useAlarm";
 import { SoundManager } from "../alarm/SoundManager";
 import { EmptyState, ErrorNote, Spinner } from "../components/ui";
+import { PrintArea } from "../components/Receipt";
+import { printWhenReady } from "../lib/receipts";
 import type { KitchenTicket, TicketStatus } from "../lib/types";
 import "./Kitchen.css";
 
@@ -35,12 +38,55 @@ const NEXT: Record<TicketStatus, TicketStatus | null> = {
   CANCELLED: null,
 };
 
+/** #27: the stage, on the ticket itself, in the colour of its count up top. */
+const STAGE: Partial<Record<TicketStatus, string>> = { QUEUED: "Queued", PREPARING: "Cooking", READY: "Ready", CANCELLED: "Cancelled" };
+
 const ACTION_LABEL: Record<TicketStatus, string> = {
   QUEUED: "Start cooking",
   PREPARING: "Mark ready",
   READY: "Hand over",
   DONE: "Done",
-  CANCELLED: "Cancelled",
+  CANCELLED: "Stop — do not cook", // #30: shown for 10 minutes after a cancel
+};
+
+const where = (t: Pick<KitchenTicket, "source" | "table_label">) =>
+  t.source === "website" ? "WEBSITE PICKUP" : t.table_label ? `TABLE ${t.table_label}` : "COUNTER";
+
+/** #13: a ticket as kitchen.printKot gives it; rate, amount and total only when the owner has KOT prices on. */
+type Kot = Omit<KitchenTicket, "items"> & { reprint: boolean; lines: Array<{ name: string; qty: number; note: string; rate?: number; amount?: number }>; total?: number };
+
+/** #57: who sent it. The waiter by name; a guest's or the counter's own ticket says so (customer_name is the guest). */
+const sentBy = (k: Kot) => (k.ordered_by ? `Waiter: ${k.ordered_by}` : k.source === "qr" ? "Guest QR" : k.source === "counter" ? "Counter" : "Website");
+
+function KotSlip({ kot }: { kot: Kot }) {
+  return (
+    <div className="receipt kot-slip">
+      {kot.reprint && <strong>REPRINT</strong>}
+      <strong>KOT {kot.kot_no ?? kot.ref}</strong>
+      <div>{kot.ref}</div>
+      <div>{where(kot)}</div>
+      <div>{kot.created_at ? new Date(kot.created_at).toLocaleString("en-IN", { hour12: true }) : ""}</div>
+      <div>{sentBy(kot)}</div>
+      <hr />
+      {kot.lines.map((l, i) => (
+        <div key={i}>
+          {l.qty} × {l.name}
+          {l.rate !== undefined && <> @ {money(l.rate)} = {money(l.amount)}</>}
+          {l.note && <div>  - {l.note}</div>}
+        </div>
+      ))}
+      {kot.total !== undefined && <><hr /><strong>Total {money(kot.total)}</strong></>}
+      {kot.note && <><hr /><div>{kot.note}</div></>}
+    </div>
+  );
+}
+
+/** The tickets this device has printed (or found on the board when auto-print
+ * came on), so a reload or reconnect prints only what it has not. */
+const PRINTED = "kds.printed";
+const printedIds = (): Set<string> | null => {
+  const raw = localStorage.getItem(PRINTED);
+  return raw ? new Set<string>(JSON.parse(raw)) : null;
 };
 
 /** Ageing thresholds, in minutes. Tuned to a dhaba kitchen's own sense of late. */
@@ -60,6 +106,8 @@ export function KitchenScreen() {
   const [soundOpen, setSoundOpen] = useState(false);
   const [flash, setFlash] = useState(false);
   useAudioUnlockOnFirstGesture();
+  const [autoPrint, setAutoPrint] = useState(() => localStorage.getItem("kds.autoPrint") === "1");
+  const [toPrint, setToPrint] = useState<Kot[]>([]);
 
   // A new ticket refreshes the board and flashes the screen edge — a cook may
   // be across the room with their back to it, where a sound alone is not enough.
@@ -78,6 +126,31 @@ export function KitchenScreen() {
   );
 
   const tickets = data?.tickets ?? [];
+
+  async function printKots(ids: string[], reprint = false) {
+    const kots = await action.run(() => Promise.all(ids.map((id) => callable<Kot>("kitchen", "printKot", reprint ? { id, reprint } : { id }))));
+    if (kots) setToPrint((p) => [...p, ...kots]);
+  }
+  const markPrinted = (ids: string[]) => localStorage.setItem(PRINTED, JSON.stringify(ids));
+
+  /* #13: print each ticket on the board this device has not printed. Recorded
+     before the fetch, so a burst of refreshes cannot print one twice. */
+  useEffect(() => {
+    if (!data || !autoPrint) return;
+    const done = printedIds();
+    const fresh = done ? data.tickets.filter((t) => !done.has(t.id)).map((t) => t.id) : [];
+    markPrinted(data.tickets.map((t) => t.id));
+    if (fresh.length) printKots(fresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- printKots only reads stable setters
+  }, [data, autoPrint]);
+  useEffect(() => {
+    if (toPrint.length) printWhenReady().then(() => setToPrint([]));
+  }, [toPrint]);
+  function toggleAutoPrint() {
+    if (!autoPrint) markPrinted(tickets.map((t) => t.id)); // what is on the board now was dealt with already
+    localStorage.setItem("kds.autoPrint", autoPrint ? "0" : "1");
+    setAutoPrint(!autoPrint);
+  }
   const counts = {
     QUEUED: tickets.filter((t) => t.status === "QUEUED").length,
     PREPARING: tickets.filter((t) => t.status === "PREPARING").length,
@@ -122,6 +195,10 @@ export function KitchenScreen() {
           {alarm.settings.muted ? "🔕 Sound off" : "🔔 Sound on"}
         </button>
 
+        <button type="button" className="kds-sound" aria-pressed={autoPrint} onClick={toggleAutoPrint}>
+          Auto-print KOT: {autoPrint ? "On" : "Off"}
+        </button>
+
         <button type="button" className="kds-out" onClick={signOut}>
           Sign out
         </button>
@@ -145,8 +222,8 @@ export function KitchenScreen() {
           {tickets.map((ticket) => {
             const next = NEXT[ticket.status];
             return (
+              <div key={ticket.id} className="kds-ticket-wrap">
               <button
-                key={ticket.id}
                 type="button"
                 className={`kds-ticket ${ageClass(ticket.created_at, now)} is-${ticket.status.toLowerCase()}`}
                 onClick={() => advance(ticket)}
@@ -154,11 +231,15 @@ export function KitchenScreen() {
               >
                 <span className="kds-ticket-head">
                   <span className="kds-ticket-where">
-                    {ticket.source === "website" ? "WEBSITE PICKUP" : ticket.table_label ? `TABLE ${ticket.table_label}` : "COUNTER"}
+                    {where(ticket)}
                   </span>
                   <span className="kds-ticket-age num">{elapsed(ticket.created_at, now)}</span>
                 </span>
 
+                <span className="kds-ticket-kot">
+                  {ticket.kot_no && <strong className="num">{ticket.kot_no}</strong>}
+                  <span className="kds-ticket-status">{STAGE[ticket.status]}</span>
+                </span>
                 <span className="kds-ticket-ref">{ticket.ref}</span>
                 {/* The waiter's full name (the ticket's customer name on a waiter order). */}
                 {ticket.ordered_by && <span className="kds-ticket-waiter">Waiter: {ticket.customer_name || ticket.ordered_by}</span>}
@@ -177,11 +258,16 @@ export function KitchenScreen() {
 
                 <span className="kds-ticket-action">{ACTION_LABEL[ticket.status]}</span>
               </button>
+              <button type="button" className="kds-reprint" aria-label={`Reprint KOT ${ticket.kot_no ?? ticket.ref}`} onClick={() => printKots([ticket.id], true)} disabled={action.busy}>
+                Reprint KOT
+              </button>
+              </div>
             );
           })}
         </div>
       )}
 
+      <PrintArea receipts={[]}>{toPrint.length > 0 && toPrint.map((k, i) => <KotSlip key={`${k.id}-${i}`} kot={k} />)}</PrintArea>
       <SoundManager open={soundOpen} onClose={() => setSoundOpen(false)} />
     </div>
   );

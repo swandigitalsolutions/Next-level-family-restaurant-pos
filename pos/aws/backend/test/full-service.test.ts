@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test, before, after, beforeEach } from "node:test";
 import WebSocket from "ws";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, sessionVersion } from "./_helpers";
 import { writeCredential } from "../src/lib/repo";
 import { generatePasswordHash } from "../src/lib/werkzeugHash";
 import { setBroadcastSink } from "../src/lib/broadcastClient";
@@ -206,6 +206,7 @@ test("a table with food and drink settles into two bills, taxed correctly, disco
 
   await callOk(reception.token, "queries", "saveTableSession", {
     id: opened.session.id,
+    version: await sessionVersion(opened.session.id),
     items: [
       { item_kind: "food", item_id: dosa, item_name: "Masala Dosa", price: 120, qty: 1, tax_rate: 0 },
       { item_kind: "alcohol", item_id: beer, item_name: "Kingfisher", price: 180, qty: 1, tax_rate: 18 },
@@ -339,7 +340,7 @@ test("each role reaches exactly its own screens through the live server", async 
   // [module, action, roles that must be allowed]
   const matrix: Array<[string, string, string[]]> = [
     ["queries", "auditLog", ["admin", "owner"]],
-    ["staffAdmin", "listStaff", ["admin"]],
+    ["staffAdmin", "listStaff", ["admin", "owner"]],
     ["queries", "listKitchenTickets", ["admin", "manager", "kitchen"]],
     ["queries", "listWebsiteOrders", ["admin", "manager", "billing"]],
     ["queries", "qrAdminOrders", ["admin", "manager", "billing"]],
@@ -423,7 +424,7 @@ test("the till's createBill payload is accepted exactly as the front-end sends i
   const foodRow = rows.find((r) => r.type === "FOOD")!;
   assert.equal(Number(foodRow.grand_total), 240, "2 × ₹120, untaxed");
   assert.equal(Number(alcohol.tax), 32.4, "₹180 × 18%");
-  assert.equal(Number(alcohol.grand_total), 212.4);
+  assert.equal(Number(alcohol.grand_total), 212, "212.40, rounded to the rupee");
 });
 
 test("the cafe till's payload is accepted and settles as an untaxed CAFE bill", async () => {

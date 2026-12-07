@@ -361,11 +361,11 @@ textarea.ui-input {
 }
 .ui-pill-working {
   background: var(--warn);
-  color: var(--text);
+  color: var(--on-warn);
 }
 .ui-pill-ready {
   background: var(--ok);
-  color: #fff;
+  color: var(--on-ok);
 }
 .ui-pill-done {
   background: var(--surface-dim);
@@ -377,7 +377,7 @@ textarea.ui-input {
 }
 .ui-pill-warn {
   background: var(--warn);
-  color: var(--text);
+  color: var(--on-warn);
 }
 
 /* states */
@@ -450,6 +450,7 @@ textarea.ui-input {
   bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 80;
+  pointer-events: none; /* #26: it informs; a tap goes to the button under it */
   padding: 13px 20px;
   border-radius: var(--r-pill);
   font-size: 0.9rem;
@@ -460,7 +461,7 @@ textarea.ui-input {
 }
 .ui-toast-ok {
   background: var(--ok);
-  color: #fff;
+  color: var(--on-ok);
 }
 .ui-toast-error {
   background: var(--accent);
@@ -474,19 +475,11 @@ textarea.ui-input {
 }
 
 /* segmented filter */
+/* #9: wraps, so every chip is in sight; a sideways strip hid categories. */
 .ui-seg {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
-  scroll-snap-type: x proximity;
-  scroll-behavior: smooth;
-  overscroll-behavior-x: contain;
-  -webkit-overflow-scrolling: touch;
-}
-.ui-seg::-webkit-scrollbar {
-  display: none;
 }
 .ui-seg button {
   flex: none;
@@ -502,7 +495,6 @@ textarea.ui-input {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  scroll-snap-align: start;
   transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out),
     color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out),
     box-shadow var(--t-base) var(--ease-out);

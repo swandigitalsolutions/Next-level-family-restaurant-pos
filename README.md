@@ -115,8 +115,9 @@ who has just walked out — takes effect on their next tap, with no re-login.
 3. **A mixed table settles into two bills**, `FOOD-` and `ALC-`, with any
    discount split pro-rata and the rounding remainder on the last group, so
    the parts sum to exactly the discount given.
-4. **The kitchen never sees money** — not on the screen, and not in the
-   payload it is sent.
+4. **The kitchen never sees money on its screen**, and the screen's payload
+   carries none; the printed KOT shows prices only when `KOT_SHOW_PRICES` is
+   on (default on, the owner's choice).
 5. **Website money is integer paise**, never a float.
 
 ---

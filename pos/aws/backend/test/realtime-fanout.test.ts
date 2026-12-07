@@ -253,7 +253,7 @@ describe("two server processes with REALTIME_FANOUT=pg", () => {
       const frames: any[] = [];
       ws.on("message", (raw) => {
         const m = JSON.parse(String(raw));
-        if (m.type !== "heartbeat") frames.push(m);
+        if (m.type !== "heartbeat" && m.type !== "tables.changed") frames.push(m); // tables.changed: a content-free refresh (#6)
       });
       ws.on("error", rej);
       ws.on("open", () => res({ ws, frames }));

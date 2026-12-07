@@ -99,6 +99,13 @@ export class RealtimeHub {
        too, so it holds across replicas. */
     if (channel === "waiter") {
       const { to, type, ref } = (payload ?? {}) as { to?: unknown; type?: unknown; ref?: unknown };
+      // The frames for every waiter: "some table / the menu changed, refetch".
+      // They carry nothing else; the tablet asks the server again.
+      if (type === "tables.changed" || type === "menu.changed") {
+        const all = JSON.stringify({ channel, type, serverTime: new Date().toISOString() });
+        for (const client of this.clients) if (client.channels.has(channel)) this.sendRaw(client, all);
+        return;
+      }
       if (typeof to !== "string" || !to) return;
       const frame = JSON.stringify({ channel, type, ref, serverTime: new Date().toISOString() });
       for (const client of this.clients) {

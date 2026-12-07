@@ -15,18 +15,20 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
+import { useMenuSync, useTableSync } from "../lib/useTableSync";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { callable } from "../lib/api";
 import { usePendingSale } from "../lib/usePendingSale";
 import { PendingSaleBanner } from "../components/PendingSaleBanner";
 import type { PendingSale } from "../lib/pendingSale";
-import { byTableNo, money } from "../lib/format";
-import { previewBills, taxBeforeDiscount, toPaise } from "../lib/billMath";
+import { byTableNo, invoiceDate, money } from "../lib/format";
+import { useSession } from "../lib/session";
+import { DEFAULT_GST_PERCENT, discountError, GST_ERROR, GST_SLABS, percentOff, previewBills, splitGst, toPaise } from "../lib/billMath";
 import {
   Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast,
 } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";
-import { billToReceipt, fetchBills } from "../lib/receipts";
+import { billToReceipt, fetchBills, printWhenReady } from "../lib/receipts";
 import type { CatalogItem, Category, Kind, TableRow, TableSession } from "../lib/types";
 import { DishPhoto } from "../components/DishPhoto";
 import "./Billing.css";
@@ -51,6 +53,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const isBar = kind === "alcohol";
   const [mode, setMode] = useState<"table" | "direct">("table");
   const [sessionId, setSessionId] = useState<string | null>(null);
+  // Table mode bills a table: nothing is added or settled until one is open.
+  const needsTable = mode === "table" && !sessionId;
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState<string | "all">("all");
@@ -58,12 +62,17 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const [settleOpen, setSettleOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const role = useSession({ optional: true })?.role;
   const [discount, setDiscount] = useState("0");
   /* Cashiers are told "give them ten percent" as often as "take fifty off",
      and doing that arithmetic by hand at the counter is where wrong discounts
      come from. The server only ever accepts rupees, so a percentage is
      resolved here and the bill still carries one plain amount. */
   const [discountMode, setDiscountMode] = useState<"amount" | "percent">("amount");
+  /* GST on the food bill, as a rate (3 Dec owner decision). It stays as set
+     between sales, the way a restaurant's GST rate does; the bar till keeps
+     each drink's own rate and shows no field. */
+  const [gst, setGst] = useState(String(DEFAULT_GST_PERCENT));
   const [method, setMethod] = useState("Cash");
   /* Cash handed over at the counter. Kept as a string so the field can be
      empty, which means "exact" rather than zero. */
@@ -80,6 +89,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const categories = useQuery<Category[]>("queries", "listCategories", { kind });
   const items = useQuery<CatalogItem[]>("queries", "listCatalogItems", { kind });
   const tables = useQuery<TableRow[]>("queries", "listTables", undefined, { enabled: mode === "table" });
+  // Another till, a waiter or Live Orders changed a table: show it now, the
+  // strip and the open bill alike (the cashier's unsaved additions kept).
+  useTableSync(() => { tables.reload(); reloadTable(); });
+  useMenuSync(() => { categories.reload(); items.reload(); }); // #41: new prices and items, live
   const session = useQuery<TableSession>("queries", "getTableSession", { id: sessionId }, { enabled: !!sessionId });
 
   /* When a table session's saved lines arrive, they become the working bill.
@@ -105,6 +118,16 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      lose it either: the till asks the server about it on the next load. */
   const pending = usePendingSale(isBar ? "ALCOHOL" : "FOOD");
   const loadedSessionId = useRef<string | null>(null);
+  /* R1-17: the bill as last loaded and its server version. A save names that
+     version; a bill that moved on since (a waiter order accepted, another
+     till) is refused, reloaded here, and the cashier's own unsaved additions
+     are laid back on top so nothing they rang up is lost. */
+  const baseline = useRef<Line[]>([]);
+  const loadedVersion = useRef(0);
+  const keep = useRef<Line[]>([]);
+  /* #53: a table left empty and idle is released by the server; a save to it
+     is a 404. What the cashier rang up waits here for that table to reopen. */
+  const orphan = useRef<{ tableId: string; lines: Line[] } | null>(null);
   const sessionLines = session.data?.items;
   const loadedId = session.data?.id;
   useEffect(() => {
@@ -114,25 +137,43 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       loadedSessionId.current = null;
       return;
     }
-    if (!sessionLines || loadedId !== sessionId) return;
+    if (!sessionLines || loadedId !== sessionId || session.loading) return;
     if (loadedSessionId.current === sessionId) return;
     loadedSessionId.current = sessionId;
-    setLines(
-      sessionLines.map((l) => ({
-        item_id: l.item_id,
-        item_name: l.item_name,
-        item_kind: l.item_kind,
-        brand: l.brand,
-        bottle_size: l.bottle_size,
-        price: l.price,
-        qty: l.qty,
-        tax_rate: l.tax_rate,
-        order_ref: l.order_ref ?? null,
-      })),
-    );
+    loadedVersion.current = session.data?.version ?? 0;
+    baseline.current = sessionLines.map((l) => ({
+      item_id: l.item_id, item_name: l.item_name, item_kind: l.item_kind, brand: l.brand,
+      bottle_size: l.bottle_size, price: l.price, qty: l.qty, tax_rate: l.tax_rate, order_ref: l.order_ref ?? null,
+    }));
+    setLines([...baseline.current, ...keep.current]);
+    keep.current = [];
     setCustomerName(session.data?.customer_name === "Walk-in" ? "" : session.data?.customer_name ?? "");
     setCustomerPhone(session.data?.customer_phone === "-" ? "" : session.data?.customer_phone ?? "");
-  }, [sessionId, loadedId, sessionLines, session.data]);
+  }, [sessionId, loadedId, sessionLines, session.data, session.loading]);
+
+  /* #38: leaving a table with lines not saved to it asks first (Save to
+     table / Discard / Cancel), never silently drops them. */
+  const [leaving, setLeaving] = useState<null | (() => void)>(null);
+  const sig = (ls: Line[]) => JSON.stringify(ls.map((l) => [l.item_id, l.qty, l.order_ref ?? null]));
+  const dirty = !!sessionId && sig(lines) !== sig(baseline.current);
+  const leave = (next: () => void) => (dirty ? setLeaving(() => next) : next());
+
+  /** Reload the open table from the server, keeping what the cashier added
+   * since it was loaded (untagged qty beyond the loaded bill) on top. */
+  function reloadTable() {
+    if (!sessionId) return;
+    const had = new Map<string, number>();
+    for (const l of baseline.current) if (!l.order_ref) had.set(String(l.item_id), (had.get(String(l.item_id)) ?? 0) + l.qty);
+    keep.current = [];
+    for (const l of lines) {
+      if (l.order_ref) continue;
+      const covered = Math.min(l.qty, had.get(String(l.item_id)) ?? 0);
+      had.set(String(l.item_id), (had.get(String(l.item_id)) ?? 0) - covered);
+      if (l.qty > covered) keep.current.push({ ...l, qty: l.qty - covered });
+    }
+    loadedSessionId.current = null;
+    session.reload();
+  }
 
   /* The key identifies a CART, not an attempt, so it rotates when the contents
      change. Without this: attempt one succeeds but its response is lost, the
@@ -140,7 +181,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      server, seeing a key it has already banked, hands back the FIRST bill and
      never charges the edited one. Retrying an unchanged cart still reuses the
      key, which is what makes the retry safe. */
-  const cartSignature = JSON.stringify(lines.map((l) => [l.item_id, l.item_name, l.price, l.qty])) + `|${discount}|${discountMode}`;
+  const cartSignature = JSON.stringify(lines.map((l) => [l.item_id, l.item_name, l.price, l.qty])) + `|${discount}|${discountMode}|${isBar ? "" : gst}`;
 
   /** Put an unconfirmed sale from before a reload back on the till. */
   function restoreSale(p: PendingSale) {
@@ -165,34 +206,31 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   /* Tax before any discount: only what a percentage is worked out against.
      The bill itself is taxed on the value AFTER the discount (T-06, CGST Act
      s.15(3)(a)) — see `split` and lib/billMath, which mirror the server. */
-  const preDiscountTax = taxBeforeDiscount(
-    lines.map((l) => ({ kind: l.item_kind === "alcohol" ? "alcohol" : "food", lineTotal: lineTotal(l), taxRate: l.tax_rate })),
+  const previewLines = useMemo(
+    () => lines.map((l) => ({ kind: l.item_kind === "alcohol" ? ("alcohol" as const) : ("food" as const), lineTotal: lineTotal(l), taxRate: l.tax_rate })),
+    [lines],
   );
+  /* The food GST rate: only a GST slab counts. Anything else shows an error
+     and blocks Settle, rather than silently billing at a different rate. */
+  const showGst = !isBar || lines.some((l) => l.item_kind !== "alcohol");
+  const gstValid = !showGst || (gst.trim() !== "" && GST_SLABS.includes(Number(gst)));
+  const gstNum = showGst && gstValid ? Number(gst) : 0;
+  const preDiscountTax = previewBills(previewLines, 0, gstNum).reduce((a, g) => a + toPaise(g.tax), 0) / 100;
   const discountInput = Math.max(0, Number(discount) || 0);
-  /* A percentage applies to the taxed total, and is capped at 100 so a
-     mistyped "1000%" cannot make a bill go negative. Rounded to paise before
-     anything else uses it, so the figure shown, the figure sent and the figure
-     printed are the same number. */
-  const discountNum =
-    discountMode === "percent"
-      ? Math.round(Math.min(100, discountInput) * (subtotal + preDiscountTax)) / 100
-      : discountInput;
+  // A percentage comes off the bill before tax (#35); see percentOff.
+  const discountNum = discountMode === "percent" ? percentOff(discountInput, subtotal) : discountInput;
   // The split preview: what the bills will actually look like, exactly as the
   // server computes them (pro-rata discount, tax on the discounted value).
-  const split = useMemo(
-    () =>
-      previewBills(
-        lines.map((l) => ({ kind: l.item_kind === "alcohol" ? "alcohol" : "food", lineTotal: lineTotal(l), taxRate: l.tax_rate })),
-        discountNum,
-      ),
-    [lines, discountNum],
-  );
-  const tax = split.reduce((a, g) => a + g.tax, 0);
+  const split = useMemo(() => previewBills(previewLines, discountNum, gstNum), [previewLines, discountNum, gstNum]);
+  const foodGstTax = split.find((g) => g.type === "FOOD")?.tax ?? 0;
+  const barTax = split.find((g) => g.type === "ALCOHOL")?.tax ?? 0;
+  const gstHalves = splitGst(foodGstTax);
+  const roundOff = split.reduce((a, g) => a + toPaise(g.roundOff), 0) / 100;
   const grandTotal = split.reduce((a, g) => a + toPaise(g.total), 0) / 100;
-  /* The server refuses a discount above the bill's pre-tax amount. Say so
-     here, before Settle, instead of showing "Settle ₹0.00" and failing on
-     Save. (A percentage over about 85% on a bar bill crosses this line.) */
-  const discountTooBig = lines.length > 0 && discountNum > Math.round(subtotal * 100) / 100 + 0.001;
+  /* #36/#37: negative, over the bill before tax (the server refuses it), or a
+     cashier's full discount - said here, before Settle, not on Save. */
+  const discountProblem = lines.length > 0 ? discountError(discount, discountNum, subtotal, role) : undefined;
+  const canSettle = lines.length > 0 && !discountProblem && gstValid && !needsTable;
   const itemCount = lines.reduce((a, l) => a + l.qty, 0);
   const tenderedNum = Math.max(0, Number(tendered) || 0);
   /* T-05: cash handed over that does not cover the bill must be resolved
@@ -234,6 +272,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   };
 
   function addItem(item: CatalogItem) {
+    if (needsTable) return flash("Choose a table first");
     const left = stockLeft(item.id);
     const inBill = lines.find((l) => l.item_id === item.id)?.qty ?? 0;
     if (left !== null && inBill >= left) {
@@ -269,10 +308,16 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     setLines((prev) => (qty <= 0 ? prev.filter((_, i) => i !== index) : prev.map((l, i) => (i === index ? { ...l, qty } : l))));
   }
 
-  async function openTable(table: TableRow) {
+  async function openTable(table: TableRow, sure = false) {
+    const carry = orphan.current?.tableId === table.id ? orphan.current.lines : null; // #53
+    if (!sure && !carry && dirty && table.session_id !== sessionId) return leave(() => openTable(table, true));
+    orphan.current = null;
     if (table.session_id) {
-      // The effect above copies the saved lines in as soon as they arrive.
-      if (table.session_id !== sessionId) setLines([]);
+      // Always the bill as it is NOW (R1-17): the same table again is
+      // re-fetched, keeping what the cashier added; another table starts clean.
+      if (table.session_id === sessionId) return reloadTable();
+      keep.current = carry ?? [];
+      setLines([]);
       setSessionId(table.session_id);
       return;
     }
@@ -283,7 +328,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       // A brand-new session has no saved lines to copy in, so mark it loaded.
       loadedSessionId.current = out.session.id;
       setSessionId(out.session.id);
-      setLines([]);
+      setLines(carry ?? []);
       tables.reload();
     }
   }
@@ -302,14 +347,41 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     }
   }
 
+  /* F2: move the whole bill, or some of its items, to another table. */
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveTo, setMoveTo] = useState("");
+  const [moveQty, setMoveQty] = useState<number[]>([]);
+  const moveTarget = tables.data?.find((t) => t.id === moveTo);
+  function openMove() {
+    setMoveTo("");
+    setMoveQty(lines.map(() => 0));
+    setMoveOpen(true);
+  }
+  async function move(whole: boolean) {
+    // The server moves what it has saved, so save what is on screen first.
+    if (!sessionId || !(await pushSession())) return;
+    const picks = moveQty.flatMap((qty, index) => (qty > 0 ? [{ index, item_id: lines[index].item_id, qty }] : []));
+    const out = await action.run(() =>
+      callable<{ table_no: string }>("billing", whole ? "moveTable" : "moveItems", { session_id: sessionId, to_table_id: moveTo, version: loadedVersion.current, lines: picks }),
+    );
+    if (!out) return;
+    setMoveOpen(false);
+    if (!whole) reloadTable(); // the bill's new lines and version
+    tables.reload();
+    flash(`${whole ? "Bill" : "Items"} moved to table ${out.table_no}`);
+  }
+
   /** Push the working lines onto the session. Returns false if the write
    *  failed, so a caller that is about to bill can stop rather than charge
    *  for a stale basket. */
   async function pushSession(): Promise<boolean> {
     if (!sessionId) return true;
+    let stale = false;
+    let released = false;
     const out = await action.run(() =>
-      callable("queries", "saveTableSession", {
+      callable<TableSession>("queries", "saveTableSession", {
         id: sessionId,
+        version: loadedVersion.current,
         items: lines.map((l) => ({
           item_kind: l.item_kind,
           item_id: l.item_id,
@@ -323,11 +395,28 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         })),
         customer_name: customerName || "Walk-in",
         customer_phone: customerPhone || "-",
+      }).catch((e) => {
+        stale = /changed on another device/i.test(String(e?.message));
+        released = e?.status === 404;
+        if (released) throw new Error(`Table ${session.data?.table_no ?? ""} was released after 10 idle minutes. Tap it to reopen it; your items are kept.`);
+        throw e;
       }),
     );
     // useAction.run resolves to null on failure and to the handler's value
     // otherwise; saveTableSession returns the session, so null means it failed.
-    return out !== null;
+    if (out === null) {
+      // Changed on another device (R1-17): the server's message says so; show
+      // the current bill with the cashier's additions kept, to check and save again.
+      if (stale) reloadTable();
+      if (released && session.data) {
+        orphan.current = { tableId: session.data.table_id, lines };
+        tables.reload();
+      }
+      return false;
+    }
+    loadedVersion.current = out.version!; // every save returns the bill's new version
+    baseline.current = lines;
+    return true;
   }
 
   /** The "Save to table" button: push, then say so. */
@@ -347,7 +436,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
    * trip. `billNos` arrives in the same order as `split`.
    */
   function buildReceipts(billNos: string[]): ReceiptData[] {
-    const when = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+    const when = invoiceDate(new Date());
     return split.map((g, i) => ({
       bill_no: billNos[i] ?? billNos[0] ?? "—",
       created_at: when,
@@ -357,11 +446,13 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       payment_method: method,
       items: lines
         .filter((l) => (g.type === "ALCOHOL" ? l.item_kind === "alcohol" : l.item_kind !== "alcohol"))
-        .map((l) => ({ item_name: l.item_name, qty: l.qty, line_total: lineTotal(l) })),
+        .map((l) => ({ item_name: l.item_name, qty: l.qty, price: l.price, line_total: lineTotal(l) })),
       subtotal: g.subtotal,
       tax: g.tax,
       discount: g.discount,
+      round_off: g.roundOff,
       grand_total: g.total,
+      gst_rate: g.type === "FOOD" && gstNum > 0 ? gstNum : undefined,
     }));
   }
 
@@ -375,7 +466,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   /** Mount the receipts, then print once the browser has laid them out. */
   function printReceipts(receipts: ReceiptData[]) {
     setToPrint(receipts);
-    requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+    void printWhenReady();
   }
 
   /* Print what the server STORED (lib/receipts): it prices every line from
@@ -412,8 +503,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       const out = await action.run(() =>
         callable<{ bills: Array<{ id: string; bill_no: string }> }>("billing", "settleTable", {
           session_id: sessionId,
+          version: loadedVersion.current,
           payment_method: method,
           discount: discountNum,
+          gst_percent: gstNum,
         }),
       );
       if (out) {
@@ -448,9 +541,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             bottle_size: l.bottle_size,
             price: l.price,
             qty: l.qty,
-            tax_rate: l.tax_rate,
           })),
           discount: discountNum,
+          ...(isBar ? {} : { gst_percent: gstNum }),
           payment_method: method,
           customer_name: customerName || "-",
           customer_phone: customerPhone || "-",
@@ -491,7 +584,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   }
 
 
-  const activeTable = tables.data?.find((t) => t.session_id === sessionId);
+  // Both null on a free table, so only look one up for an open session.
+  const activeTable = sessionId ? tables.data?.find((t) => t.session_id === sessionId) : undefined;
 
   /* The bill itself. Defined once and placed either in the docked panel or
      in the sheet — rendering it twice would mean two sets of the customer,
@@ -527,10 +621,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           </Field>
           <Field
             label="Discount"
-            error={discountTooBig ? `The discount can be at most ${money(subtotal)}, the bill before tax.` : undefined}
+            error={discountProblem}
             hint={
               discountMode === "percent" && discountNum > 0
-                ? `${Math.min(100, discountInput)}% of ${money(subtotal + preDiscountTax)} = ${money(discountNum)}`
+                ? `${Math.min(100, discountInput)}% of ${money(subtotal)} = ${money(discountNum)}`
                 : undefined
             }
           >
@@ -563,20 +657,50 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
               </div>
             </div>
           </Field>
-    
+          {showGst && (
+            <Field
+              label="GST %"
+              error={gstValid ? undefined : GST_ERROR}
+              hint={gstValid && gstNum > 0 ? `CGST ${gstNum / 2}% + SGST ${gstNum / 2}%, on the food after any discount` : gstValid ? "No GST on this bill" : undefined}
+            >
+              <Input value={gst} onChange={(e) => setGst(e.target.value)} inputMode="numeric" aria-label="GST percentage" />
+            </Field>
+          )}
+          <Field label="Payment mode">
+            <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+            </Select>
+          </Field>
+
           <dl className="till-totals">
             <dt>Subtotal</dt>
             <dd className="num">{money(subtotal)}</dd>
-            {tax > 0 && (
-              <>
-                <dt>Tax</dt>
-                <dd className="num">{money(tax)}</dd>
-              </>
-            )}
             {discountNum > 0 && (
               <>
                 <dt>Discount</dt>
                 <dd className="num">−{money(discountNum)}</dd>
+              </>
+            )}
+            {foodGstTax > 0 && (
+              <>
+                <dt>CGST {gstNum / 2}%</dt>
+                <dd className="num">{money(gstHalves.cgst)}</dd>
+                <dt>SGST {gstNum / 2}%</dt>
+                <dd className="num">{money(gstHalves.sgst)}</dd>
+              </>
+            )}
+            {barTax > 0 && (
+              <>
+                <dt>{foodGstTax > 0 ? "Bar tax" : "Tax"}</dt>
+                <dd className="num">{money(barTax)}</dd>
+              </>
+            )}
+            {roundOff !== 0 && (
+              <>
+                <dt>Round off</dt>
+                <dd className="num">{roundOff > 0 ? "+" : "−"}{money(Math.abs(roundOff))}</dd>
               </>
             )}
             <dt className="is-total">Total</dt>
@@ -594,16 +718,16 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       <div className="till-main">
         <header className="till-head">
           <h1>{isBar ? "Bar billing" : "Food billing"}</h1>
-          {isBar && <p className="till-taxnote">Every line here is taxed. Food and cafe items are not.</p>}
+          {isBar && <p className="till-taxnote">Every drink is taxed at its own rate. Food on a table bill takes the GST % set on the bill.</p>}
         </header>
 
         <Segmented
           value={mode}
-          onChange={(m) => {
+          onChange={(m) => leave(() => {
             setMode(m);
             setLines([]);
             setSessionId(null);
-          }}
+          })}
           options={[
             { value: "table" as const, label: "Table" },
             { value: "direct" as const, label: "Direct sale" },
@@ -620,7 +744,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
                   <button
                     key={t.id}
                     type="button"
-                    className={`till-table${t.status === "open" ? " is-open" : ""}${t.session_id === sessionId ? " is-active" : ""}`}
+                    className={`till-table${t.status === "open" ? " is-open" : ""}${t.pending ? " is-pending" : ""}${t.session_id === sessionId ? " is-active" : ""}`}
                     onClick={() => openTable(t)}
                   >
                     <strong>{t.table_no}</strong>
@@ -632,6 +756,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
                     ) : (
                       <span>{t.seats} seats</span>
                     )}
+                    {!!t.pending && <b className="till-table-pending">{t.pending} order{t.pending > 1 ? "s" : ""} pending</b>}
                   </button>
                 ))}
               </div>
@@ -645,6 +770,14 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
               Save to table
             </button>
+            {lines.length > 0 && (
+              <>
+                {" · "}
+                <button type="button" className="till-link" onClick={openMove} disabled={action.busy}>
+                  Move
+                </button>
+              </>
+            )}
             {/* Opened by mistake, or just to look: free it again. Only while
                 nothing is on it — anything with a line is a sale and settles. */}
             {lines.length === 0 && (sessionLines?.length ?? 0) === 0 && (
@@ -742,7 +875,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           </header>
           <div className="till-cart-body">{billBody}</div>
           <footer className="till-cart-foot">
-            <Button variant="primary" large block onClick={() => setSettleOpen(true)} disabled={lines.length === 0 || discountTooBig}>
+            <Button variant="primary" large block onClick={() => setSettleOpen(true)} disabled={!canSettle}>
               Settle {money(grandTotal)}
             </Button>
           </footer>
@@ -756,7 +889,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           footer={
             <>
               <Button onClick={() => setBillOpen(false)}>Keep adding</Button>
-              <Button variant="primary" onClick={() => setSettleOpen(true)} disabled={lines.length === 0 || discountTooBig}>
+              <Button variant="primary" onClick={() => setSettleOpen(true)} disabled={!canSettle}>
                 Settle {money(grandTotal)}
               </Button>
             </>
@@ -768,10 +901,61 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
 
 
       <Sheet
+        open={!!leaving}
+        onClose={() => setLeaving(null)}
+        title={`Unsaved items on table ${activeTable?.table_no ?? ""}`}
+        footer={
+          <>
+            <Button onClick={() => setLeaving(null)}>Cancel</Button>
+            <Button variant="danger" onClick={() => { leaving?.(); setLeaving(null); }}>Discard</Button>
+            <Button variant="primary" disabled={action.busy} onClick={async () => { if (await pushSession()) { leaving?.(); setLeaving(null); } }}>
+              Save to table
+            </Button>
+          </>
+        }
+      >
+        <p>Items added to this table have not been saved to its bill.</p>
+      </Sheet>
+
+      <Sheet
+        open={moveOpen}
+        onClose={() => setMoveOpen(false)}
+        title={`Move from table ${activeTable?.table_no ?? ""}`}
+        subtitle="The whole bill to a free table, or some items to any table"
+        footer={
+          <>
+            <Button onClick={() => move(true)} disabled={action.busy || !moveTarget || moveTarget.status === "open"}>
+              Move whole table
+            </Button>
+            <Button variant="primary" onClick={() => move(false)} disabled={action.busy || !moveTarget || !moveQty.some((q) => q > 0)}>
+              Move items
+            </Button>
+          </>
+        }
+      >
+        <Field label="To table">
+          <Select value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
+            <option value="">Choose a table</option>
+            {[...(tables.data ?? [])].sort(byTableNo).filter((t) => t.session_id !== sessionId).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.table_no} {t.status === "open" ? "(open)" : "(free)"}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {lines.map((l, i) => (
+          <div key={i} className="till-move-line">
+            <span>{l.item_name}</span>
+            <NumberStepper value={moveQty[i] ?? 0} max={l.qty} onChange={(q) => setMoveQty((prev) => prev.map((x, k) => (k === i ? q : x)))} ariaLabel={`Move how many ${l.item_name}`} />
+          </div>
+        ))}
+      </Sheet>
+
+      <Sheet
         open={settleOpen}
         onClose={() => setSettleOpen(false)}
         title="Settle"
-        subtitle={split.length > 1 ? "This creates two separate bills — only alcohol is taxed." : "Bills can never be edited afterwards."}
+        subtitle={split.length > 1 ? "This creates two separate bills: food (GST) and bar." : "Bills can never be edited afterwards."}
         footer={
           /* Three ways out, as the Flask till had. Edit first, because this is
              the last screen before a bill becomes immutable and the commonest
@@ -822,14 +1006,6 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           </Card>
         ))}
 
-        <Field label="Payment method">
-          <Select value={method} onChange={(e) => setMethod(e.target.value)}>
-            <option value="Cash">Cash</option>
-            <option value="Card">Card</option>
-            <option value="UPI">UPI</option>
-          </Select>
-        </Field>
-
         {/* Cash only: what the customer handed over, and what to give back.
             Doing this arithmetic in your head at a busy counter is where short
             change comes from. Card and UPI are always exact, so the fields
@@ -876,7 +1052,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       {toast && <Toast message={toast} />}
 
       {/* Off-screen; exists only so the printer has something to render. */}
-      <PrintArea receipts={toPrint} gstin={import.meta.env.VITE_RESTAURANT_GSTIN} />
+      <PrintArea receipts={toPrint} />
     </div>
   );
 }

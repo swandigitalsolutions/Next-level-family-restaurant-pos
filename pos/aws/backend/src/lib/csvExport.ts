@@ -19,7 +19,7 @@ import { Readable } from "stream";
 import type { Pool } from "pg";
 import { RESTAURANT_TZ } from "./config";
 
-export const CSV_HEADER = ["Type", "Bill No", "Date", "Customer", "Phone", "Subtotal", "Discount", "Tax", "Grand Total", "Payment Method", "Status", "Cancelled", "Cancelled By", "Cancel Reason"];
+export const CSV_HEADER = ["Type", "Bill No", "Date", "Customer", "Phone", "Subtotal", "Discount", "CGST", "SGST", "Tax", "Round Off", "Grand Total", "Payment Method", "Status", "Cancelled By", "Cancel Reason"];
 export const BATCH_ROWS = 1000;
 
 export function csvCell(v: unknown): string {
@@ -29,7 +29,8 @@ export function csvCell(v: unknown): string {
   // =, +, - or @, so a "customer" named =HYPERLINK(...) turns the owner's own
   // sales report into a live attack the moment they open it. A leading
   // apostrophe keeps the text readable and inert.
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  // A plain number (a negative round-off) stays a number.
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
   // A bare \r is a row break to Excel too (the file uses \r\n), so it must
   // be quoted like \n or one customer name splits into two rows.
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -48,9 +49,16 @@ export function localStamp(d: Date): string {
   return `${g("year")}-${g("month")}-${g("day")} ${hour}:${g("minute")}:${g("second")}`;
 }
 
+/** #43: food and cafe tax is GST, shown as CGST + SGST (CGST takes an odd
+ * paisa, as on the receipt); the bar's tax is one figure. A walk-in reads "Walk-in". */
 export function csvLine(r: any): string {
-  return [r.type, r.bill_no, localStamp(new Date(r.created_at)), r.customer_name, r.customer_phone, r.subtotal, r.discount, r.tax, r.grand_total, r.payment_method, r.status,
-    r.voided_at ? "YES" : "", r.voided_by_username ?? "", r.void_reason ?? ""].map(csvCell).join(",");
+  const taxP = Math.round(Number(r.tax) * 100);
+  const cgstP = r.type === "ALCOHOL" ? null : Math.ceil(taxP / 2);
+  const rs = (p: number | null) => (p == null ? "" : (p / 100).toFixed(2));
+  const given = (v: unknown) => (v == null || /^[\s-]*$/.test(String(v)) ? "" : v);
+  return [r.type, r.bill_no, localStamp(new Date(r.created_at)), given(r.customer_name) || "Walk-in", given(r.customer_phone), r.subtotal, r.discount,
+    rs(cgstP), rs(cgstP == null ? null : taxP - cgstP), rs(taxP), r.round_off, r.grand_total, r.payment_method,
+    r.voided_at ? "cancelled" : r.status, r.voided_by_username ?? "", r.void_reason ?? ""].map(csvCell).join(",");
 }
 
 export interface ExportFilter { type: string; from: string; to: string }
@@ -94,7 +102,7 @@ export function billsCsvStream(pool: Pick<Pool, "query">, f: ExportFilter, onEnd
            series must see why a number is missing from the takings. */
         const res = await pool.query(
           `SELECT b.type, b.bill_no, b.created_at, b.created_at::text AS cursor_ts, b.id, b.customer_name, b.customer_phone,
-                  b.subtotal, b.discount, b.tax, b.grand_total, b.payment_method, b.status,
+                  b.subtotal, b.discount, b.tax, b.round_off, b.grand_total, b.payment_method, b.status,
                   v.reason AS void_reason, v.voided_at, v.voided_by_username
            FROM bills b LEFT JOIN bill_voids v ON v.bill_id = b.id
            WHERE ${where.join(" AND ")}

@@ -61,7 +61,7 @@ function socket(token: string): Promise<{ ws: WebSocket; frames: any[] }> {
     const frames: any[] = [];
     ws.on("message", (raw) => {
       const m = JSON.parse(String(raw));
-      if (m.type !== "heartbeat" && m.type !== "connected") frames.push(m);
+      if (!["heartbeat", "connected", "tables.changed"].includes(m.type)) frames.push(m); // tables.changed: a content-free refresh (#6)
     });
     ws.on("error", rej);
     ws.on("open", () => res({ ws, frames }));

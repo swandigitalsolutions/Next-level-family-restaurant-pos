@@ -225,7 +225,7 @@ const NAV_EXPECTED = {
   owner: ["Dashboard", "Bill history", "Audit log", "Waiter activity"],
   cashier: ["Dashboard", "Food billing", "Bar billing", "QR orders", "Bill history"],
   cafe: ["Cafe billing"],
-  waiter1: ["Tables & orders"],
+  waiter1: ["My tables"],
 };
 
 for (const user of Object.keys(PW)) {

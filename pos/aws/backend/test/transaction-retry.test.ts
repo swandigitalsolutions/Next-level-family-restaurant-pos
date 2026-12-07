@@ -9,7 +9,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, before, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
+import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent, sessionVersion } from "./_helpers";
 import { handler as qrApi } from "../src/handlers/http/qrApi";
 import { handler as billingHandler } from "../src/handlers/callable/billing";
 import { handler as queriesHandler } from "../src/handlers/callable/queries";
@@ -170,6 +170,7 @@ async function settleSetup() {
   const sessionId = opened.body.session.id as string;
   await asUser(queriesHandler, "saveTableSession", {
     id: sessionId,
+    version: await sessionVersion(sessionId),
     items: [
       { item_kind: "food", item_id: biryani, item_name: "Biryani", price: 260, qty: 2 },
       { item_kind: "alcohol", item_id: beer, item_name: "Lager", price: 200, qty: 1, tax_rate: 10 },

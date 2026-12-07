@@ -25,6 +25,8 @@ export interface BuildBillInput {
   subtotal: number;
   discount: number;
   tax: number;
+  /** Rounds the payable to whole rupees (migration 014); website bills, paid online, have none. */
+  roundOff?: number;
   grandTotal: number;
   paymentMethod?: string | null;
   createdByUid?: string | null;
@@ -50,6 +52,7 @@ export interface BillRow {
   subtotal: number;
   discount: number;
   tax: number;
+  round_off: number;
   grand_total: number;
   payment_method: string;
   status: "confirmed";
@@ -83,6 +86,7 @@ export function buildBillRow(input: BuildBillInput): BillRow {
     subtotal: input.subtotal,
     discount: input.discount,
     tax: input.tax,
+    round_off: input.roundOff ?? 0,
     grand_total: input.grandTotal,
     payment_method: String(input.paymentMethod ?? "Cash") || "Cash",
     status: "confirmed",
@@ -107,14 +111,14 @@ export async function insertBill(client: PoolClient, id: string, row: BillRow): 
     `INSERT INTO bills (id, bill_no, bill_no_lower, type, source, table_id, table_session_id,
        customer_name, customer_phone, customer_name_lower, search_tokens, subtotal, discount, tax,
        grand_total, payment_method, status, website_order_id, website_order_no, deposit_paid_paise,
-       created_by_uid, created_at, date_key, hour, items, legacy_id, client_ref)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+       created_by_uid, created_at, date_key, hour, items, legacy_id, client_ref, round_off)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
     [
       id, row.bill_no, row.bill_no_lower, row.type, row.source, row.table_id, row.table_session_id,
       row.customer_name, row.customer_phone, row.customer_name_lower, row.search_tokens, row.subtotal,
       row.discount, row.tax, row.grand_total, row.payment_method, row.status, row.website_order_id,
       row.website_order_no, row.deposit_paid_paise, row.created_by_uid, row.created_at, row.date_key,
-      row.hour, JSON.stringify(row.items), row.legacy_id, row.client_ref,
+      row.hour, JSON.stringify(row.items), row.legacy_id, row.client_ref, row.round_off,
     ],
   );
 }

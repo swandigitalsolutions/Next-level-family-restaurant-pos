@@ -40,9 +40,11 @@ export function Shell() {
   const items = navFor(role);
   const current = items.find((i) => location.pathname.startsWith(i.path));
   const tabs = tabsFor(items, location.pathname);
+  // One section (the waiter): no tab bar to cover the bottom of the screen (#8).
+  const single = items.length <= 1;
 
   return (
-    <div className="shell">
+    <div className={single ? "shell is-single" : "shell"}>
       <AlarmBar />
 
       <header className="shell-top">
@@ -136,7 +138,7 @@ export function Shell() {
         </main>
       </div>
 
-      <nav className="shell-tabs" aria-label="Sections">
+      {!single && <nav className="shell-tabs" aria-label="Sections">
         {tabs.primary.map((item) => (
           <NavLink key={item.path} to={item.path} className={({ isActive }) => (isActive ? "is-active" : "")}>
             <Icon name={item.icon} size={22} />
@@ -157,7 +159,7 @@ export function Shell() {
             More
           </button>
         )}
-      </nav>
+      </nav>}
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More sections">
         <nav className="shell-more" aria-label="More sections">
           {tabs.more.map((item) => (

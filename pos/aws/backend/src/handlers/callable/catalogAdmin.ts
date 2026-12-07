@@ -53,7 +53,7 @@ export const priceOf = (v: unknown): number => {
 };
 const taxRateOf = (v: unknown): number => {
   const t = toFloat(v, "tax_rate");
-  if (t > 100) throw new HttpError(422, "invalid-argument", "tax_rate cannot be more than 100%");
+  if (t > 40) throw new HttpError(422, "invalid-argument", "tax_rate cannot be more than 40%");
   return t;
 };
 

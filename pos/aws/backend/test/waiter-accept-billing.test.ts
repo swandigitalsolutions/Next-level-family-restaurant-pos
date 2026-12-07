@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test, beforeEach, afterEach } from "node:test";
 import { randomBytes } from "node:crypto";
 import { getPool } from "../src/lib/db";
-import { resetDb, fakeEvent, seedUser, seedTable, seedCategory, seedItem } from "./_helpers";
+import { resetDb, fakeEvent, seedUser, seedTable, seedCategory, seedItem, sessionVersion } from "./_helpers";
 import { CALLABLE_MODULES } from "../src/server/callableModules";
 import { setBroadcastSink } from "../src/lib/broadcastClient";
 import { handler as exportReport } from "../src/handlers/http/exportReport";
@@ -158,7 +158,7 @@ test("guest QR orders are unchanged: accept makes a KOT but no bill; push stays 
   assert.equal((await orderRow(ref)).pushed_to_bill, false);
   assert.equal((await ticketOf(ref)).ordered_by_username, null);
   assert.equal((await call("qrOrdersAdmin", "pushQrOrderToBill", cashier, { ref })).status, 200);
-  assert.equal((await openSession(t8))[0].items[0].src, undefined, "guest lines are not tagged");
+  assert.deepEqual((await openSession(t8))[0].items[0].src, { kind: "qr", ref }, "guest lines are tagged at push (#0): a till save cannot drop them");
 });
 
 /* ── security R1-R3 ──────────────────────────────────────────────────── */
@@ -275,17 +275,14 @@ test("W-AB-20d: none of its lines remain (the cashier took them off) - cancel su
   assert.equal((await openSession(t8))[0].items.length, 1);
 });
 
-test("W-AB-20d: only some of its lines remain, or one was edited - 409, nothing changes", async () => {
+test("W-AB-20d (#40): only some of its lines remain - the cancel takes off what still carries its tag", async () => {
   const ref = await place(w1, t8, [{ id: tikka, qty: 1 }, { id: roll, qty: 1 }]);
   await accept(ref);
   const s = (await openSession(t8))[0];
   await pool.query("UPDATE table_sessions SET items=$2 WHERE id=$1", [s.id, JSON.stringify([s.items[0]])]);
-  assert.equal((await cancelAccepted(ref, "x")).status, 409, "some removed");
-  const edited = [{ ...s.items[0], qty: 3, lineTotal: 600 }, s.items[1]];
-  await pool.query("UPDATE table_sessions SET items=$2 WHERE id=$1", [s.id, JSON.stringify(edited)]);
-  assert.equal((await cancelAccepted(ref, "x")).status, 409, "qty edited");
-  assert.equal((await ticketOf(ref)).status, "QUEUED");
-  assert.equal((await orderRow(ref)).status, "ACCEPTED");
+  assert.equal((await cancelAccepted(ref, "x")).status, 200);
+  assert.deepEqual((await openSession(t8))[0].items, []);
+  assert.equal((await ticketOf(ref)).status, "CANCELLED");
 });
 
 test("W-AB-20e: a cancel racing the settle - exactly one wins", async () => {
@@ -305,10 +302,11 @@ test("W-AB-20e: a cancel racing the settle - exactly one wins", async () => {
   }
 });
 
-test("a manager may also cancel; the kitchen and the waiter may not cancel an accepted order", async () => {
+test("a manager may also cancel; the kitchen may not; the waiter needs a reason and only their own order", async () => {
   const ref = await place(w1, t8, [{ id: tikka, qty: 1 }]);
   await accept(ref);
-  assert.equal((await call("waiter", "cancelOrder", w1, { ref })).status, 409);
+  assert.equal((await call("waiter", "cancelOrder", w1, { ref })).status, 409, "accepted, no reason");
+  assert.equal((await call("waiter", "cancelOrder", w2, { ref, reason: "x" })).status, 404, "not their order");
   assert.equal((await cancelAccepted(ref, "x", cook)).status, 403);
   assert.equal((await cancelAccepted(ref, "x", manager)).status, 200);
 });
@@ -324,7 +322,7 @@ test("the till's own save keeps a genuine order tag and drops a forged one", asy
   assert.deepEqual(lines.map((l: any) => l.order_ref), [ref], "the open bill names the order each line came from");
   // a forged tag, and a raw src naming a real order: neither may stick to this line
   lines.push({ item_kind: "food", item_id: roll, qty: 1, order_ref: "forged", src: { kind: "qr", ref } });
-  const saved = await call("queries", "saveTableSession", cashier, { id: sid, items: lines });
+  const saved = await call("queries", "saveTableSession", cashier, { id: sid, version: await sessionVersion(sid), items: lines });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const items = (await openSession(t8))[0].items;
   assert.deepEqual(items.map((l: any) => l.src ?? null), [{ kind: "qr", ref }, null]);
@@ -413,4 +411,57 @@ test("W-AB-22: a failure AFTER the KOT is written (the bill append fails) undoes
   assert.equal((await accept(ref)).status, 200, "a retry succeeds");
   assert.equal((await tickets(ref)).length, 1);
   assert.deepEqual((await openSession(t8))[0].items.map((l: any) => l.src.ref), [first, ref]);
+});
+
+/* #10: the waiter may cancel their own accepted order, with a reason, while its
+   KOT is still QUEUED: lines off the bill, KOT cancelled, the kitchen told.
+   Once cooking starts it is billing's call. */
+test("#10: the waiter cancels an accepted order while the KOT is queued: off the bill, KOT cancelled, kitchen told", async () => {
+  const keep = await place(w2, t8, [{ id: roll, qty: 1 }]);
+  await accept(keep);
+  const ref = await place(w1, t8, [{ id: tikka, qty: 2 }]);
+  await accept(ref);
+  frames.length = 0;
+  const r = await call("waiter", "cancelOrder", w1, { ref, reason: "guest left" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await orderRow(ref)).status, "CANCELLED");
+  assert.equal((await ticketOf(ref)).status, "CANCELLED");
+  assert.deepEqual((await openSession(t8))[0].items.map((l: any) => l.src.ref), [keep]);
+  assert.ok(frames.some((f) => f.channel === "kitchen" && f.payload.type === "ticket.updated" && f.payload.ticket.status === "CANCELLED"));
+  const a = (await pool.query("SELECT actor_role, details FROM audit_log WHERE action='waiter_order.cancel'")).rows[0];
+  assert.deepEqual([a.actor_role, a.details.from, a.details.reason, a.details.lines_removed], ["waiter", "ACCEPTED", "guest left", 1]);
+});
+
+test("#10: once cooking has started the waiter is told to ask billing; nothing changes", async () => {
+  const ref = await place(w1, t8, [{ id: tikka, qty: 1 }]);
+  await accept(ref);
+  await kitchenTo(ref, "PREPARING");
+  const r = await call("waiter", "cancelOrder", w1, { ref, reason: "late" });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error.message, /billing/i);
+  assert.equal((await orderRow(ref)).status, "ACCEPTED");
+  assert.equal((await ticketOf(ref)).status, "PREPARING");
+  assert.equal((await openSession(t8))[0].items.length, 1);
+});
+
+test("#10: a waiter cancel racing Start cooking (10 rounds): exactly one wins, no deadlock, no 500", async () => {
+  for (let i = 0; i < 10; i++) {
+    const tbl = await seedTable(pool, `K${i}`);
+    const ref = await place(w1, tbl, [{ id: tikka, qty: 1 }]);
+    await accept(ref);
+    const kt = (await ticketOf(ref)).id;
+    const [c, k] = await Promise.all([
+      call("waiter", "cancelOrder", w1, { ref, reason: "race" }),
+      call("kitchen", "setKitchenTicketStatus", cook, { id: kt, status: "PREPARING" }),
+    ]);
+    const o = await orderRow(ref);
+    const t = await ticketOf(ref);
+    const lines = (await openSession(tbl))[0]?.items.length ?? 0;
+    if (o.status === "CANCELLED") {
+      assert.deepEqual([c.status, t.status, lines], [200, "CANCELLED", 0], `round ${i}`);
+      assert.ok([200, 409].includes(k.status), `round ${i}: kitchen ${k.status}`);
+    } else {
+      assert.deepEqual([k.status, c.status, t.status, lines], [200, 409, "PREPARING", 1], `round ${i}`);
+    }
+  }
 });

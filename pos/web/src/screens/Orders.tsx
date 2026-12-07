@@ -21,7 +21,7 @@ import { money, dateTime, titleCase, todayKey } from "../lib/format";
 import { Card, EmptyState, ErrorNote, Input, Pill, Segmented, Sheet, Spinner, Button, Field } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";
 import type { Bill, OrderSummary } from "../lib/types";
-import { billToReceipt } from "../lib/receipts";
+import { billToReceipt, printWhenReady } from "../lib/receipts";
 import "./Orders.css";
 
 /** Every print from history is a copy of a bill already handed over. */
@@ -186,7 +186,7 @@ export function OrdersScreen() {
               onClick={() => {
                 if (!detail.data) return;
                 setToPrint([toReceipt(detail.data)]);
-                requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
+                void printWhenReady();
               }}
             >
               Print receipt
@@ -230,6 +230,12 @@ export function OrdersScreen() {
                 <>
                   <dt>Tax</dt>
                   <dd className="num">{money(detail.data.tax)}</dd>
+                </>
+              )}
+              {!!detail.data.round_off && (
+                <>
+                  <dt>Round off</dt>
+                  <dd className="num">{detail.data.round_off > 0 ? "+" : "−"}{money(Math.abs(detail.data.round_off))}</dd>
                 </>
               )}
               <dt className="is-total">Total</dt>
@@ -299,7 +305,7 @@ export function OrdersScreen() {
         </Field>
       </Sheet>
 
-      <PrintArea receipts={toPrint} gstin={import.meta.env.VITE_RESTAURANT_GSTIN} />
+      <PrintArea receipts={toPrint} />
     </div>
   );
 }

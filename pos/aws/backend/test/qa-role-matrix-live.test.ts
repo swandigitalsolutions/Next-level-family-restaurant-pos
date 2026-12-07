@@ -35,6 +35,7 @@ const TILLS_AND_CAFE: Role[] = ["admin", "manager", "billing", "cafe_billing"];
 const KITCHEN: Role[] = ["admin", "manager", "kitchen"];
 const AUDIT: Role[] = ["admin", "owner"];
 const DASHBOARD: Role[] = ["admin", "manager", "owner", "billing"];
+const REPORTS: Role[] = ["admin", "manager", "owner"];
 const MENU_READERS: Role[] = ["admin", "manager", "billing", "cafe_billing", "kitchen"];
 
 // [module, action, body, roles allowed]
@@ -88,14 +89,18 @@ const MATRIX: Array<[string, string, unknown, Role[]]> = [
   ["queries", "qrAdminOrders", {}, OPS],
   ["queries", "qrPulse", {}, OPS],
 
-  ["staffAdmin", "listStaff", {}, ADMIN],
+  ["staffAdmin", "listStaff", {}, ["admin", "owner"]],
   ["staffAdmin", "createStaff", {}, ADMIN],
   ["staffAdmin", "updateStaff", {}, ADMIN],
   ["staffAdmin", "deactivateStaff", {}, ADMIN],
 
+  ["reports", "gstReport", {}, REPORTS],
+  ["reports", "dayEnd", {}, REPORTS],
+
   ["tablesAdmin", "createTable", {}, MANAGE],
   ["tablesAdmin", "updateTable", {}, MANAGE],
   ["tablesAdmin", "regenerateQrToken", {}, MANAGE],
+  ["tablesAdmin", "deleteTable", {}, MANAGE],
 
   ["websiteOrdersAdmin", "setWebsiteOrderStatus", {}, OPS],
   ["websiteOrdersAdmin", "addItemsToWebsiteOrder", {}, OPS],
@@ -183,9 +188,10 @@ test("QA-R3 the CSV export is for admin and manager only; the owner, tills and k
 });
 
 test("QA-R4 the owner is strictly read-only: no write action anywhere answers anything but 403", async () => {
+  const reads = ["dashboard.getRollingStats", "staffAdmin.listStaff", "reports.gstReport", "reports.dayEnd"];
   const writes = MATRIX.filter(([module, action]) =>
     module !== "queries" || action === "saveTableSession",
-  ).filter(([module, action]) => !(module === "dashboard" && action === "getRollingStats"));
+  ).filter(([module, action]) => !reads.includes(`${module}.${action}`));
   for (const [module, action, body] of writes) {
     const res = await call(tokens.owner, module, action, body);
     await res.arrayBuffer();

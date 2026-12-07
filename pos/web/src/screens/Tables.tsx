@@ -10,23 +10,28 @@
  * with the internet down, so fetching code images from a public QR service
  * was never an option.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable } from "../lib/api";
+import { useTableSync } from "../lib/useTableSync";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, Sheet, Spinner, Toast, Pill } from "../components/ui";
 import { QrCode } from "../components/QrCode";
+import { byTableNo, money } from "../lib/format";
 import type { QrAdminTable } from "../lib/types";
 import "./Tables.css";
 
 export function TablesScreen() {
   const { data, error, initial, reload } = useQuery<QrAdminTable[]>("queries", "qrAdminTables");
   const action = useAction();
+  useTableSync(reload);
   const [editing, setEditing] = useState<{ id?: string; table_no: string; seats: string } | null>(null);
   const [showQr, setShowQr] = useState<QrAdminTable | null>(null);
   const [printAll, setPrintAll] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<QrAdminTable | null>(null);
+  const [renewing, setRenewing] = useState<QrAdminTable | null>(null);
 
-  const tables = data ?? [];
+  const tables = useMemo(() => [...(data ?? [])].sort(byTableNo), [data]); // #22: T2 before T10
 
   function flash(message: string) {
     setToast(message);
@@ -37,9 +42,14 @@ export function TablesScreen() {
     return `${location.origin}/menu/${token}`;
   }
 
+  /* #15 / #25: the server's limits, said inline (0 seats used to be saved as 4). */
+  const nameError = editing && editing.table_no.trim().length > 16 ? "16 characters at most." : undefined;
+  const seatsNum = Number(editing?.seats);
+  const seatsError = editing && !(Number.isInteger(seatsNum) && seatsNum >= 1 && seatsNum <= 50) ? "Seats must be a whole number from 1 to 50." : undefined;
+
   async function save() {
     if (!editing) return;
-    const payload = { id: editing.id, table_no: editing.table_no.trim(), seats: Number(editing.seats) || 4 };
+    const payload = { id: editing.id, table_no: editing.table_no.trim(), seats: seatsNum };
     const out = await action.run(() =>
       editing.id ? callable("tablesAdmin", "updateTable", payload) : callable("tablesAdmin", "createTable", payload),
     );
@@ -50,16 +60,26 @@ export function TablesScreen() {
     }
   }
 
+  /** #24: asked first in a sheet (renewing), then run from there. */
   async function regenerate(table: QrAdminTable) {
-    const ok = confirm(
-      `Make a new QR code for table ${table.table_no}?\n\nThe code currently printed and sitting on that table will STOP WORKING immediately. You will need to print and place the new one.`,
-    );
-    if (!ok) return;
     // Only on success: a false "new code" toast sends someone off to reprint a
     // card for a token that never changed.
     const out = await action.run(() => callable("tablesAdmin", "regenerateQrToken", { id: table.id }));
+    setRenewing(null);
     if (out) flash(`New code for table ${table.table_no} — print it before service`);
     reload();
+  }
+
+  /** Delete table: the server deletes one never used and archives one with
+   * history (hidden everywhere, its QR stops working, history kept). */
+  async function remove() {
+    if (!deleting) return;
+    const out = await action.run(() => callable("tablesAdmin", "deleteTable", { id: deleting.id }));
+    if (out) {
+      flash(`Table ${deleting.table_no} removed`);
+      setDeleting(null);
+      reload();
+    }
   }
 
   return (
@@ -78,7 +98,7 @@ export function TablesScreen() {
         </Button>
       </div>
 
-      {action.error && <ErrorNote message={action.error} />}
+      {action.error && !deleting && <ErrorNote message={action.error} />}
       {error && <ErrorNote message={error} onRetry={reload} />}
 
       {initial ? (
@@ -91,16 +111,20 @@ export function TablesScreen() {
             <Card key={t.id} className="tbl-card">
               <div className="tbl-card-top">
                 <strong>Table {t.table_no}</strong>
-                {t.new_orders > 0 && <Pill tone="new">{t.new_orders} new</Pill>}
-                {t.open_orders > 0 && t.new_orders === 0 && <Pill tone="working">{t.open_orders} open</Pill>}
+                {/* #23: free, or its running bill; and any order still waiting to be accepted. */}
+                <Pill tone={t.bill == null ? "done" : "working"}>{t.bill == null ? "Free" : `Occupied ${money(t.bill)}`}</Pill>
+                {t.new_orders > 0 && <Pill tone="new">{`${t.new_orders} order${t.new_orders > 1 ? "s" : ""} pending`}</Pill>}
               </div>
               <span className="tbl-seats">{t.seats} seats</span>
 
               <div className="tbl-card-actions">
                 <Button onClick={() => setShowQr(t)}>Show QR</Button>
                 <Button onClick={() => setEditing({ id: t.id, table_no: t.table_no, seats: String(t.seats) })}>Edit</Button>
-                <Button variant="danger" onClick={() => regenerate(t)} disabled={action.busy}>
+                <Button variant="danger" onClick={() => setRenewing(t)} disabled={action.busy}>
                   New code
+                </Button>
+                <Button variant="danger" onClick={() => setDeleting(t)} disabled={action.busy} aria-label={`Delete table ${t.table_no}`}>
+                  Delete
                 </Button>
               </div>
             </Card>
@@ -115,7 +139,7 @@ export function TablesScreen() {
         footer={
           <>
             <Button onClick={() => setEditing(null)}>Cancel</Button>
-            <Button variant="primary" onClick={save} disabled={action.busy || !editing?.table_no.trim()}>
+            <Button variant="primary" onClick={save} disabled={action.busy || !editing?.table_no.trim() || !!nameError || !!seatsError}>
               Save
             </Button>
           </>
@@ -123,14 +147,46 @@ export function TablesScreen() {
       >
         {editing && (
           <>
-            <Field label="Table number or name">
+            <Field label="Table number or name" error={nameError}>
               <Input value={editing.table_no} onChange={(e) => setEditing({ ...editing, table_no: e.target.value })} />
             </Field>
-            <Field label="Seats">
+            <Field label="Seats" error={seatsError}>
               <Input value={editing.seats} onChange={(e) => setEditing({ ...editing, seats: e.target.value })} inputMode="numeric" />
             </Field>
           </>
         )}
+      </Sheet>
+
+      <Sheet
+        open={renewing !== null}
+        onClose={() => setRenewing(null)}
+        title={`New QR code for table ${renewing?.table_no ?? ""}?`}
+        footer={
+          <>
+            <Button onClick={() => setRenewing(null)}>Cancel</Button>
+            <Button variant="danger" onClick={() => renewing && regenerate(renewing)} disabled={action.busy}>Generate new code</Button>
+          </>
+        }
+      >
+        <p>The printed QR on this table will stop working. Generate a new code?</p>
+      </Sheet>
+
+      <Sheet
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        title={`Delete table ${deleting?.table_no ?? ""}?`}
+        subtitle="It leaves the tills, the waiter tablets and this list, and its QR code stops working."
+        footer={
+          <>
+            <Button onClick={() => setDeleting(null)}>Keep it</Button>
+            <Button variant="danger" onClick={remove} disabled={action.busy}>
+              {action.busy ? "Deleting…" : "Delete table"}
+            </Button>
+          </>
+        }
+      >
+        <p>Its past bills and orders stay in the history. A table with an open bill or a pending order cannot be deleted.</p>
+        {action.error && <ErrorNote message={action.error} />}
       </Sheet>
 
       {/* one printable card */}

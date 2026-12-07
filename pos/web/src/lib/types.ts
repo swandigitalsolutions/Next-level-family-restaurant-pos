@@ -44,6 +44,8 @@ export interface TableRow {
   tax: number;
   grand_total: number;
   item_count: number;
+  /** R1-18: orders on this table waiting to be accepted. */
+  pending?: number;
 }
 
 export interface SessionLine {
@@ -75,6 +77,8 @@ export interface TableSession {
   subtotal: number;
   tax: number;
   grand_total: number;
+  /** Server version of the bill (migration 017); a save must name it. */
+  version?: number;
 }
 
 export interface BillLine {
@@ -97,12 +101,17 @@ export interface Bill {
   subtotal: number;
   discount: number;
   tax: number;
+  /** Rounds the payable to whole rupees (migration 014); 0 on older bills. */
+  round_off: number;
   grand_total: number;
   payment_method: string;
   status: string;
   created_at: string | null;
   website_order_no: string | null;
   items: BillLine[];
+  /** Only from getBill, for the tax invoice: the table it was settled from, and who billed it. */
+  table_no?: string | null;
+  cashier?: string | null;
   /** Set when the bill has been cancelled. The bill still exists and is still
       shown — it simply no longer counts towards takings. See billing.voidBill
       and db/migrations/004_bill_voids.sql. */
@@ -152,6 +161,8 @@ export interface QrOrder {
   pushed_to_bill: number;
   table_session_id: string | null;
   created_at: string | null;
+  /** Last change; for a served order, when it was served. */
+  updated_at?: string | null;
   items: SessionLine[];
   /** FEAT-W: who placed it. Optional so an older server still renders. */
   origin?: "guest" | "waiter";
@@ -196,9 +207,11 @@ export type TicketStatus = "QUEUED" | "PREPARING" | "READY" | "DONE" | "CANCELLE
 
 export interface KitchenTicket {
   id: string;
-  source: "qr" | "website";
+  source: "qr" | "website" | "counter";
   source_id: string;
   ref: string;
+  /** The day's KOT number, "K-0042" (#39); null on tickets from before it existed. */
+  kot_no?: string | null;
   table_label: string | null;
   customer_name: string;
   items: Array<{ name: string; kind: string; qty: number; note: string }>;
@@ -262,6 +275,8 @@ export interface QrAdminTable {
   open_orders: number;
   new_orders: number;
   menu_url: string;
+  /** The open bill's running total; null when the table is free (#23). */
+  bill: number | null;
 }
 
 /* ── waiter tablet (FEAT-W) ─────────────────────────────────────────────── */
@@ -314,4 +329,23 @@ export interface WaiterActivity {
   to: string;
   waiters: Array<{ uid: string; username: string; full_name: string; orders: number; accepted: number; rejected: number; cancelled: number; pending: number }>;
   entries: Array<{ id: number; actor_username: string | null; action: string; entity_id: string | null; details: Record<string, unknown> | null; created_at: string }>;
+}
+
+/** reports.gstReport: taxable value and tax per GST rate over a date range. */
+export interface GstReport {
+  from: string;
+  to: string;
+  bills: number;
+  /** FOOD_CAFE rows carry CGST/SGST halves; ALCOHOL rows one tax figure (cgst/sgst null). */
+  rows: Array<{ group: "FOOD_CAFE" | "ALCOHOL"; rate: number; taxable: number; cgst: number | null; sgst: number | null; tax: number }>;
+  totals: { taxable: number; cgst: number; sgst: number; tax: number };
+}
+
+/** reports.dayEnd: the Z report for one restaurant day. */
+export interface DayEndReport {
+  date: string;
+  totals: { bills: number; gross: number; discount: number; tax: number; round_off: number; net: number };
+  by_payment: Array<{ key: string; bills: number; net: number }>;
+  by_type: Array<{ key: string; bills: number; net: number }>;
+  voided: { count: number; amount: number; bills: Array<{ bill_no: string; type: string; grand_total: number; reason: string; voided_by: string | null; voided_at: string }> };
 }

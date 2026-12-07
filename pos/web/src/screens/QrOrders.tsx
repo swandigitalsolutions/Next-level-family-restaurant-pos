@@ -12,7 +12,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useQuery, useTicker, useAction } from "../lib/useQuery";
 import { useRealtime } from "../lib/session";
 import { callable } from "../lib/api";
-import { elapsed, minutesSince, money } from "../lib/format";
+import { elapsed, minutesSince, money, time } from "../lib/format";
 import { useAlarm } from "../alarm/useAlarm";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, Pill, Segmented, Sheet, Spinner, Toast, type PillTone } from "../components/ui";
 import { reasonError, cleanNote, MAX_REASON } from "../lib/waiterCart";
@@ -60,6 +60,10 @@ function shownStatus(order: QrOrder): QrStatus {
   return order.effective_status ?? order.status;
 }
 
+/** Still being worked on: the timer runs and the All view lists it. Served
+ * and closed orders are done and kept under their own filters only. */
+const isLive = (o: QrOrder) => ["NEW", "ACCEPTED", "PREPARING", "READY"].includes(shownStatus(o));
+
 export function QrOrdersScreen() {
   const [filter, setFilter] = useState<Filter>("ALL");
   const [source, setSource] = useState<Source>("all");
@@ -83,7 +87,7 @@ export function QrOrdersScreen() {
     const out: Record<string, number> = { ALL: 0, CLOSED: 0 };
     for (const o of orders) {
       if (isClosed(o)) { out.CLOSED += 1; continue; }
-      out.ALL += 1;
+      if (isLive(o)) out.ALL += 1;
       out[shownStatus(o)] = (out[shownStatus(o)] ?? 0) + 1;
     }
     return out;
@@ -91,7 +95,7 @@ export function QrOrdersScreen() {
 
   const visible = filter === "CLOSED"
     ? orders.filter(isClosed)
-    : orders.filter((o) => !isClosed(o) && (filter === "ALL" || shownStatus(o) === filter));
+    : orders.filter((o) => !isClosed(o) && (filter === "ALL" ? isLive(o) : shownStatus(o) === filter));
 
   function flash(message: string) {
     setToast(message);
@@ -158,9 +162,9 @@ export function QrOrdersScreen() {
         value={source}
         onChange={setSource}
         options={[
-          { value: "all", label: "All orders", count: allOrders.filter((o) => !isClosed(o)).length },
-          { value: "waiter", label: "Waiter orders", count: allOrders.filter((o) => isWaiter(o) && !isClosed(o)).length },
-          { value: "guest", label: "Guest QR", count: allOrders.filter((o) => !isWaiter(o) && !isClosed(o)).length },
+          { value: "all", label: "All orders", count: allOrders.filter(isLive).length },
+          { value: "waiter", label: "Waiter orders", count: allOrders.filter((o) => isWaiter(o) && isLive(o)).length },
+          { value: "guest", label: "Guest QR", count: allOrders.filter((o) => !isWaiter(o) && isLive(o)).length },
         ]}
       />
 
@@ -184,7 +188,7 @@ export function QrOrdersScreen() {
       ) : (
         <div className="board-grid">
           {visible.map((order) => {
-            const mins = minutesSince(order.created_at, now);
+            const mins = isLive(order) ? minutesSince(order.created_at, now) : 0;
             const accepted = order.kitchen_ticket_id !== null || justAccepted.has(order.public_ref);
             return (
               <Card
@@ -198,7 +202,11 @@ export function QrOrdersScreen() {
                   </div>
                   <div className="board-card-meta">
                     <Pill tone={TONE[shownStatus(order)]}>{shownStatus(order)}</Pill>
-                    <span className="board-age num">{elapsed(order.created_at, now)}</span>
+                    {isLive(order) ? (
+                      <span className="board-age num">{elapsed(order.created_at, now)}</span>
+                    ) : shownStatus(order) === "SERVED" ? (
+                      <span className="board-age">Served {time(order.updated_at)}</span>
+                    ) : null}
                   </div>
                 </div>
 
@@ -225,7 +233,7 @@ export function QrOrdersScreen() {
                 {order.status === "REJECTED" && order.reject_reason && <p className="board-flag">Rejected: {order.reject_reason}</p>}
 
                 <div className="board-total">
-                  <span>Total</span>
+                  <span>Total{order.items.some((l) => l.item_kind !== "alcohol") && <small> + GST at billing</small>}</span>
                   <strong className="num">{money(order.grand_total)}</strong>
                 </div>
 

@@ -19,6 +19,7 @@
  * subscribed, so an order is either in the read or arrives as a live event.
  */
 import { alarmEngine, type AlarmChannel } from "../alarm/soundEngine";
+import { AUTH_LOST_EVENT } from "./api";
 import { alarmKey, fetchPendingOrders, type PendingFetcher, type ServerChannel } from "./pendingOrders";
 
 export type { ServerChannel } from "./pendingOrders";
@@ -258,6 +259,8 @@ export class RealtimeClient {
       // hammer the server with a token that will never work again.
       if (this.closedByUs || ev.code === 4401 || ev.code === 4403) {
         this.setState("offline");
+        // #45: deactivated or moved to another role: off this screen now, as on a 401.
+        if (!this.closedByUs) window.dispatchEvent(new Event(AUTH_LOST_EVENT));
         return;
       }
       this.scheduleReconnect();
