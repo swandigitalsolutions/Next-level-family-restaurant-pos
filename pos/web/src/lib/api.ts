@@ -23,6 +23,11 @@ export interface SessionUser {
   username: string;
   full_name: string;
   role: "admin" | "manager" | "owner" | "billing" | "kitchen" | "cafe_billing";
+  /** The live feeds the server gives this role (wsHub CHANNELS_BY_ROLE, #79). */
+  channels?: string[];
+  /** The feeds that may ring (wsHub alarmsForRole, #75/B9); the bell follows these. */
+  alarms?: string[];
+  has_bar?: boolean; // M6
 }
 
 export class ApiError extends Error {

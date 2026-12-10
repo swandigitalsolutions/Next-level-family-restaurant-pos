@@ -1,33 +1,42 @@
 /**
  * Reports: the GST report over a date range and the day-end (Z) report for
  * one day. Admin, manager and owner; read-only (the server checks the role,
- * reports.ts). The Z report prints on the 80mm roll like a bill.
+ * reports.ts). The Z report prints on the 80mm roll like a bill. The owner
+ * also gets the month: totals, GST, day by day, top items, every bill, and
+ * its PDF (closed months are saved on the server, never deleted).
  */
 import { useState } from "react";
-import { useQuery } from "../lib/useQuery";
-import { saveFile } from "../lib/api";
-import { invoiceDate, money, todayKey } from "../lib/format";
+import { useAction, useQuery } from "../lib/useQuery";
+import { callable, saveFile } from "../lib/api";
+import { useSession } from "../lib/session";
+import { dateTime, dayLabel, invoiceDate, money, monthLabel, todayKey, TYPE_LABEL, plural } from "../lib/format";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, Segmented, Spinner } from "../components/ui";
 import { PrintArea } from "../components/Receipt";
 import { printWhenReady } from "../lib/receipts";
-import type { DayEndReport, GstReport } from "../lib/types";
+import type { DayEndReport, GstReport, MonthlyArchives, MonthReport } from "../lib/types";
 import "./Boards.css";
 import "./WaiterActivity.css";
+import "./Reports.css";
 
 const GROUP_LABEL = { FOOD_CAFE: "Food & cafe", ALCOHOL: "Bar" } as const;
-const TYPE_LABEL: Record<string, string> = { FOOD: "Food", ALCOHOL: "Bar", CAFE: "Cafe" };
+const SOURCE_LABEL: Record<string, string> = { counter: "Counter", cafe: "Cafe", website: "Website", table: "Table" };
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 
 export function ReportsScreen() {
-  const [tab, setTab] = useState<"gst" | "day">("gst");
+  const owner = useSession().role === "owner";
+  const [tab, setTab] = useState<"gst" | "day" | "month">("gst");
   return (
     <div className="board">
       <header className="board-head">
         <h1>Reports</h1>
         <p>GST for your returns, and the day-end (Z) report. Cancelled bills are not counted as sales.</p>
       </header>
-      <Segmented options={[{ value: "gst", label: "GST report" }, { value: "day", label: "Day-end (Z)" }]} value={tab} onChange={setTab} />
-      {tab === "gst" ? <GstTab /> : <DayEndTab />}
+      <Segmented
+        options={[{ value: "gst", label: "GST report" }, { value: "day", label: "Day-end (Z)" }, ...(owner ? [{ value: "month" as const, label: "Month" }] : [])]}
+        value={tab}
+        onChange={setTab}
+      />
+      {tab === "gst" ? <GstTab /> : tab === "day" ? <DayEndTab /> : <MonthTab />}
     </div>
   );
 }
@@ -63,46 +72,10 @@ function GstTab() {
       {!valid || error ? null : initial || (loading && !data) ? (
         <Spinner label="Loading the GST report" />
       ) : !data || data.rows.length === 0 ? (
-        <EmptyState icon="🧾" title="No bills in this period" hint="Settled bills show up here by GST rate." />
+        <EmptyState title="No bills in this period" hint="Settled bills show up here by GST rate." />
       ) : (
         <>
-          <Card className="wact-card">
-            <div className="wact-scroll">
-              <table className="wact-table">
-                <caption className="sr-only">GST by rate, {data.from} to {data.to}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Bills</th>
-                    <th scope="col" className="num">GST rate</th>
-                    <th scope="col" className="num">Taxable value</th>
-                    <th scope="col" className="num">CGST</th>
-                    <th scope="col" className="num">SGST</th>
-                    <th scope="col" className="num">Total tax</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.rows.map((r) => (
-                    <tr key={`${r.group}-${r.rate}`}>
-                      <th scope="row">{GROUP_LABEL[r.group]}</th>
-                      <td className="num">{r.rate}%</td>
-                      <td className="num">{money(r.taxable)}</td>
-                      <td className="num">{r.cgst === null ? "—" : money(r.cgst)}</td>
-                      <td className="num">{r.sgst === null ? "—" : money(r.sgst)}</td>
-                      <td className="num">{money(r.tax)}</td>
-                    </tr>
-                  ))}
-                  <tr>
-                    <th scope="row">Total ({data.bills} bills)</th>
-                    <td />
-                    <td className="num"><strong>{money(data.totals.taxable)}</strong></td>
-                    <td className="num"><strong>{money(data.totals.cgst)}</strong></td>
-                    <td className="num"><strong>{money(data.totals.sgst)}</strong></td>
-                    <td className="num"><strong>{money(data.totals.tax)}</strong></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </Card>
+          <GstTable caption={`GST by rate, ${data.from} to ${data.to}`} rows={data.rows} total={{ label: `Total (${plural(data.bills, "bill")})`, ...data.totals }} />
           <Button onClick={() => downloadCsv(data)}>Download CSV</Button>
         </>
       )}
@@ -126,7 +99,7 @@ function DayEndTab() {
       {error || !date ? null : initial || (loading && !data) || !data ? (
         <Spinner label="Loading the day-end report" />
       ) : data.totals.bills === 0 && data.voided.count === 0 ? (
-        <EmptyState icon="🧾" title="No bills on this day" />
+        <EmptyState title="No bills on this day" />
       ) : (
         <>
           <Card className="wact-card">
@@ -175,7 +148,7 @@ function DayEndTab() {
   );
 }
 
-function summaryRows(d: DayEndReport): Array<[string, string]> {
+function summaryRows(d: Pick<DayEndReport, "totals">): Array<[string, string]> {
   return [
     ["Bills", String(d.totals.bills)],
     ["Gross sales", money(d.totals.gross)],
@@ -212,5 +185,155 @@ function ZSlip({ data }: { data: DayEndReport }) {
         {data.voided.bills.map((v) => row(v.bill_no, money(v.grand_total)))}
       </div>
     </div>
+  );
+}
+
+function GstTable({ caption, rows, total }: { caption: string; rows: GstReport["rows"]; total?: GstReport["totals"] & { label: string } }) {
+  return (
+    <Card className="wact-card">
+      <div className="wact-scroll">
+        <table className="wact-table gst-table">
+          <caption className="sr-only">{caption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Type</th>
+              <th scope="col" className="num">GST rate</th>
+              <th scope="col" className="num">Taxable value</th>
+              <th scope="col" className="num">CGST</th>
+              <th scope="col" className="num">SGST</th>
+              <th scope="col" className="num">Total tax</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.group}-${r.rate}`}>
+                <th scope="row">{GROUP_LABEL[r.group]}</th>
+                <td className="num" data-label="GST rate">{r.rate}%</td>
+                <td className="num" data-label="Taxable value">{money(r.taxable)}</td>
+                <td className="num" data-label="CGST">{r.cgst === null ? "—" : money(r.cgst)}</td>
+                <td className="num" data-label="SGST">{r.sgst === null ? "—" : money(r.sgst)}</td>
+                <td className="num" data-label="Total tax">{money(r.tax)}</td>
+              </tr>
+            ))}
+            {total && (
+              <tr>
+                <th scope="row">{total.label}</th>
+                <td className="gst-empty" />
+                <td className="num" data-label="Taxable value"><strong>{money(total.taxable)}</strong></td>
+                <td className="num" data-label="CGST"><strong>{money(total.cgst)}</strong></td>
+                <td className="num" data-label="SGST"><strong>{money(total.sgst)}</strong></td>
+                <td className="num" data-label="Total tax"><strong>{money(total.tax)}</strong></td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+/** A simple table: a caption, column heads (the first is the row head), rows. */
+function Table({ caption, head, rows }: { caption: string; head: string[]; rows: string[][] }) {
+  return (
+    <Card className="wact-card">
+      <div className="wact-scroll">
+        <table className="wact-table" aria-label={caption}>
+          <thead>
+            <tr>{head.map((h, i) => <th scope="col" key={h} className={i ? "num" : undefined}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map(([first, ...rest]) => (
+              <tr key={first}>
+                <th scope="row">{first}</th>
+                {rest.map((v, i) => <td className="num" key={i}>{v}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function MonthTab() {
+  const thisMonth = todayKey().slice(0, 7);
+  const [month, setMonth] = useState(thisMonth);
+  const [allBills, setAllBills] = useState(false);
+  const valid = /^\d{4}-\d{2}$/.test(month) && month <= thisMonth;
+  const { data, error, initial, loading, reload } = useQuery<MonthReport>("reports", "monthReport", { month }, { enabled: valid });
+  const archives = useQuery<MonthlyArchives>("reports", "monthlyArchives");
+  const pdf = useAction();
+  const [pdfMonth, setPdfMonth] = useState("");
+  const storage = archives.data?.storage;
+
+  async function download(m: string) {
+    setPdfMonth(m);
+    const r = await pdf.run(() => callable<{ filename: string; pdf_base64: string }>("reports", "monthReportPdf", { month: m }));
+    if (r) saveFile(new Blob([Uint8Array.from(atob(r.pdf_base64), (c) => c.charCodeAt(0))], { type: "application/pdf" }), r.filename);
+  }
+
+  return (
+    <>
+      {storage?.warn && (
+        <ErrorNote message={`The database is at ${storage.used_mb} MB of ${storage.limit_mb} MB. Saved reports are never deleted, so ask for more space soon.`} />
+      )}
+      <div className="wact-range">
+        <Field label="Month" error={valid ? undefined : "Pick this month or an earlier one."}>
+          <Input type="month" value={month} max={thisMonth} onChange={(e) => { setMonth(e.target.value); setAllBills(false); }} />
+        </Field>
+      </div>
+
+      {error && <ErrorNote message={error} onRetry={reload} />}
+      {pdf.error && <ErrorNote message={pdf.error} />}
+      {!valid || error ? null : initial || (loading && !data) || !data ? (
+        <Spinner label="Loading the month" />
+      ) : data.totals.bills === 0 ? (
+        <EmptyState title="No bills in this month" hint="Settled bills show up here." />
+      ) : (
+        <>
+          <Table
+            caption={`Month totals, ${data.month}`}
+            head={["Month", "Amount"]}
+            rows={[
+              ...summaryRows(data),
+              ["CGST", money(data.totals.cgst)],
+              ["SGST", money(data.totals.sgst)],
+              ...data.by_payment.map((r) => [`Paid by ${r.key} (${r.bills})`, money(r.net)]),
+            ]}
+          />
+          <GstTable caption={`GST by rate, ${data.month}`} rows={data.gst} />
+          <Table caption="Day by day" head={["Day", "Bills", "Tax", "Net sales"]} rows={data.by_day.map((d) => [dayLabel(d.date), String(d.bills), money(d.tax), money(d.net)])} />
+          <Table caption="Top items" head={["Item", "Qty", "Amount"]} rows={data.top_items.map((t) => [t.name, String(t.qty), money(t.amount)])} />
+          {allBills ? (
+            <Table
+              caption={data.bills_capped ? `All bills (the first ${data.bills.length.toLocaleString("en-IN")} only)` : "All bills"}
+              head={["Bill", "Time", "Where", "Paid by", "Amount"]}
+              rows={data.bills.map((b) => [b.bill_no, dateTime(b.created_at), b.table_no ? `Table ${b.table_no}` : SOURCE_LABEL[b.source] ?? b.source, b.payment_method ?? "—", money(b.grand_total)])}
+            />
+          ) : (
+            <Button onClick={() => setAllBills(true)}>{data.bills_capped ? "Show the first" : "Show all"} {plural(data.bills.length, "bill")}</Button>
+          )}
+          <Button variant="primary" disabled={pdf.busy} onClick={() => void download(data.month)}>
+            {pdf.busy && pdfMonth === data.month ? "Preparing the PDF…" : "Download PDF"}
+          </Button>
+        </>
+      )}
+
+      {archives.data && archives.data.months.length > 0 && (
+        <section aria-label="Saved month reports">
+          <h2 className="rep-saved-title">Saved month reports</h2>
+          <ul className="rep-saved">
+            {archives.data.months.map((m) => (
+              <li key={m.month}>
+                <span>{monthLabel(m.month)}</span>
+                <Button disabled={pdf.busy} aria-label={`Download ${monthLabel(m.month)}`} onClick={() => void download(m.month)}>
+                  {pdf.busy && pdfMonth === m.month ? "Preparing…" : "Download PDF"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
   );
 }

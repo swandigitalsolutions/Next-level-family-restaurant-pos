@@ -204,6 +204,10 @@
   padding: 20px 18px 12px;
   border-bottom: 1px solid var(--border-soft);
 }
+.ui-sheet-head > div {
+  flex: 1;
+  min-width: 0;
+}
 .ui-sheet-head h2 {
   font-size: 1.2rem;
 }
@@ -243,10 +247,14 @@
   border-top: 1px solid var(--border-soft);
   background: var(--surface-dim);
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
+/* V12: a label stays on one line; when the row is too narrow the last
+   button (the primary) takes a full row of its own. */
 .ui-sheet-foot .ui-btn {
-  flex: 1;
+  flex: 1 1 auto;
+  white-space: nowrap;
 }
 
 /* fields */
@@ -390,10 +398,6 @@ textarea.ui-input {
   text-align: center;
   color: var(--text-soft);
 }
-.ui-empty-icon {
-  font-size: 2rem;
-  opacity: 0.55;
-}
 .ui-empty strong {
   font-family: var(--font-display);
   font-size: 1.05rem;
@@ -480,6 +484,23 @@ textarea.ui-input {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+/* A category row (owner bug: 27 wrapped chips filled the till): one row
+   that scrolls by itself, faded at the end so more is plainly there. */
+.ui-seg.is-scroll {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+}
+.ui-seg.is-scroll::-webkit-scrollbar { display: none; }
+/* A mouse cannot swipe: it gets a thin scrollbar to drag. */
+@media (pointer: fine) {
+  .ui-seg.is-scroll { scrollbar-width: thin; }
+  .ui-seg.is-scroll::-webkit-scrollbar { display: block; height: 6px; }
 }
 .ui-seg button {
   flex: none;

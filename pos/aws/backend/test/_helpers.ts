@@ -38,7 +38,7 @@ export async function resetDb(): Promise<void> {
   const pool = await resetPool();
   await pool.query(`
     TRUNCATE bills, kitchen_tickets, qr_orders, website_orders, website_order_idempotency, website_payments,
-      table_sessions, restaurant_tables, catalog, categories, audit_log, auth_throttle, users, user_credentials, stats_day_cache
+      table_sessions, restaurant_tables, catalog, categories, audit_log, auth_throttle, users, user_credentials, stats_day_cache, monthly_reports
     RESTART IDENTITY CASCADE`);
   await pool.query(`UPDATE counters SET value = 0`);
 }

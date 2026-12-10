@@ -1,9 +1,10 @@
-/**
+﻿/**
  * The sound manager's UI. What matters: every tone can be picked and
  * previewed, each channel keeps its own choice, and muting is never silent
  * about itself.
  */
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
+import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SoundManager, AlarmBar } from "./SoundManager";
@@ -24,9 +25,22 @@ afterEach(() => {
 
 function open() {
   const onClose = vi.fn();
-  render(<SoundManager open onClose={onClose} />);
+  render(<SoundManager open onClose={onClose} channels={["qr", "kitchen"]} />);
   return { onClose };
 }
+
+// #79: a tab per feed this role hears (from the server), never Website while it is off (#74).
+test("a kitchen-only device gets only the Kitchen tab", () => {
+  render(<SoundManager open onClose={vi.fn()} channels={["kitchen"]} />);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Kitchen — new ticket"]);
+});
+
+// #74: no Website orders tab while that feature is off.
+test("offers only the order kinds the restaurant takes", () => {
+  open();
+  expect(screen.queryByRole("tab", { name: /website/i })).toBeNull();
+  expect(screen.getByRole("tab", { name: /QR table orders/i })).toBeInTheDocument();
+});
 
 describe("the tone library", () => {
   test("offers every tone, with its name and description", () => {
@@ -63,10 +77,9 @@ describe("the tone library", () => {
 });
 
 describe("per-channel settings", () => {
-  test("offers the three channels and explains each one", async () => {
+  test("offers the channels and explains each one", async () => {
     open();
     expect(screen.getByRole("tab", { name: /qr table orders/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /website orders/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /kitchen/i })).toBeInTheDocument();
     expect(screen.getByText(/a guest at a table scanned the code/i)).toBeInTheDocument();
   });
@@ -76,13 +89,12 @@ describe("per-channel settings", () => {
     open();
 
     await userEvent.click(screen.getByText("Temple Bell"));
-    await userEvent.click(screen.getByRole("tab", { name: /website orders/i }));
+    await userEvent.click(screen.getByRole("tab", { name: /kitchen/i }));
     await userEvent.click(screen.getByText("Classic Beep"));
 
     const settings = alarmEngine.getSettings();
     expect(settings.channels.qr.tone).toBe("temple-bell");
-    expect(settings.channels.website.tone).toBe("classic-beep");
-    expect(settings.channels.kitchen.tone).toBe("kitchen-bell"); // untouched default
+    expect(settings.channels.kitchen.tone).toBe("classic-beep");
   });
 
   test("states the promise the screen exists for", () => {
@@ -179,5 +191,33 @@ describe("the ringing bar", () => {
     alarmEngine.ring("website");
     render(<AlarmBar />);
     expect(await screen.findByText(/2 alerts waiting/i)).toBeInTheDocument();
+  });
+});
+
+/* #61: the dialog says aria-modal, so it behaves like one: focus moves in,
+   Tab stays inside, Escape closes, and focus goes back to the trigger. */
+describe("as a modal dialog", () => {
+  function Harness() {
+    const [isOpen, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>Order sounds</button>
+        <SoundManager open={isOpen} onClose={() => setOpen(false)} channels={["qr"]} />
+      </>
+    );
+  }
+
+  test("focus moves in, stays in, Escape closes, focus returns", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "Order sounds" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Order sounds" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    for (let i = 0; i < 40; i++) await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

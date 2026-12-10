@@ -79,6 +79,11 @@ export const WAITER_ORDERS_PER_MINUTE = 30;
 
 /** Reports (GST, day-end): read-only, so the owner sees them too. */
 export const REPORT_ROLES: Role[] = ["admin", "manager", "owner"];
+
+/** #75: minutes a QR order may wait unaccepted at billing before the manager is called. */
+export const escalateMin = (raw: string | undefined) =>
+  envNumber("ORDER_ESCALATE_MIN", raw, 5, (n) => Number.isInteger(n) && n >= 1 && n <= 120); // #75-a
+export const ORDER_ESCALATE_MIN = escalateMin(process.env.ORDER_ESCALATE_MIN);
 /** Audit log read — admin + owner ONLY (manager is deliberately excluded). */
 export const AUDIT_ROLES: Role[] = ["admin", "owner"];
 /** Dashboard (sales figures) — the roles the web nav shows it to. The kitchen

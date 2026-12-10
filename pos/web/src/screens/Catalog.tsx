@@ -61,6 +61,9 @@ export function CatalogScreen() {
   const categories = useQuery<Category[]>("queries", "listCategories", { kind });
   // include_inactive: dishes switched off stay here so they can be put back on.
   const items = useQuery<CatalogItem[]>("queries", "listCatalogItems", { kind, include_inactive: true });
+  // B8: no category yet: nothing to filter by and nowhere to put an item.
+  const noCats = !!categories.data && categories.data.length === 0;
+  const kindName = kind === "alcohol" ? "bar" : kind;
 
   const visible = useMemo(() => {
     const all = items.data ?? [];
@@ -216,18 +219,19 @@ export function CatalogScreen() {
       />
 
       <div className="cat-tools">
-        <Input placeholder="Search dishes…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search the catalog" />
-        <Button variant="primary" onClick={() => openDraft(emptyDraft(categories.data?.[0]?.id ?? "", kind))}>
+        <Input placeholder={kind === "alcohol" ? "Search drinks…" : "Search dishes…"} value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search the catalog" />
+        <Button variant="primary" disabled={noCats} title={noCats ? `Add a ${kindName} category first` : undefined} onClick={() => openDraft(emptyDraft(categories.data?.[0]?.id ?? "", kind))}>
           + Item
         </Button>
         <Button onClick={() => setCatSheet({ name: "" })}>+ Category</Button>
       </div>
 
-      <Segmented
+      {!noCats && <Segmented
+        scroll
         value={categoryId}
         onChange={setCategoryId}
         options={[{ value: "all" as const, label: "All" }, ...(categories.data ?? []).map((c) => ({ value: c.id, label: c.name }))]}
-      />
+      />}
 
       {action.error && <ErrorNote message={action.error} />}
       {items.error && <ErrorNote message={items.error} onRetry={items.reload} />}
@@ -235,7 +239,8 @@ export function CatalogScreen() {
       {items.initial ? (
         <Spinner label="Loading the catalog" />
       ) : grouped.length === 0 ? (
-        <EmptyState icon="📋" title="Nothing here yet" hint="Add a category, then add items to it." />
+        noCats ? <EmptyState title={`No ${kindName} items`} hint={`Add a ${kindName} category first, then add items.`} />
+          : <EmptyState title="Nothing here yet" hint="Add a category, then add items to it." />
       ) : (
         grouped.map(([categoryName, list]) => (
           <section key={categoryName} className="cat-group">

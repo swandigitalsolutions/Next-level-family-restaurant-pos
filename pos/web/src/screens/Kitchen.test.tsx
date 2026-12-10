@@ -125,8 +125,16 @@ describe("kitchen display", () => {
     renderScreen(<KitchenScreen />);
     for (const [label, cls] of [["Queued", "is-queued"], ["Cooking", "is-preparing"], ["Ready", "is-ready"]]) {
       const badge = await screen.findByText(label, { selector: ".kds-ticket-status" });
-      expect(badge.closest(".kds-ticket")).toHaveClass(cls);
+      expect(badge.closest(".kds-ticket-wrap")).toHaveClass(cls);
     }
+  });
+
+  // V17: the reprint button sits inside the ticket card, not below it.
+  test("reprint is part of its ticket's card", async () => {
+    callable.fn = makeCallable({ "queries.listKitchenTickets": { tickets: [ticket({ kot_no: "K-0042" })] } });
+    renderScreen(<KitchenScreen />);
+    const reprint = await screen.findByRole("button", { name: "Reprint KOT K-0042" });
+    expect(reprint.closest(".kds-ticket-wrap")).toHaveClass("is-queued");
   });
 
   test("a quiet kitchen gets a calm empty state, not an error", async () => {
@@ -178,7 +186,7 @@ test("a cancelled ticket says STOP — cancelled, cannot be advanced, and is not
   expect(card.textContent).toMatch(/Cancelled/);
   expect(card.textContent).toMatch(/Stop — do not cook/);
   expect(card).toBeDisabled();
-  expect(card.className).toMatch(/is-cancelled/);
+  expect(card.closest(".kds-ticket-wrap")!.className).toMatch(/is-cancelled/);
   expect(document.querySelector(".kds-counts")!.textContent).toMatch(/^0 queued0 cooking0 ready$/);
 });
 
@@ -206,23 +214,26 @@ describe("printed KOT", () => {
   }
   const open = async () => { renderScreen(<KitchenScreen />); await screen.findByText("K-0001"); };
 
-  test("auto-print is off until switched on for this device", async () => {
+  test("M8 auto-print is on by default; switched off it stays off on this device", async () => {
     const k = setup();
     await open();
+    await userEvent.click(screen.getByRole("button", { name: /auto-print kot: on/i }));
+    expect(localStorage.getItem("kds.autoPrint")).toBe("0");
     k.arrive(ticket({ id: "kt_2", kot_no: "K-0002" }));
     await screen.findByText("K-0002");
     expect(k.printed).toEqual([]);
+    cleanup();
+    await open();
     expect(screen.getByRole("button", { name: /auto-print kot: off/i })).toBeInTheDocument();
   });
 
   test("when on, each new ticket prints once: KOT no, ref, table, waiter, notes, rate, amount and total", async () => {
     const k = setup();
-    await open();
-    await userEvent.click(screen.getByRole("button", { name: /auto-print kot: off/i }));
-    expect(localStorage.getItem("kds.autoPrint")).toBe("1");
-    k.arrive(ticket({ id: "kt_2", kot_no: "K-0002", ref: "WTR-000002", table_label: "9", note: "no onion", ordered_by: "anil" }));
+    await open(); // on by default (M8)
+    k.arrive(ticket({ id: "kt_2", kot_no: "K-0002", ref: "WTR-000002", table_label: "9", note: "no onion", ordered_by: "anil", customer_name: "Anil Kumar" }));
     await waitFor(() => expect(k.printed).toHaveLength(1));
-    for (const want of [/K-0002/, /WTR-000002/, /TABLE 9/, /Waiter: anil/, /2 × Masala Dosa/, /₹120\.00/, /₹240\.00/, /less sugar/, /no onion/, /Total.*₹360\.00/]) expect(k.printed[0]).toMatch(want);
+    for (const want of [/K-0002/, /WTR-000002/, /TABLE 9/, /Waiter: Anil Kumar/, /2 × Masala Dosa/, /₹120\.00/, /₹240\.00/, /less sugar/, /no onion/, /Total.*₹360\.00/]) expect(k.printed[0]).toMatch(want);
+    expect(screen.getByText("Waiter: Anil Kumar")).toBeInTheDocument(); // #64: the tile and the slip name the same person
     realtime.cb({ type: "ticket.updated" });
     await new Promise((r) => setTimeout(r, 50));
     expect(k.printed).toHaveLength(1); // K-0001 was on the board before; nothing twice
@@ -245,7 +256,6 @@ describe("printed KOT", () => {
   test("a reload prints nothing twice, but prints a ticket that came in meanwhile", async () => {
     const k = setup();
     await open();
-    await userEvent.click(screen.getByRole("button", { name: /auto-print kot: off/i }));
     k.arrive(ticket({ id: "kt_2", kot_no: "K-0002" }));
     await waitFor(() => expect(k.printed).toHaveLength(1));
     cleanup();
@@ -272,5 +282,16 @@ describe("printed KOT", () => {
     await userEvent.click(screen.getByRole("button", { name: "Reprint KOT K-0001" })); // the same ticket id, now served as a counter KOT
     await waitFor(() => expect(k.printed).toHaveLength(1));
     expect(k.printed[0]).toMatch(/Counter/);
+  });
+
+  // #74: no source tag is a counter ticket, never "Website".
+  test("a KOT with no source says Counter, not Website", async () => {
+    const k = setup();
+    await open();
+    k.board.tickets = [ticket({ source: undefined, ref: "COUNTER", customer_name: "" })];
+    await userEvent.click(screen.getByRole("button", { name: "Reprint KOT K-0001" }));
+    await waitFor(() => expect(k.printed).toHaveLength(1));
+    expect(k.printed[0]).toMatch(/Counter/);
+    expect(k.printed[0]).not.toMatch(/Website/);
   });
 });

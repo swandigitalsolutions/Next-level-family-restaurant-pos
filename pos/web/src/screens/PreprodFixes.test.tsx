@@ -153,6 +153,7 @@ describe("staff and tables", () => {
     callable.fn = makeCallable({ "staffAdmin.listStaff": [member], "staffAdmin.deactivateStaff": fail });
     renderScreen(<StaffScreen />);
     await userEvent.click(await screen.findByRole("button", { name: /deactivate/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Deactivate account" }));
     expect(await screen.findByText("server down")).toBeInTheDocument();
     expect(screen.queryByText(/can no longer sign in/i)).toBeNull();
   });

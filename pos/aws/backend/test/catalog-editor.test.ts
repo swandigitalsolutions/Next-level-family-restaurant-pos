@@ -88,3 +88,14 @@ test("the bar may sell one drink at several bottle sizes, but not the same size 
   assert.equal((await upsert({ ...base, bottle_size: "650 ml", price: 260 })).status, 200);
   assert.equal((await upsert({ ...base, bottle_size: "650 ML", price: 260 })).status, 409);
 });
+
+/* #66: switching a dish off or on is audited like a price change; a save that keeps the status is not. */
+test("an availability toggle writes a menu.item.status audit row", async () => {
+  const pool = await getPool();
+  const id = await seedItem(pool, { kind: "food", categoryId: await seedCategory(pool, "food", "Mains"), name: "Dosa", price: 80 });
+  const rows = async () => (await pool.query("SELECT details FROM audit_log WHERE action='menu.item.status' AND entity_id=$1 ORDER BY created_at", [id])).rows.map((r) => r.details.status);
+  assert.equal((await upsert({ id, kind: "food", status: "inactive" })).status, 200);
+  await upsert({ id, kind: "food", status: "inactive", price: 80 });
+  assert.equal((await upsert({ id, kind: "food", status: "active" })).status, 200);
+  assert.deepEqual(await rows(), [{ from: "active", to: "inactive" }, { from: "inactive", to: "active" }]);
+});

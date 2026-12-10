@@ -39,7 +39,8 @@ async function setup() {
 }
 
 const line = (item_id: string, qty: number, kind = "food", order_ref?: string) => ({ item_kind: kind, item_id, qty, order_ref });
-const save = async (id: string, items: unknown[]) => call(queriesHandler, "saveTableSession", { id, version: await sessionVersion(id), items });
+const save = async (id: string, items: unknown[], void_reason?: string) =>
+  call(queriesHandler, "saveTableSession", { id, version: await sessionVersion(id), items, void_reason });
 const tickets = async () => (await (await getPool()).query("SELECT * FROM kitchen_tickets WHERE source='counter' ORDER BY created_at")).rows;
 
 test("saving two dishes sends one ticket with both, labelled with the table", async () => {
@@ -57,7 +58,7 @@ test("saving again sends only what was added: +1 Dosa is a new ticket of 1; an u
   await save(sessionId, [line(ids.dosa, 2), line(ids.tikka, 1)]);
   await save(sessionId, [line(ids.dosa, 3), line(ids.tikka, 1)]);
   await save(sessionId, [line(ids.dosa, 3), line(ids.tikka, 1)]);
-  await save(sessionId, [line(ids.dosa, 1)]); // fewer or removed: nothing
+  await save(sessionId, [line(ids.dosa, 1)], "Guest changed mind"); // fewer or removed: nothing
   const t = await tickets();
   assert.equal(t.length, 2);
   assert.deepEqual(t[1].items.map((i: any) => [i.name, i.qty]), [["Dosa", 1]]);

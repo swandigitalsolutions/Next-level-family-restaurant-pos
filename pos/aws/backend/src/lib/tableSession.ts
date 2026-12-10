@@ -12,7 +12,7 @@
  */
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
-import { round2, lineTaxPaise, toPaise } from "./money";
+import { round2, lineTaxPaise, toPaise, splitSettlement, ValidationError, type SessionLine } from "./money";
 import { HttpError } from "./authz";
 import { getPool, withTransaction } from "./db";
 import { auditInTx } from "./audit";
@@ -22,6 +22,33 @@ export const sumOf = (rows: any[], f: string) => round2(rows.reduce((s, r) => s 
 /** Per line, half-up in whole paise (T-12): the rule the orders on the bill
  * were priced by, so the running bill equals the sum of its orders. */
 export const taxOf = (rows: any[]) => rows.reduce((p, r) => p + lineTaxPaise(toPaise(Number(r.lineTotal || 0)), Number(r.taxRate || 0)), 0) / 100;
+
+/** A stored session line as settle reads it. */
+export const toSessionLine = (i: any): SessionLine => ({
+  itemKind: i.kind === "alcohol" ? "alcohol" : "food",
+  itemId: i.itemId ?? i.item_id ?? null,
+  itemName: i.itemName ?? i.item_name ?? "",
+  brand: i.brand ?? "",
+  bottleSize: i.bottleSize ?? i.bottle_size ?? "",
+  price: Number(i.price) || 0,
+  qty: Number(i.qty) || 0,
+  // splitSettlement replaces a food line's rate with the GST chosen at settle.
+  taxRate: Number(i.taxRate ?? i.tax_rate) || 0,
+  lineTotal: Number(i.lineTotal ?? i.line_total) || 0,
+});
+
+/** The till's default food GST (web lib/billMath DEFAULT_GST_PERCENT). */
+export const DEFAULT_GST_PERCENT = 5;
+
+/** V3: what Settle would charge, at the default GST and no discount — the
+ *  table tile's figure. A line settle would refuse leaves the plain total. */
+export function payable(items: any[]): number {
+  if (!items.length) return 0;
+  try { return splitSettlement(items.map(toSessionLine), 0, DEFAULT_GST_PERCENT).grandTotal; } catch (e) {
+    if (e instanceof ValidationError) return sessionTotals(items).grandTotal;
+    throw e;
+  }
+}
 
 /** subtotal / tax / grand_total of a session's lines. */
 export function sessionTotals(items: any[]): { subtotal: number; tax: number; grandTotal: number } {

@@ -26,6 +26,9 @@ export interface Session {
 
 const Ctx = createContext<Session | null>(null);
 
+/** A6: set when the server ends the session, so the login can say why (and that a bill is kept). */
+export const SIGNED_OUT_KEY = "nlpos.signedOut";
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<api.SessionUser | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("offline");
@@ -74,6 +77,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // too, so the router sends the user back to the login screen.
   useEffect(() => {
     const onLost = () => {
+      try { sessionStorage.setItem(SIGNED_OUT_KEY, "1"); } catch { /* private mode */ }
       realtime.disconnect();
       setUser(null);
     };
@@ -83,6 +87,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (username: string, password: string) => {
     const out = await api.login(username, password);
+    try { sessionStorage.removeItem(SIGNED_OUT_KEY); } catch { /* private mode */ }
     setUser(out.user);
   }, []);
 

@@ -17,7 +17,7 @@ import { useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable, downloadReport } from "../lib/api";
 import { useSession } from "../lib/session";
-import { money, dateTime, titleCase, todayKey } from "../lib/format";
+import { money, dateTime, titleCase, todayKey, TYPE_LABEL, plural } from "../lib/format";
 import { Card, EmptyState, ErrorNote, Input, Pill, Segmented, Sheet, Spinner, Button, Field } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";
 import type { Bill, OrderSummary } from "../lib/types";
@@ -48,7 +48,7 @@ export function OrdersScreen() {
   const [voidReason, setVoidReason] = useState("");
   const voidAction = useAction();
   const exportAction = useAction();
-  const { role } = useSession();
+  const { role, user } = useSession();
   const mayVoid = role === "admin" || role === "manager";
 
   const filters = { type, date: date || "", search: search.trim() };
@@ -62,6 +62,8 @@ export function OrdersScreen() {
   const moreAction = useAction();
   const extra = more.key === filterKey ? more : { key: filterKey, orders: [], cursor: null };
   const orders = [...(list.data?.orders ?? []), ...extra.orders];
+  // B5: nothing filtered and nothing sold yet: not a "no match", nothing to clear.
+  const emptyToday = !list.initial && orders.length === 0 && date === todayKey() && !search.trim() && type === "all";
   const nextCursor = extra.orders.length ? extra.cursor : (list.data?.next_cursor ?? null);
   async function loadMore() {
     if (!nextCursor) return;
@@ -78,8 +80,8 @@ export function OrdersScreen() {
   const shownVoided = orders.filter((o) => o.voided).length;
   const gross = summary ? summary.gross : shownGross;
   const summaryText = summary
-    ? `${summary.bills} bills${summary.voided > 0 ? ` · ${summary.voided} cancelled, not counted` : ""}`
-    : `${orders.length} bills shown${shownVoided > 0 ? ` · ${shownVoided} cancelled, not counted` : ""}`;
+    ? `${plural(summary.bills, "bill")}${summary.voided > 0 ? ` · ${summary.voided} cancelled, not counted` : ""}`
+    : `${plural(orders.length, "bill")} shown${shownVoided > 0 ? ` · ${shownVoided} cancelled, not counted` : ""}`;
 
   return (
     <div className="orders">
@@ -96,7 +98,7 @@ export function OrdersScreen() {
           { value: "FOOD" as const, label: "Food" },
           { value: "ALCOHOL" as const, label: "Bar" },
           { value: "CAFE" as const, label: "Cafe" },
-        ]}
+        ].filter((o) => o.value !== "ALCOHOL" || user?.has_bar !== false)}
       />
 
       <div className="orders-filters">
@@ -113,7 +115,7 @@ export function OrdersScreen() {
           <span>{summaryText}</span>
           <strong className="num">{money(gross)}</strong>
         </div>
-        {date && (
+        {date && !emptyToday && (
           <Button onClick={() => setDate("")} variant="ghost">
             Clear date
           </Button>
@@ -121,7 +123,7 @@ export function OrdersScreen() {
         {/* The sales book for the accountant: exactly what the filters show
             (till and day). It existed only as an API, so nobody could use it. */}
         {mayVoid && (
-          <Button onClick={() => exportAction.run(() => downloadReport({ type: type.toLowerCase(), from: date, to: date }))} disabled={exportAction.busy}>
+          <Button onClick={() => exportAction.run(() => downloadReport({ type: type.toLowerCase(), from: date, to: date }))} disabled={exportAction.busy || !orders.length} title={orders.length ? undefined : "No bills to export"}>
             {exportAction.busy ? "Exporting…" : "Export CSV"}
           </Button>
         )}
@@ -133,7 +135,8 @@ export function OrdersScreen() {
       {list.initial ? (
         <Spinner label="Loading bills" />
       ) : orders.length === 0 ? (
-        <EmptyState icon="🧾" title="No bills match" hint="Try clearing the date or the search." />
+        emptyToday ? <EmptyState title="No bills yet today" hint="Settled bills show up here." />
+          : <EmptyState title="No bills match" hint="Try clearing the date or the search." />
       ) : (
         <ul className="orders-list stagger">
           {orders.map((o) => (
@@ -141,7 +144,7 @@ export function OrdersScreen() {
               <button type="button" onClick={() => setOpenId(o.id)} className={o.voided ? "is-voided" : undefined}>
                 <span className="orders-no">{o.bill_no}</span>
                 <span className="orders-mid">
-                  <Pill tone={o.type === "ALCOHOL" ? "danger" : o.type === "CAFE" ? "warn" : "neutral"}>{o.type}</Pill>
+                  <Pill tone={o.type === "ALCOHOL" ? "danger" : o.type === "CAFE" ? "warn" : "neutral"}>{TYPE_LABEL[o.type] ?? o.type}</Pill>
                   {o.voided && <Pill tone="danger">Cancelled</Pill>}
                   <em>{o.customer_name && o.customer_name !== "-" ? o.customer_name : "Walk-in"}</em>
                 </span>
@@ -166,10 +169,13 @@ export function OrdersScreen() {
         open={openId !== null}
         onClose={() => setOpenId(null)}
         title={detail.data?.bill_no ?? "Bill"}
-        subtitle={detail.data ? `${detail.data.type} · ${dateTime(detail.data.created_at)}` : undefined}
+        subtitle={detail.data ? `${TYPE_LABEL[detail.data.type] ?? detail.data.type} · ${dateTime(detail.data.created_at)}` : undefined}
         footer={
           <>
-            {mayVoid && detail.data && !detail.data.voided && (
+            {mayVoid && detail.data?.month_closed && !detail.data.voided && (
+              <p className="orders-closed">Month closed — this bill can't be cancelled.</p>
+            )}
+            {mayVoid && detail.data && !detail.data.voided && !detail.data.month_closed && (
               <Button
                 onClick={() => {
                   setVoidReason("");

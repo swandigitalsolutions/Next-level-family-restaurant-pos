@@ -13,11 +13,12 @@
  * failed attempt, because it is not a guess.
  */
 import { VALID_ROLES, normalizeRole, type Role } from "../lib/config";
-import { findUserByUsername, getUserByUid, findCredentialByUsername, updateCredential } from "../lib/repo";
+import { findUserByUsername, getUserByUid, findCredentialByUsername, updateCredential, hasActiveBar } from "../lib/repo";
 import { callerIp, reserveLoginAttempt, releaseLoginAttempt, LOCKED_MESSAGE } from "../lib/loginGuard";
 import { checkPasswordHash, generatePasswordHash, needsRehash } from "../lib/werkzeugHash";
 import { signSession, verifySession, bearerFrom } from "./jwt";
 import type { CallerIdentity } from "./event";
+import { alarmsForRole, channelsForRole } from "./wsHub";
 
 /** A waiter tablet signs in for one shift (security R11). */
 export const WAITER_SESSION_SECONDS = 8 * 60 * 60;
@@ -29,7 +30,7 @@ export interface LoginOutcome {
   message?: string;
   token?: string;
   expiresIn?: number;
-  user?: { id: string; username: string; full_name: string; role: Role };
+  user?: { id: string; username: string; full_name: string; role: Role; channels: string[]; alarms: string[]; has_bar: boolean };
 }
 
 /** Verified against when the username is unknown, so a miss costs the same
@@ -118,7 +119,7 @@ export async function login(
     status: 200,
     token,
     expiresIn,
-    user: { id: profile.uid, username: profile.username, full_name: profile.fullName, role },
+    user: { id: profile.uid, username: profile.username, full_name: profile.fullName, role, channels: channelsForRole(role), alarms: alarmsForRole(role), has_bar: await hasActiveBar() }, // #79, M6
   };
 }
 

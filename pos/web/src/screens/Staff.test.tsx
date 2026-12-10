@@ -1,7 +1,7 @@
 /**
  * Staff management. The thing that must not be got wrong: the role picker has
  * to tell a restaurant owner, in plain words, what each role can and cannot
- * do — and deactivation must be explained as "kept, not deleted".
+ * do — and deactivation must say their history is kept and it can be undone.
  */
 import { describe, test, expect, beforeEach, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -75,6 +75,14 @@ describe("staff list", () => {
     expect(await screen.findByText("Anita")).toBeInTheDocument();
     expect(screen.getByText("@reception1")).toBeInTheDocument();
     expect(screen.getByText("Reception / billing")).toBeInTheDocument();
+  });
+
+  // #74 W3: no website orders here, so the billing role is not described with them.
+  test("the billing role reads as the QR orders board, with no website orders", async () => {
+    renderScreen(<StaffScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /add a staff member/i }));
+    expect(await screen.findByText(/and the QR orders board\./)).toBeInTheDocument();
+    expect(screen.queryByText(/website/i)).toBeNull();
   });
 
   test("a deactivated account is marked, not hidden", async () => {
@@ -263,5 +271,24 @@ describe("deleting an account", () => {
     renderScreen(<StaffScreen />);
     await screen.findByText("You");
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+});
+
+/* #62: Deactivate asks in the app's own sheet, as Delete does, never the
+   browser's confirm(); the wording says what happens and that it can be undone. */
+describe("deactivating an account", () => {
+  test("asks in a sheet, then deactivates", async () => {
+    const native = vi.spyOn(window, "confirm");
+    const off = vi.fn(() => ({ message: "Staff account deactivated" }));
+    callable.fn = makeCallable({ "staffAdmin.listStaff": { staff: [member()] }, "staffAdmin.deactivateStaff": off });
+    renderScreen(<StaffScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText(/can't sign in; their history is kept\. you can reactivate later/i)).toBeInTheDocument();
+    expect(off).not.toHaveBeenCalled();
+    await userEvent.click(within(sheet).getByRole("button", { name: "Deactivate account" }));
+    expect(off).toHaveBeenCalledWith({ uid: "u_1" });
+    expect(await screen.findByText(/reception1 can no longer sign in/i)).toBeInTheDocument();
+    expect(native).not.toHaveBeenCalled();
   });
 });

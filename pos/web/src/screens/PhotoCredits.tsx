@@ -47,7 +47,7 @@ export function PhotoCreditsScreen() {
       </div>
 
       {failed ? (
-        <EmptyState icon="📷" title="Could not load the credits" hint="Please try again in a moment." />
+        <EmptyState title="Could not load the credits" hint="Please try again in a moment." />
       ) : !data ? (
         <Spinner label="Loading credits" />
       ) : (

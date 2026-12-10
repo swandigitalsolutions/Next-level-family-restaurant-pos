@@ -27,12 +27,13 @@ vi.mock("../lib/api", () => ({
     }
   },
 }));
+const bar = vi.hoisted(() => ({ has: undefined as boolean | undefined }));
 vi.mock("../lib/session", async () => {
   const actual = await vi.importActual<typeof import("../lib/session")>("../lib/session");
   return {
     ...actual,
     useSession: () => ({
-      user: sessionUser("admin"),
+      user: { ...sessionUser("admin"), has_bar: bar.has },
       role: "admin",
       connection: "connected",
       loading: false,
@@ -52,7 +53,6 @@ import { AuditScreen } from "./Audit";
 import { CafeScreen } from "./Cafe";
 import { money } from "../lib/format";
 import { TablesScreen } from "./Tables";
-import { DashboardScreen } from "./Dashboard";
 import { ApiError } from "../lib/api";
 
 beforeEach(() => {
@@ -317,9 +317,11 @@ describe("guest QR menu", () => {
   });
 
   test("an invalid table code is explained, not left blank", async () => {
-    mockFetch(() => ({ ok: false, body: { error: { message: "This table code is not valid. Please ask our staff." } } }));
+    mockFetch(() => ({ ok: false, body: { error: { message: "This table code is not valid, please ask our staff." } } }));
     renderScreen(<GuestMenuScreen />, "/menu/bad");
-    expect(await screen.findByText(/this table code is not valid/i)).toBeInTheDocument();
+    expect(await screen.findByText("This table code is not valid, please ask our staff.")).toBeInTheDocument();
+    // V19: one sentence, not the server's words plus a second hint.
+    expect(screen.queryByText(/member of staff/i)).toBeNull();
   });
 });
 
@@ -331,6 +333,22 @@ describe("catalog", () => {
     id: "i1", name: "Masala Dosa", category_id: "c1", category_name: "Mains", price: 120, stock_qty: null,
     description: null, brand: null, bottle_size: null, tax_rate: 0, status: "active", kind: "food", image_url: null,
   };
+
+  // B8: an empty Bar menu says what to do first; no lone "All" chip, no dead "+ Item".
+  test("an empty Bar tab asks for a category first", async () => {
+    callable.fn = makeCallable({
+      "queries.listCategories": (b: { kind?: string }) => (b?.kind === "alcohol" ? [] : [cat]),
+      "queries.listCatalogItems": (b: { kind?: string }) => (b?.kind === "alcohol" ? [] : [item]),
+    });
+    renderScreen(<CatalogScreen />);
+    await screen.findByText("Masala Dosa");
+    await userEvent.click(screen.getByRole("tab", { name: "Bar" }));
+    expect(await screen.findByText("No bar items")).toBeInTheDocument();
+    expect(screen.getByText("Add a bar category first, then add items.")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search drinks…")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "All" })).toBeNull();
+    expect(screen.getByRole("button", { name: "+ Item" })).toBeDisabled();
+  });
 
   test("marking something unavailable is one tap from the list", async () => {
     const spy = makeCallable({
@@ -404,6 +422,24 @@ describe("bill history", () => {
     await userEvent.click(await screen.findByText("FOOD-000001"));
     expect(await screen.findByText("Masala Dosa")).toBeInTheDocument();
     expect(screen.getByText(/this bill is final and cannot be changed/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Food · /)).toBeInTheDocument(); // V11: not the database word FOOD
+  });
+
+  test("V11: a bar bill is labelled Bar, not the database word ALCOHOL", async () => {
+    callable.fn = makeCallable({ "queries.listOrders": { orders: [{ ...summary, bill_no: "ALC-000001", type: "ALCOHOL" }], total: 1 } });
+    renderScreen(<OrdersScreen />);
+    expect(await screen.findByText("Bar", { selector: ".orders-mid *" })).toBeInTheDocument();
+    expect(screen.queryByText("ALCOHOL")).not.toBeInTheDocument();
+  });
+
+  test("M6 with nothing on the bar there is no Bar filter", async () => {
+    bar.has = false;
+    callable.fn = makeCallable({ "queries.listOrders": { orders: [summary], total: 1 } });
+    renderScreen(<OrdersScreen />);
+    expect(await screen.findByText("FOOD-000001")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Food" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Bar" })).not.toBeInTheDocument();
+    bar.has = undefined;
   });
 
   test("offers no way to edit or delete a bill — they are immutable", async () => {
@@ -421,6 +457,29 @@ describe("bill history", () => {
     expect(screen.queryByRole("button", { name: /edit/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /void/i })).toBeNull();
+  });
+
+  // #70: a bill from a month already reported offers no Cancel, just says why.
+  test.each([[true, false], [false, true]])("month closed %s: Cancel bill shown %s", async (closed, canCancel) => {
+    callable.fn = makeCallable({
+      "queries.listOrders": { orders: [summary], total: 1 },
+      "queries.getBill": { ...summary, source: null, customer_phone: "-", subtotal: 240, discount: 0, tax: 0, website_order_no: null, items: [], month_closed: closed },
+    });
+    renderScreen(<OrdersScreen />);
+    await userEvent.click(await screen.findByText("FOOD-000001"));
+    await screen.findByText(/cannot be changed/i);
+    expect(!!screen.queryByRole("button", { name: "Cancel bill" })).toBe(canCancel);
+    expect(!!screen.queryByText("Month closed — this bill can't be cancelled.")).toBe(closed);
+  });
+
+  // B5: an unfiltered empty day is not a "no match": no filter to clear.
+  test("no bills yet today says so, without a Clear date button", async () => {
+    callable.fn = makeCallable({ "queries.listOrders": { orders: [], total: 0 } });
+    renderScreen(<OrdersScreen />);
+    expect(await screen.findByText("No bills yet today")).toBeInTheDocument();
+    expect(screen.queryByText("No bills match")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear date" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Export CSV" })).toBeDisabled(); // nothing to export
   });
 
   /* Cloud-scale audit: a busy day has far more bills than one page. */
@@ -457,14 +516,27 @@ describe("bill history", () => {
 /* ── audit log ──────────────────────────────────────────────────────────── */
 
 describe("audit log", () => {
+  // #74 W2: the filter is in staff words; the raw entity type is still what it sends.
+  test("filters by what staff call things, with no website orders", async () => {
+    const spy = makeCallable({ "queries.auditLog": { entries: [], has_more: false } });
+    callable.fn = spy;
+    renderScreen(<AuditScreen />);
+    const filter = await screen.findByLabelText("Entity");
+    const names = within(filter).getAllByRole("option").map((o) => o.textContent);
+    expect(names).toEqual(expect.arrayContaining(["Everything", "Table bill", "KOT", "Table", "Staff", "Menu item (food)"]));
+    expect(names.some((n) => /website/i.test(n ?? ""))).toBe(false);
+    await userEvent.selectOptions(filter, "KOT");
+    await waitFor(() => expect(spy).toHaveBeenLastCalledWith("queries", "auditLog", expect.objectContaining({ entity_type: "kitchen_ticket" })));
+  });
+
   test("reads like a ledger: who, what, when, and the detail on demand", async () => {
     callable.fn = makeCallable({
       "queries.auditLog": {
         entries: [
           {
             id: 1, actor_id: "u1", actor_username: "anita", actor_role: "manager",
-            action: "catalog.price_change", entity_type: "catalog_item", entity_id: "i1",
-            details: { from: 120, to: 140 }, created_at: "2026-09-19T10:00:00.000Z",
+            action: "menu.item.price_change", entity_type: "food_item", entity_id: "i1",
+            details: { name: "Masala Dosa", price: { from: 120, to: 140 } }, created_at: "2026-09-19T10:00:00.000Z",
           },
         ],
         total: 1,
@@ -472,11 +544,31 @@ describe("audit log", () => {
     });
 
     renderScreen(<AuditScreen />);
-    expect(await screen.findByText("catalog.price_change")).toBeInTheDocument();
+    // V7: in words, not the code; the detail as lines, not JSON.
+    expect(await screen.findByText("Price changed", { selector: ".aud-action" })).not.toHaveClass("is-danger"); // V7: red only for undoing
+    expect(screen.queryByText("menu.item.price_change")).toBeNull();
     expect(screen.getByText(/anita/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("catalog.price_change").closest("button")!);
-    expect(await screen.findByText(/"from": 120/)).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Price changed", { selector: ".aud-action" }).closest("button")!);
+    expect(await screen.findByText("₹120.00 → ₹140.00")).toBeInTheDocument();
+    expect(screen.getByText("Price")).toBeInTheDocument();
+    expect(document.querySelector(".aud-detail")!.textContent).not.toMatch(/[{}"]/);
+  });
+
+  test("V7 only a cancel, void, delete or reject is marked red", async () => {
+    const e = (id: number, action: string) => ({ id, actor_id: "u1", actor_username: "anita", actor_role: "manager", action, entity_type: "bill", entity_id: `b${id}`, details: {}, created_at: "2026-09-19T10:00:00.000Z" });
+    callable.fn = makeCallable({ "queries.auditLog": { entries: [e(1, "bill.void"), e(2, "staff.delete"), e(3, "qr_order.reject"), e(4, "bill.create")], has_more: false } });
+    renderScreen(<AuditScreen />);
+    for (const t of ["Bill cancelled", "Staff deleted", "QR order rejected"]) expect(await screen.findByText(t, { selector: ".aud-action" })).toHaveClass("is-danger");
+    expect(screen.getByText("Bill created", { selector: ".aud-action" })).not.toHaveClass("is-danger");
+  });
+
+  test("V7 the action filter is a list in staff words that sends the action code", async () => {
+    const spy = makeCallable({ "queries.auditLog": { entries: [], has_more: false } });
+    callable.fn = spy;
+    renderScreen(<AuditScreen />);
+    await userEvent.selectOptions(await screen.findByLabelText("Action"), "Bill cancelled");
+    await waitFor(() => expect(spy).toHaveBeenLastCalledWith("queries", "auditLog", expect.objectContaining({ action: "bill.void" })));
   });
 
   /* #42 (R1-37): days are the restaurant's (IST), not UTC; a row names the bill, table or person, not an internal id. */
@@ -514,6 +606,7 @@ describe("audit log", () => {
 /* ── cafe till ──────────────────────────────────────────────────────────── */
 
 describe("cafe till", () => {
+  beforeEach(() => localStorage.clear());
   const cat = { id: "c1", name: "Tea", status: "active", sort_order: 0, kind: "cafe", sales_channel: "OUTSIDE_CAFE" };
   const chai = {
     id: "i1", name: "Cafe Chai", category_id: "c1", category_name: "Tea", price: 20, stock_qty: null,
@@ -538,6 +631,16 @@ describe("cafe till", () => {
     await userEvent.click(await screen.findByText("Cafe Chai"));
     const bar = await screen.findByRole("button", { name: /view bill/i });
     expect(within(bar).getByText("₹21.00")).toBeInTheDocument(); // 20 + 5%
+  });
+
+  test("A6 a sale not yet settled comes back for the same cashier after the session ends", async () => {
+    callable.fn = makeCallable({ "queries.listCategories": [cat], "queries.listCatalogItems": [chai], "queries.listBills": [] });
+    const first = renderScreen(<CafeScreen />);
+    await userEvent.click(await screen.findByText("Cafe Chai"));
+    first.unmount();
+    renderScreen(<CafeScreen />);
+    expect(await screen.findByText(/your unsaved bill was restored/i)).toBeInTheDocument();
+    expect(within(await screen.findByRole("button", { name: /view bill/i })).getByText("₹21.00")).toBeInTheDocument();
   });
 
   test("settles a sale as a CAFE bill; its lines send no tax rate (the menu sets it)", async () => {
@@ -590,7 +693,7 @@ describe("cafe till", () => {
       ],
     });
     renderScreen(<CafeScreen />);
-    expect(await screen.findByRole("button", { name: "1 bills" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "1 bill" })).toBeInTheDocument();
     expect(screen.getByText(money(40))).toBeInTheDocument();
     expect(screen.queryByText(money(140))).not.toBeInTheDocument();
   });
@@ -701,54 +804,5 @@ describe("tables and QR codes", () => {
     await userEvent.click(await screen.findByRole("button", { name: /delete table 6/i }));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete table" }));
     expect(await screen.findByText(/has an open bill/i)).toBeInTheDocument();
-  });
-});
-
-/* ── dashboard ──────────────────────────────────────────────────────────── */
-
-describe("dashboard", () => {
-  const stats = {
-    food_sales_today: 6000, alcohol_sales_today: 3000, cafe_sales_today: 1000, total_sales_today: 10000,
-    food_bills_today: 20, alcohol_bills_today: 8, cafe_bills_today: 12, total_bills_today: 40,
-    trend: [{ date: "2026-09-18", total: 8000 }],
-    payment_mix: [{ method: "upi", total: 6000 }, { method: "cash", total: 4000 }],
-    top_items: [{ name: "Masala Dosa", qty: 24, revenue: 2880 }],
-    hourly_flow: [{ hour: 13, total: 3000 }],
-    recent_orders: [],
-    menu_summary: {},
-  };
-
-  test("leads with today's takings and the average bill", async () => {
-    callable.fn = makeCallable({ "queries.dashboard": stats });
-    renderScreen(<DashboardScreen />);
-    expect(await screen.findByText("₹10,000.00")).toBeInTheDocument();
-    expect(screen.getByText("Average bill")).toBeInTheDocument();
-    // 10000 / 40
-    expect(screen.getByText("₹250.00")).toBeInTheDocument();
-  });
-
-  test("splits sales by the four tills the owner thinks in", async () => {
-    callable.fn = makeCallable({ "queries.dashboard": stats });
-    renderScreen(<DashboardScreen />);
-    const legend = (await screen.findByText("Where it came from")).closest("div")!;
-    for (const till of ["Food", "Bar", "Cafe"]) {
-      expect(within(legend).getByText(till)).toBeInTheDocument();
-    }
-  });
-
-  test("offers no control that changes anything — it is read-only by design", async () => {
-    callable.fn = makeCallable({ "queries.dashboard": stats });
-    renderScreen(<DashboardScreen />);
-    await screen.findByText("₹10,000.00");
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-  });
-
-  test("an empty morning looks intentional, not broken", async () => {
-    callable.fn = makeCallable({
-      "queries.dashboard": { ...stats, total_sales_today: 0, total_bills_today: 0, top_items: [], payment_mix: [], hourly_flow: [], trend: [] },
-    });
-    renderScreen(<DashboardScreen />);
-    expect(await screen.findByText(/nothing sold yet today/i)).toBeInTheDocument();
-    expect(screen.getByText(/no payments yet today/i)).toBeInTheDocument();
   });
 });

@@ -42,6 +42,14 @@ export function invoiceDate(when: Date | string): string {
   return new Date(when).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
 }
 
+/** "2026-11-15" → "15 Nov 2026"; "2026-11" → "November 2026" (owner-facing report dates). */
+const ymd = (key: string) => { const [y, m, d = 1] = key.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]; // not ICU's "Sept"
+/** "2026-12-04" → "4 Dec" (chart dates). */
+export const shortDay = (key: string) => { const d = ymd(key); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
+export const dayLabel = (key: string) => `${shortDay(key)} ${key.slice(0, 4)}`;
+export const monthLabel = (key: string) => ymd(key).toLocaleDateString("en-GB", { timeZone: "UTC", month: "long", year: "numeric" });
+
 /** "4m 20s" — counts up, used everywhere an order is waiting. */
 export function elapsed(since: string | null | undefined, now = Date.now()): string {
   if (!since) return "—";
@@ -83,3 +91,9 @@ const naturalCollator = new Intl.Collator("en", { numeric: true, sensitivity: "b
 export function byTableNo(a: { table_no: string }, b: { table_no: string }): number {
   return naturalCollator.compare(String(a.table_no), String(b.table_no));
 }
+
+/** A bill type as staff say it: the database's ALCOHOL is the Bar. */
+export const TYPE_LABEL: Record<string, string> = { FOOD: "Food", ALCOHOL: "Bar", CAFE: "Cafe" };
+
+/** V9: "1 item", "2 items" — never "1 items". */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

@@ -48,3 +48,44 @@
 .dash-top-qty { color: var(--text-faint); font-size: .8rem; }
 
 @media (min-width: 640px) { .dash-tiles { grid-template-columns: repeat(3, 1fr); } .dash-tile.is-lead { grid-column: auto; } }
+
+/* ── #80 owner dashboard ── */
+.dash.is-owner { max-width: none; transition: opacity .15s; }
+.dash.is-owner[aria-busy="true"] { opacity: .6; }
+.dash-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.dash-period { margin: 0; font-weight: 700; color: var(--text); }
+.dash-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dash-kpis .is-lead { grid-column: 1 / -1; }
+.dash-tile-sub { font-size: .8rem; color: var(--text-soft); }
+.dash-delta { font-size: .76rem; font-weight: 600; color: var(--text-soft); }
+.dash-delta.is-up { color: var(--ok); }
+.dash-delta.is-down { color: var(--danger); }
+.dash-tile.is-lead .dash-delta { color: inherit; opacity: .9; }
+.dash-grid { display: grid; gap: 12px; }
+.dash-panel { min-width: 0; }
+.dash-bar-label { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.dash-bars strong { min-width: 9ch; text-align: right; font-variant-numeric: tabular-nums; }
+.dash-bar-label em { font-style: normal; font-size: .72rem; color: var(--text-faint); }
+.is-owner .dash-bars li { grid-template-columns: minmax(72px, 9.5rem) minmax(40px, 1fr) auto; }
+.dash-none { margin: 8px 0 0; font-size: .86rem; color: var(--text-faint); }
+.dash-slow { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
+.dash-slow li { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; }
+.dash-slow em { font-style: normal; color: var(--text-faint); }
+.dash-trend { margin: 0; }
+.dash-trend svg { display: block; width: 100%; height: 150px; overflow: visible; }
+.dash-trend-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.dash-trend-area { fill: var(--accent-soft); }
+.dash-trend-hit { fill: transparent; }
+.dash-trend-hit:hover { fill: var(--accent-soft); }
+.dash-trend-axis { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: .74rem; color: var(--text-faint); }
+.dash-trend-axis strong { color: var(--text); font-weight: 600; text-align: center; }
+@media (min-width: 640px) { .dash-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1024px) {
+  .dash-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .dash-kpis .is-lead { grid-column: auto; }
+  .dash-grid { grid-template-columns: 1fr 1fr; }
+  .dash-panel.is-wide { grid-column: 1 / -1; }
+}
+/* Four ranges on one row, even on a 360px phone. */
+.dash-head .ui-seg { display: grid; grid-template-columns: repeat(4, auto); }
+@media (max-width: 479px) { .dash-head .ui-seg { width: 100%; grid-template-columns: repeat(4, 1fr); } .dash-head .ui-seg button { padding-inline: 4px; white-space: nowrap; font-size: .82rem; } }

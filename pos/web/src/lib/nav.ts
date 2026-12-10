@@ -78,12 +78,14 @@ export const HOME: Record<Role, string> = {
   waiter: "/waiter",
 };
 
-export function navFor(role: Role): NavItem[] {
-  return NAV.filter((item) => item.roles.includes(role));
+/** M6: `hasBar` false (nothing active on the bar) drops the Bar till. */
+export function navFor(role: Role, hasBar = true): NavItem[] {
+  return NAV.filter((item) => item.roles.includes(role) && (hasBar || item.path !== "/alcohol"));
 }
 
-export function canAccess(role: Role | null, path: string): boolean {
+export function canAccess(role: Role | null, path: string, hasBar = true): boolean {
   if (!role) return false;
+  if (!hasBar && (path === "/alcohol" || path.startsWith("/alcohol/"))) return false; // B7, as navFor
   // A switched-off screen is closed to everyone, including admins. Checked
   // before the lookup below, which would otherwise treat a filtered-out path
   // as "not a gated screen" and wave it through.

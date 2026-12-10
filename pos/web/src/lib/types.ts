@@ -43,6 +43,8 @@ export interface TableRow {
   subtotal: number;
   tax: number;
   grand_total: number;
+  /** V3: what Settle charges at the default GST, rounded (the tile shows it). */
+  payable?: number;
   item_count: number;
   /** R1-18: orders on this table waiting to be accepted. */
   pending?: number;
@@ -79,6 +81,8 @@ export interface TableSession {
   grand_total: number;
   /** Server version of the bill (migration 017); a save must name it. */
   version?: number;
+  /** #71: per item id, how many the kitchen has served - locked on the bill. */
+  served?: Record<string, number>;
 }
 
 export interface BillLine {
@@ -116,6 +120,8 @@ export interface Bill {
       shown — it simply no longer counts towards takings. See billing.voidBill
       and db/migrations/004_bill_voids.sql. */
   voided?: boolean;
+  /** #70: the bill's month is saved as its report; it can no longer be cancelled. */
+  month_closed?: boolean;
   void_reason?: string | null;
   voided_by?: string | null;
   voided_at?: string | null;
@@ -145,6 +151,8 @@ export interface QrOrder {
   id: string;
   order_no: string;
   public_ref: string;
+  /** #75: when a manager is called for it (created + ORDER_ESCALATE_MIN). */
+  escalated_at?: string;
   table_id: string;
   table_label: string;
   customer_name: string;
@@ -348,4 +356,42 @@ export interface DayEndReport {
   by_payment: Array<{ key: string; bills: number; net: number }>;
   by_type: Array<{ key: string; bills: number; net: number }>;
   voided: { count: number; amount: number; bills: Array<{ bill_no: string; type: string; grand_total: number; reason: string; voided_by: string | null; voided_at: string }> };
+}
+
+/** reports.monthReport (owner): one month, built on the day-end and GST figures. */
+export interface MonthReport {
+  month: string;
+  totals: DayEndReport["totals"] & { cgst: number; sgst: number };
+  by_payment: DayEndReport["by_payment"];
+  gst: GstReport["rows"];
+  by_day: Array<{ date: string; bills: number; net: number; tax: number }>;
+  top_items: Array<{ name: string; qty: number; amount: number }>;
+  bills: Array<{ bill_no: string; created_at: string; grand_total: number; payment_method: string | null; source: string; table_no: string | null }>;
+  /** #70-b: more bills than the server's cap; `bills` is the first part. */
+  bills_capped?: boolean;
+}
+
+/** reports.monthlyArchives (owner): the closed months saved as PDFs, and the database size. */
+export interface MonthlyArchives {
+  months: Array<{ month: string; created_at: string }>;
+  storage: { used_mb: number; limit_mb: number | null; warn: boolean };
+}
+
+/* ── #80 owner dashboard ────────────────────────────────────────────────── */
+
+export type DashRange = "today" | "7d" | "30d" | "month";
+export interface DashKpis { net: number; bills: number; avg: number; discount: number; voids: number; voided: number }
+export interface OwnerDash {
+  range: DashRange;
+  from: string;
+  to: string;
+  kpis: { now: DashKpis; prev: DashKpis; week_ago: DashKpis | null };
+  by_hour: Array<{ hour: number; net: number }>;
+  by_type: Array<{ key: string; bills: number; net: number }>;
+  by_payment: Array<{ key: string; bills: number; net: number }>;
+  tables: Array<{ table_no: string; bills: number; net: number }>;
+  /** Owner only: the server leaves these out for admin and manager. */
+  trend?: Array<{ date: string; net: number }>;
+  top_items?: Array<{ name: string; qty: number; amount: number }>;
+  slow_items?: Array<{ name: string; qty: number }>;
 }

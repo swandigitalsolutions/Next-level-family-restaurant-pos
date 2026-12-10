@@ -30,15 +30,17 @@ import { setBroadcastSink, setSocketRecheck } from "../lib/broadcastClient";
 import { setIdentityProvider } from "../lib/cognitoAuth";
 import { localIdentityProvider } from "./localIdentity";
 import { getPool } from "../lib/db";
+import { archiveClosedMonths } from "../lib/monthReport";
 import { login, authenticate, authenticateClaims } from "./auth";
 import {
   trustProxySetting, installRateLimits, installSecurityHeaders, installErrorHandler, configProblems, logSafeRequest,
 } from "./security";
 import { buildEvent, normaliseResult, type CallerIdentity } from "./event";
-import { RealtimeHub } from "./wsHub";
+import { RealtimeHub, alarmsForRole, channelsForRole } from "./wsHub";
+import { escalateDue } from "../lib/escalation";
 import { PgFanout, fanoutChannelFromEnv, fanoutModeFromEnv } from "./pgFanout";
 import { verifySession } from "./jwt";
-import { revokeSessions } from "../lib/repo";
+import { revokeSessions, hasActiveBar } from "../lib/repo";
 
 /* ── handlers, reused byte-for-byte ────────────────────────────────────── */
 import { CALLABLE_MODULES } from "./callableModules";
@@ -58,7 +60,7 @@ export interface ServerOptions {
   /** Menu photography. Defaults to aws/hosting/assets next to this package. */
   assetsDir?: string;
   logger?: boolean;
-  /** Website pre-orders + the Razorpay webhook. Defaults to WEBSITE_ORDERS_ENABLED=true; off otherwise. */
+  /** Website pre-orders + the Razorpay webhook. Off by default: on only when WEBSITE_ORDERS_ENABLED=true. */
   websiteOrders?: boolean;
 }
 
@@ -138,7 +140,23 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
   const sweep = setInterval(recheck, Number(process.env.WS_REVALIDATE_MS) || 15_000);
   sweep.unref?.();
   setSocketRecheck(recheck); // #45: a staff change re-checks at once
+  // #70: save last month's report PDF once it closes; at start and hourly, never fatal.
+  const archive = () => void getPool().then((pool) => archiveClosedMonths(pool)).catch((e) => console.error("month archive failed (non-fatal)", e));
+  archive();
+  const archiveTimer = setInterval(archive, 3_600_000);
+  archiveTimer.unref?.();
+  // #75: every 30 s, call the manager for QR orders left unaccepted too long.
+  let escalatedTo = new Date();
+  const escalate = () => {
+    const now = new Date(), since = escalatedTo;
+    escalatedTo = now;
+    void getPool().then((pool) => escalateDue(pool, since, now)).catch((e) => console.error("escalation sweep failed (non-fatal)", e));
+  };
+  const escalateTimer = setInterval(escalate, 30_000);
+  escalateTimer.unref?.();
   app.addHook("onClose", async () => {
+    clearInterval(archiveTimer);
+    clearInterval(escalateTimer);
     clearInterval(sweep);
     setSocketRecheck(null);
   });
@@ -228,7 +246,7 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
        Staff screen lost its "You" mark and enabled Deactivate on the admin's
        own account. `uid` is kept for anything already reading it. */
     const c = auth.caller as CallerIdentity;
-    return reply.send({ user: { id: c.uid, uid: c.uid, username: c.username, full_name: c.fullName ?? c.username, role: c.role } });
+    return reply.send({ user: { id: c.uid, uid: c.uid, username: c.username, full_name: c.fullName ?? c.username, role: c.role, channels: channelsForRole(c.role), alarms: alarmsForRole(c.role), has_bar: await hasActiveBar() } });
   });
 
   /* Sign out, server-side — the Flask `POST /api/logout` (session.clear()).

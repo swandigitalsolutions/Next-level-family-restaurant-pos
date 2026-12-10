@@ -29,10 +29,11 @@ const inStock = (r: any) => r.stock_qty === null || r.stock_qty === undefined ||
 /** Every active restaurant food and bar item, grouped by category: food first,
  * then bar, each in category order, items by name. Cafe-till items are never
  * on a table menu. */
-export async function buildQrMenu(db: Db): Promise<QrMenuCategory[]> {
+/** #78: `guest` (the table QR menu) never lists bar items; the waiter's does. */
+export async function buildQrMenu(db: Db, opts: { guest?: boolean } = {}): Promise<QrMenuCategory[]> {
   const [foodItems, alcItems] = await Promise.all([
     db.query("SELECT * FROM catalog WHERE kind='food' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
-    db.query("SELECT * FROM catalog WHERE kind='alcohol' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
+    opts.guest ? { rows: [] } : db.query("SELECT * FROM catalog WHERE kind='alcohol' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
   ]);
   const groups = new Map<string, { category: string; sort: [number, number]; items: QrMenuItem[] }>();
   const bucket = (name: string, sort: [number, number]) => {
@@ -74,7 +75,7 @@ export function cleanLineNote(raw: unknown): string | undefined {
  * `notes: true` keeps a per-line note (the waiter tablet); the guest QR path
  * leaves it off and its lines carry no note key, as before.
  */
-export async function priceQrLines(db: Db, rawItems: unknown[], opts: { notes?: boolean } = {}): Promise<PricedQrLines> {
+export async function priceQrLines(db: Db, rawItems: unknown[], opts: { notes?: boolean; guest?: boolean } = {}): Promise<PricedQrLines> {
   const lines: QrLine[] = []; let subtotal = 0; let taxTotal = 0;
   for (const raw of rawItems as any[]) {
     if (!raw || typeof raw !== "object") throw new QrLineError("That order contains an invalid item.");
@@ -93,6 +94,7 @@ export async function priceQrLines(db: Db, rawItems: unknown[], opts: { notes?: 
     // client's `kind` let a guest send a beer as "food": no tax on it, and
     // it settled onto the FOOD bill series (README rule 2).
     const kind = r.kind === "alcohol" ? "alcohol" : "food";
+    if (opts.guest && kind === "alcohol") throw new QrLineError("Drinks from the bar are ordered through our staff, not the table menu.");
     if (r.stock_qty !== null && r.stock_qty !== undefined && Number(r.stock_qty) <= 0) throw new QrLineError(`${r.name} just sold out. Please remove it and try again.`);
     const price = round2(Number(r.price));
     const taxRate = kind === "alcohol" ? Number(r.tax_rate) || 0 : 0;

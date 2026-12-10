@@ -159,6 +159,7 @@ export function QrOrdersScreen() {
       )}
 
       <Segmented<Source>
+        scroll
         value={source}
         onChange={setSource}
         options={[
@@ -169,6 +170,7 @@ export function QrOrdersScreen() {
       />
 
       <Segmented
+        scroll
         value={filter}
         onChange={setFilter}
         options={FILTERS.map((f) => ({ ...f, count: counts[f.value] ?? 0 }))}
@@ -181,7 +183,6 @@ export function QrOrdersScreen() {
         <Spinner label="Loading orders" />
       ) : visible.length === 0 ? (
         <EmptyState
-          icon="📱"
           title={filter === "ALL" ? "No QR orders yet today" : `Nothing ${FILTERS.find((f) => f.value === filter)?.label.toLowerCase()}`}
           hint="When a guest scans a table code and orders, it lands here and this device rings."
         />
@@ -243,9 +244,7 @@ export function QrOrdersScreen() {
                       Accept to Kitchen
                     </Button>
                   ) : accepted ? (
-                    <Button variant="secondary" large block disabled>
-                      ✓ Accepted{order.kitchen_status ? ` — ${order.kitchen_status.toLowerCase()}` : ""}
-                    </Button>
+                    <p className="board-status">✓ Accepted{order.kitchen_status ? ` — ${order.kitchen_status.toLowerCase()}` : ""}</p>
                   ) : null}
 
                   <div className="board-actions-row">

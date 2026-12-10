@@ -213,9 +213,9 @@ export const handler = dispatch({
        WHERE id=$1`,
       [id, name, lower(name), categoryId, categoryName, categorySort, price, taxRate, stockQty, description, imagePath, brand, bottleSize, status],
     );
-    if (Number(cur.price) !== Number(price)) {
-      await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "menu.item.price_change", entityType: cur.kind === "food" ? "food_item" : cur.kind === "cafe" ? "cafe_item" : "alcohol_item", entityId: id, details: { name, price: { from: Number(cur.price), to: price } } });
-    }
+    const audit = (action: string, details: object) => writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action, entityType: cur.kind === "food" ? "food_item" : cur.kind === "cafe" ? "cafe_item" : "alcohol_item", entityId: id, details: { name, ...details } });
+    if (Number(cur.price) !== Number(price)) await audit("menu.item.price_change", { price: { from: Number(cur.price), to: price } });
+    if (cur.status !== status) await audit("menu.item.status", { status: { from: cur.status, to: status } }); // #66
     return { id, name, price, status };
   },
 

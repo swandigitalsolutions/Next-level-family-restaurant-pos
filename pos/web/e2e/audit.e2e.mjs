@@ -5,11 +5,10 @@
  *
  *   BASE_URL=http://localhost:8080 OUT=/tmp/e2e node e2e/audit.e2e.mjs [filter]
  *
- * Expects the README-POS.md dev accounts (admin/admin123 … owner/owner123), two
- * waiters waiter1/Waiter#2026a and waiter2/Waiter#2026b (the waiter specs make
- * their own tables), a deactivated account gone/gone12345, tables T1–T10/G1/G2, the seeded food and
- * cafe menus and a small bar catalog. The bar items the specs name and price
- * against (create them in Menu → Bar, or with catalogAdmin.upsertCatalogItem):
+ * Expects the README-POS.md dev accounts (admin/admin123 … owner/owner123),
+ * tables T1–T10, the seeded food and
+ * cafe menus. A fresh install has an empty Bar menu, so run() first creates
+ * (or resets) the bar items the specs name and price against:
  *
  *   name                 price  tax_rate  stock_qty
  *   Kingfisher Premium     250      18       500     ("₹590.00" = 2 × 250 + 18%)
@@ -112,7 +111,52 @@ async function newPage({ user, viewport = DESKTOP, stubPrint = true } = {}) {
 const specs = [];
 const spec = (name, fn) => specs.push({ name, fn });
 
+const BAR_ITEMS = [["Kingfisher Premium", 250, 500], ["Blenders Pride Peg", 500, 50], ["Budweiser", 250, 2]];
+/** Creates the bar items; returns the teardown that deletes them again (and the category, if made here). */
+async function ensureBarItems() {
+  let cat = (await call("admin", "queries", "listCategories", { kind: "alcohol" })).body[0];
+  const made = !cat;
+  if (made) {
+    await call("admin", "catalogAdmin", "upsertCategory", { kind: "alcohol", name: `E2E Bar ${Date.now()}` }); // a deleted category keeps its name
+    cat = (await call("admin", "queries", "listCategories", { kind: "alcohol" })).body[0];
+  }
+  // Switched-off items too, so a re-run puts back its own items instead of adding copies.
+  const have = (await call("admin", "queries", "listCatalogItems", { kind: "alcohol", include_inactive: true })).body;
+  for (const [name, price, stock_qty] of BAR_ITEMS) {
+    const id = have.find((i) => i.name === name)?.id;
+    await call("admin", "catalogAdmin", "upsertCatalogItem", id
+      ? { id, kind: "alcohol", price, tax_rate: 18, stock_qty, status: "active", category_id: cat.id }
+      : { kind: "alcohol", name, price, tax_rate: 18, stock_qty, category_id: cat.id });
+  }
+  return async () => {
+    for (const i of await catalog("alcohol")) {
+      if (i.status === "active" && BAR_ITEMS.some(([n]) => n === i.name)) await call("admin", "catalogAdmin", "deleteCatalogItem", { id: i.id });
+    }
+    if (made) await call("admin", "catalogAdmin", "deleteCategory", { id: cat.id });
+  };
+}
+
+/** The waiters (the waiter specs make their own tables) and a deactivated account. */
+async function ensureAccounts() {
+  const { staff } = (await call("admin", "staffAdmin", "listStaff")).body;
+  const find = (u) => staff.find((x) => x.username === u);
+  for (const [username, password] of [["waiter1", "Waiter#2026a"], ["waiter2", "Waiter#2026b"], ["gone", "gone12345"]]) {
+    const u = find(username) ?? (await call("admin", "staffAdmin", "createStaff", { username, password, full_name: username, role: "waiter" })).body;
+    if (username === "gone") await call("admin", "staffAdmin", "deactivateStaff", { uid: u.id });
+  }
+}
+
 async function run() {
+  await ensureAccounts();
+  const removeBarItems = await ensureBarItems();
+  try {
+    await runSpecs();
+  } finally {
+    await removeBarItems();
+  }
+}
+
+async function runSpecs() {
   browser = await chromium.launch();
   for (const s of specs) {
     if (FILTER && !s.name.includes(FILTER)) continue;
@@ -187,7 +231,7 @@ function tableBtn(page, no) {
   return page.locator(".till-table").filter({ has: page.locator("strong", { hasText: new RegExp(`^${no}$`) }) });
 }
 async function openSettle(page) {
-  await page.locator(".till-cart-foot button").click();
+  await page.locator(".till-cart-foot").getByRole("button", { name: /^Settle/ }).click();
   await page.getByRole("dialog", { name: "Settle" }).waitFor();
 }
 /* The staff card for exactly this username. `hasText: "@cashier"` is a
@@ -220,9 +264,9 @@ async function noHorizontalOverflow(page) {
 /* ═════════════════ 1. login & session ═════════════════ */
 const LANDING = { admin: "/dashboard", manager: "/dashboard", owner: "/dashboard", cashier: "/dashboard", cook: "/kitchen", cafe: "/cafe", waiter1: "/waiter" };
 const NAV_EXPECTED = {
-  admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log", "Waiter activity"],
-  manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Waiter activity"],
-  owner: ["Dashboard", "Bill history", "Audit log", "Waiter activity"],
+  admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log", "Reports", "Waiter activity"],
+  manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Reports", "Waiter activity"],
+  owner: ["Dashboard", "Bill history", "Staff", "Audit log", "Reports"],
   cashier: ["Dashboard", "Food billing", "Bar billing", "QR orders", "Bill history"],
   cafe: ["Cafe billing"],
   waiter1: ["My tables"],
@@ -340,7 +384,7 @@ spec("session: token revoked mid-shift (API 401) sends user to login", async ({ 
 const FORBIDDEN = [
   ["cook", "/staff", "/kitchen"], ["cook", "/billing", "/kitchen"], ["cook", "/orders", "/kitchen"],
   ["cafe", "/billing", "/cafe"], ["cafe", "/dashboard", "/cafe"], ["cafe", "/kitchen", "/cafe"],
-  ["owner", "/billing", "/dashboard"], ["owner", "/menu", "/dashboard"], ["owner", "/staff", "/dashboard"],
+  ["owner", "/billing", "/dashboard"], ["owner", "/menu", "/dashboard"], ["owner", "/tables", "/dashboard"],
   ["cashier", "/menu", "/dashboard"], ["cashier", "/staff", "/dashboard"], ["cashier", "/audit", "/dashboard"], ["cashier", "/kitchen", "/dashboard"], ["cashier", "/cafe", "/dashboard"],
   ["manager", "/staff", "/dashboard"], ["manager", "/audit", "/dashboard"],
   ["admin", "/website-orders", "/dashboard"],
@@ -573,6 +617,7 @@ spec("staff: create, edit role, reset password, deactivate, reactivate", async (
   check(r.ok && (await r.json()).user.role === "cafe_billing", "new password works, role now cafe_billing");
 
   await card.getByRole("button", { name: "Deactivate" }).click();
+  await p.getByRole("dialog").getByRole("button", { name: "Deactivate account" }).click();
   await card.getByText("Deactivated").waitFor();
   r = await fetch(`${BASE}/api/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: uname, password: "second12345" }) });
   check(r.status === 403, `deactivated user cannot sign in (${r.status})`);
@@ -611,6 +656,7 @@ spec("tables: create, show QR, regenerate invalidates old token", async ({ page 
   await qr.getByRole("button", { name: "Close" }).click();
   const before = (await call("admin", "queries", "qrAdminTables")).body.find((t) => t.table_no === tno).qr_token;
   await card.getByRole("button", { name: "New code" }).click();
+  await p.getByRole("dialog").getByRole("button", { name: "Generate new code" }).click();
   // Wait for THIS toast: the "added" toast from creating the table can still be
   // on screen, and reading the token then raced the regeneration.
   await p.locator(".ui-toast", { hasText: "New code for table" }).waitFor({ timeout: 8000 });
@@ -628,7 +674,7 @@ spec("tables: create, show QR, regenerate invalidates old token", async ({ page 
 });
 
 /* ═════════════════ 4. billing ═════════════════ */
-spec("billing: food direct sale, no tax, receipt printed", async ({ page }) => {
+spec("billing: food direct sale, 5% GST, receipt printed", async ({ page }) => {
   const food = await sellable("food");
   const [a, b] = food;
   const p = await page({ user: "cashier" });
@@ -636,10 +682,12 @@ spec("billing: food direct sale, no tax, receipt printed", async ({ page }) => {
   await p.getByRole("tab", { name: "Direct sale" }).click();
   await addToBill(p, a.name, 2);
   await addToBill(p, b.name);
+  await p.getByRole("button", { name: "+ Add customer" }).click();
   await p.getByLabel("Customer name (optional)").fill("E2E Food");
   await openSettle(p);
   const dlg = p.getByRole("dialog", { name: "Settle" });
-  check((await dlg.innerText()).includes("None"), "food tax: None");
+  const tax = ((a.price * 2 + b.price) * 0.05).toFixed(2);
+  check((await dlg.innerText()).replace(/,/g, "").replace(/\s+/g, " ").includes(`Tax ₹${tax}`), `food tax: the default 5% GST = ₹${tax}`);
   await dlg.getByRole("button", { name: /Save & print/ }).click();
   const t = await toastText(p);
   const no = t.match(/(FOOD-\d+)/)?.[1];
@@ -651,7 +699,7 @@ spec("billing: food direct sale, no tax, receipt printed", async ({ page }) => {
   await p.waitForTimeout(500);
   check((await p.evaluate(() => window.__prints)) === 1, "printed once");
   const bill = (await call("admin", "queries", "listOrders", { type: "FOOD", date: "", search: no, limit: 5 })).body.orders[0];
-  check(bill && Math.abs(bill.grand_total - (a.price * 2 + b.price)) < 0.01, `total ${bill?.grand_total} = ${a.price * 2 + b.price}`);
+  check(bill && bill.grand_total === Math.round(a.price * 2 + b.price + Number(tax)), `total ${bill?.grand_total} = ${a.price * 2 + b.price} + ₹${tax} GST, rounded to the rupee`);
   // textContent: the print area is laid out but invisible on screen, so innerText is empty.
   const receipt = (await p.locator(".print-area").first().textContent().catch(() => "")) ?? "";
   soft(receipt.includes(no), "receipt DOM contains the bill number");
@@ -678,7 +726,7 @@ spec("billing: mixed table T1 -> FOOD + ALCOHOL bills with discount split", asyn
   const p = await page({ user: "cashier" });
   await p.goto(`${BASE}/billing`);
   await tableBtn(p, "T1").click();
-  await p.getByText("Table T1 is open.").waitFor();
+  await p.getByText("Table T1 selected. It opens when you save items to it.").waitFor();
   await addToBill(p, a.name, 2);
   await p.getByRole("button", { name: "Save to table" }).click();
   await toastText(p);
@@ -702,12 +750,14 @@ spec("billing: mixed table T1 -> FOOD + ALCOHOL bills with discount split", asyn
   const alcBill = got.find((x) => x.type === "ALCOHOL");
   const fsub = a.price * 2;
   const share = Math.round((100 * fsub) / (fsub + 250) * 100) / 100;
-  check(Math.abs(foodBill.grand_total - (fsub - share)) < 0.02, `food total ${foodBill.grand_total} ≈ ${fsub - share}`);
+  // Food carries the bill's 5% GST (CGST + SGST, each rounded) on its value after its share of the discount, then round-off.
+  const foodExpected = Math.round(fsub - share + 2 * Math.round((fsub - share) * 2.5) / 100);
+  check(foodBill.grand_total === foodExpected, `food total ${foodBill.grand_total} = ${foodExpected}`);
   // T-06 (CGST Act s.15(3)(a)): the bar is taxed on its value AFTER its share
   // of the discount. Was 250 × 1.18 − alcShare, the wrong-tax behaviour.
   const alcShare = 100 - share;
-  const alcExpected = 250 - alcShare + Math.round((250 - alcShare) * 18) / 100;
-  check(Math.abs(alcBill.grand_total - alcExpected) < 0.02, `alc total ${alcBill.grand_total} ≈ ${alcExpected}`);
+  const alcExpected = Math.round(250 - alcShare + Math.round((250 - alcShare) * 18) / 100); // then round-off to the rupee
+  check(alcBill.grand_total === alcExpected, `alc total ${alcBill.grand_total} = ${alcExpected}`);
   const t1 = (await tables()).find((x) => x.table_no === "T1");
   check(t1.status !== "open" && !t1.session_id, "T1 freed");
 });
@@ -720,9 +770,9 @@ spec("billing: discount greater than total is refused", async ({ page }) => {
   await p.getByLabel("Discount in rupees").fill("5000");
   const before = await billCount();
   // Flagged on the till, before Settle — not a "Settle ₹0.00" that fails on Save.
-  check(await p.locator(".till-cart-foot button").isDisabled(), "Settle is disabled while the discount is too big");
+  check(await p.locator(".till-cart-foot").getByRole("button", { name: /^Settle/ }).isDisabled(), "Settle is disabled while the discount is too big");
   const msg = await p.locator(".ui-field-error").innerText().catch(() => "");
-  check(/at most/.test(msg), `the reason is shown: ${msg}`);
+  check(/can't exceed/.test(msg), `the reason is shown: ${msg}`);
   // The server is still the backstop.
   const kf = (await catalog("alcohol")).find((i) => i.name === "Kingfisher Premium");
   const r = await call("cashier", "billing", "createBill", { type: "ALCOHOL", items: [{ item_id: kf.id, name: kf.name, price: kf.price, qty: 1 }], discount: 5000, payment_method: "Cash" });
@@ -734,12 +784,9 @@ spec("billing: empty table cannot be settled", async ({ page }) => {
   const p = await page({ user: "cashier" });
   await p.goto(`${BASE}/billing`);
   await tableBtn(p, "T2").click();
-  await p.getByText("Table T2 is open.").waitFor();
-  check(await p.locator(".till-cart-foot button").isDisabled(), "settle disabled with no lines");
-  const sess = (await tables()).find((x) => x.table_no === "T2").session_id;
-  const r = await call("cashier", "billing", "settleTable", { session_id: sess, payment_method: "Cash", discount: 0 });
-  check(r.status === 409, `API refuses empty settle (${r.status})`);
-  soft(false, "info: T2 is now left OPEN with nothing on it (opening a table just to look at it occupies it; no 'close empty table' control seen)");
+  await p.getByText("Table T2 selected. It opens when you save items to it.").waitFor();
+  check(await p.locator(".till-cart-foot").getByRole("button", { name: /^Settle/ }).isDisabled(), "settle disabled with no lines");
+  check(!(await tables()).find((x) => x.table_no === "T2").session_id, "looking at a table does not open (occupy) it");
 });
 
 spec("billing: double-click on Save creates exactly one bill (direct + table)", async ({ page }) => {
@@ -757,7 +804,7 @@ spec("billing: double-click on Save creates exactly one bill (direct + table)", 
 
   await p.getByRole("tab", { name: "Table" }).click();
   await tableBtn(p, "T3").click();
-  await p.getByText("Table T3 is open.").waitFor();
+  await p.getByText("Table T3 selected. It opens when you save items to it.").waitFor();
   await addToBill(p, food[4].name);
   await openSettle(p);
   before = await billCount();
@@ -801,7 +848,7 @@ spec("cafe: Save and Save & print", async ({ page }) => {
   await dlg.getByLabel("Discount (₹)").fill("99999");
   const before = await billCount();
   check(await dlg.getByRole("button", { name: "Save", exact: true }).isDisabled(), "Save is disabled while the discount is too big");
-  check(/at most/.test(await dlg.locator(".ui-field-error").innerText()), "the reason is shown");
+  check(/can't exceed/.test(await dlg.locator(".ui-field-error").innerText()), "the reason is shown");
   check((await billCount()) === before, "no cafe bill created");
 });
 
@@ -820,7 +867,8 @@ spec("billing: bar stock limit", async ({ page }) => {
   const before = await billCount();
   await openSettle(p);
   await p.getByRole("dialog", { name: "Settle" }).getByRole("button", { name: "Save", exact: true }).click();
-  await toastText(p);
+  // Not toastText(): the "Only 2 Budweiser left" toast from the cap is still up.
+  await p.locator(".ui-toast", { hasText: /^Bill / }).waitFor();
   check((await billCount()) === before + 1, "the 2 in stock are sold");
   await p.reload();
   await p.getByRole("tab", { name: "Direct sale" }).click();
@@ -861,7 +909,7 @@ spec("qr: guest orders, reception accepts, kitchen advances, guest sees status",
   await card.waitFor();
   soft(await card.getByText("E2E Guest").isVisible(), "guest name on card");
   await card.getByRole("button", { name: "Accept to Kitchen" }).click();
-  await card.getByRole("button", { name: /Accepted/ }).waitFor();
+  await card.getByText("Accepted — queued").waitFor();
 
   const k = await page({ user: "cook", viewport: { width: 1280, height: 800 } });
   await k.goto(`${BASE}/kitchen`);
@@ -932,11 +980,11 @@ spec("bill history: search, type and date filters", async ({ page }) => {
   const all = await p.locator(".orders-list li").count();
   check(all > 0, `today has ${all} bills`);
   await p.getByRole("tab", { name: "Bar" }).click();
-  const isBar = (xs) => xs.length > 0 && xs.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase()));
+  const isBar = (xs) => xs.length > 0 && xs.every((x) => ["BAR", "CANCELLED"].includes(x.toUpperCase()));
   const barTypes = await untilList(() => p.locator(".orders-list .ui-pill").allInnerTexts(), isBar);
   // .ui-pill is text-transform: uppercase, and innerText applies it: a
   // cancelled bill reads back as "CANCELLED", not as the "Cancelled" in the JSX.
-  check(barTypes.length > 0 && barTypes.every((x) => ["ALCOHOL", "CANCELLED"].includes(x.toUpperCase())), `bar filter: ${barTypes.join(",")}`);
+  check(barTypes.length > 0 && barTypes.every((x) => ["BAR", "CANCELLED"].includes(x.toUpperCase())), `bar filter: ${barTypes.join(",")}`);
   await p.getByRole("tab", { name: "Cafe" }).click();
   const isCafe = (xs) => xs.length > 0 && xs.every((x) => ["CAFE", "CANCELLED"].includes(x.toUpperCase()));
   const cafeTypes = await untilList(() => p.locator(".orders-list .orders-mid .ui-pill").allInnerTexts(), isCafe);
@@ -1144,7 +1192,7 @@ spec("failure: settleTable timeout/500 keeps the table open and billable", async
   const p = await page({ user: "cashier" });
   await p.goto(`${BASE}/billing`);
   await tableBtn(p, "T7").click();
-  await p.getByText("Table T7 is open.").waitFor();
+  await p.getByText("Table T7 selected. It opens when you save items to it.").waitFor();
   await addToBill(p, food[7].name);
   await openSettle(p);
   await p.route("**/api/callable/billing/settleTable", (r) => r.fulfill({ status: 503, body: "" }), { times: 1 });
@@ -1192,6 +1240,7 @@ spec("failure: catalog toggle / staff deactivate / table regenerate report failu
   await p.goto(`${BASE}/staff`);
   await p.route("**/api/callable/staffAdmin/deactivateStaff", fail);
   await staffCard(p, "cashier").getByRole("button", { name: "Deactivate" }).click();
+  await p.getByRole("dialog").getByRole("button", { name: "Deactivate account" }).click();
   const t2 = await toastText(p).catch(() => "");
   soft(!/can no longer sign in/.test(t2), `deactivate failed but toast said "${t2}"`);
   await p.goto(`${BASE}/tables`);
@@ -1363,7 +1412,7 @@ spec("a11y: keyboard billing — add item, open settle, focus moves into dialog,
   await p.locator(".till-item").first().focus();
   await p.keyboard.press("Enter");
   check((await p.locator(".till-lines li").count()) === 1, "Enter on an item adds it");
-  await p.locator(".till-cart-foot button").focus();
+  await p.locator(".till-cart-foot").getByRole("button", { name: /^Settle/ }).focus();
   await p.keyboard.press("Enter");
   await p.getByRole("dialog", { name: "Settle" }).waitFor();
   const inDialog = await p.evaluate(() => !!document.activeElement?.closest("[role=dialog]"));
@@ -1449,7 +1498,7 @@ spec("table: add, increase, decrease and remove lines; saved lines survive a rel
   const p = await page({ user: "cashier" });
   await p.goto(`${BASE}/billing`);
   await tableBtn(p, t.table_no).click();
-  await p.getByText(`Table ${t.table_no} is open.`).waitFor();
+  await p.getByText(`Table ${t.table_no} selected. It opens when you save items to it.`).waitFor();
   await addToBill(p, a.name, 2);
   await addToBill(p, b.name, 1);
   await addToBill(p, c.name, 1);
@@ -1469,6 +1518,7 @@ spec("table: add, increase, decrease and remove lines; saved lines survive a rel
   await p.waitForFunction(() => document.querySelectorAll(".till-cart .till-lines li").length === 2, null, { timeout: 8000 });
   check((await qtyGroup(p, b.name).locator(".num").innerText()) === "2", "quantities survive a reload");
 
+  await p.getByLabel("GST percentage").fill("0"); // the total is then the kept lines alone
   await openSettle(p);
   await p.getByRole("dialog", { name: "Settle" }).getByRole("button", { name: "Save", exact: true }).click();
   const no = (await toastText(p)).match(/(FOOD-\d+)/)?.[1];
@@ -1479,16 +1529,17 @@ spec("table: add, increase, decrease and remove lines; saved lines survive a rel
 spec("table: a table opened by mistake can be released while empty, not once it has items", async ({ page }) => {
   const [a] = await sellable("food");
   const t = await freeTable("T6");
+  // Tapping a table no longer opens it; an empty open table comes from opening it and saving nothing.
+  await call("cashier", "billing", "openTable", { table_id: t.id });
   const p = await page({ user: "cashier" });
   await p.goto(`${BASE}/billing`);
   await tableBtn(p, t.table_no).click();
-  await p.getByText(`Table ${t.table_no} is open.`).waitFor();
   await p.getByRole("button", { name: "Release table" }).click();
   check(/free again/.test(await toastText(p)), "confirms the table is free");
   check((await tables()).find((x) => x.table_no === t.table_no).status !== "open", "table is free on the server");
 
   await tableBtn(p, t.table_no).click();
-  await p.getByText(`Table ${t.table_no} is open.`).waitFor();
+  await p.getByText(`Table ${t.table_no} selected. It opens when you save items to it.`).waitFor();
   await addToBill(p, a.name, 1);
   check((await p.getByRole("button", { name: "Release table" }).count()) === 0, "no Release once something is on the table");
   await p.getByRole("button", { name: "Save to table" }).click();
@@ -1504,7 +1555,7 @@ spec("print: a mixed table prints two receipts whose amounts match the stored bi
   const p = await page({ user: "cashier" });
   await p.goto(`${BASE}/billing`);
   await tableBtn(p, t.table_no).click();
-  await p.getByText(`Table ${t.table_no} is open.`).waitFor();
+  await p.getByText(`Table ${t.table_no} selected. It opens when you save items to it.`).waitFor();
   await addToBill(p, a.name, 1);
   await p.getByRole("button", { name: "Save to table" }).click();
   await toastText(p);
@@ -1516,7 +1567,7 @@ spec("print: a mixed table prints two receipts whose amounts match the stored bi
   await p.getByRole("dialog", { name: "Settle" }).getByRole("button", { name: /Save & print/ }).click();
   await p.waitForFunction(() => window.__prints === 1, null, { timeout: 10000 });
   const receipts = await p.locator(".print-area .receipt").evaluateAll((els) =>
-    els.map((el) => ({ no: el.querySelector(".receipt-no")?.textContent?.trim(), total: el.querySelector(".receipt-grand .num")?.textContent?.trim() })),
+    els.map((el) => ({ no: el.querySelector(".receipt-no")?.textContent?.match(/[A-Z]+-\d+/)?.[0], total: el.querySelector(".receipt-grand .num")?.textContent?.trim() })),
   );
   check(receipts.length === 2, `two receipts, one per bill: ${JSON.stringify(receipts)}`);
   for (const r of receipts) {
@@ -1534,12 +1585,13 @@ spec("prices: a price changed while a till is open bills and prints the NEW pric
   const newPrice = a.price + 15;
   check((await call("admin", "catalogAdmin", "upsertCatalogItem", { id: a.id, kind: "food", price: newPrice })).status === 200, "manager changes the price");
   try {
+    await p.getByLabel("GST percentage").fill("0"); // so the bill total is the item price alone
     await openSettle(p);
     await p.getByRole("dialog", { name: "Settle" }).getByRole("button", { name: /Save & print/ }).click();
     await p.waitForFunction(() => window.__prints === 1, null, { timeout: 10000 });
     // textContent: the print area is laid out but invisible on screen, so innerText is empty.
     const total = (await p.locator(".print-area .receipt-grand .num").textContent()).replace(/,/g, "");
-    const no = (await p.locator(".print-area .receipt-no").textContent()).trim();
+    const no = (await p.locator(".print-area .receipt-no").textContent()).match(/[A-Z]+-\d+/)[0];
     const bill = (await call("admin", "queries", "listOrders", { type: "FOOD", date: "", search: no, limit: 5 })).body.orders[0];
     check(bill.grand_total === newPrice, `stored at the menu's new price ${newPrice} (got ${bill.grand_total})`);
     check(Number(total) === newPrice, `receipt prints ${total}, the price actually charged`);
@@ -1614,7 +1666,7 @@ spec("waiter: happy path tablet → billing → KOT once → kitchen → waiter 
   await card.waitFor();
   check(await card.getByText("Waiter: waiter1").isVisible(), "billing sees the waiter's name");
   await card.getByRole("button", { name: "Accept to Kitchen" }).click();
-  await card.getByRole("button", { name: /Accepted/ }).waitFor();
+  await card.getByText("Accepted — queued").waitFor();
   await w.getByText("Accepted").first().waitFor({ timeout: 5000 });
 
   // The board shows Accepted before the server answers; wait for the ticket itself.
@@ -1634,7 +1686,7 @@ spec("waiter: happy path tablet → billing → KOT once → kitchen → waiter 
     await ticket.click();
     await k.waitForTimeout(600);
   }
-  await w.locator(".wtr-ord", { hasText: mine.order_no }).getByText("Completed").waitFor({ timeout: 6000 });
+  await w.locator(".wtr-ord", { hasText: mine.order_no }).getByText("Served", { exact: true }).waitFor({ timeout: 6000 });
 
   const settled = await call("cashier", "billing", "settleTable", { session_id: sess.session_id, payment_method: "UPI" });
   check(settled.status === 200, `settled (${settled.status})`);

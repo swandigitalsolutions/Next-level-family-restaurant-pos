@@ -2,9 +2,10 @@
  * The shared primitives. Everything is at least 48px tall because staff use
  * these one-handed, at speed, sometimes with wet hands.
  */
-import { cloneElement, isValidElement, useEffect, useId, useRef, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from "react";
+import { cloneElement, isValidElement, useId, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { money } from "../lib/format";
+import { useDialog } from "./useDialog";
 import "./ui.css";
 
 /* ── buttons ───────────────────────────────────────────────────────────── */
@@ -56,46 +57,7 @@ export function Sheet({
   children: ReactNode;
   footer?: ReactNode;
 }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") return onClose();
-      /* aria-modal says the page behind is inert, so Tab has to stay in here;
-         without this a keyboard user tabbed straight out of an open Settle
-         sheet into the menu grid behind the backdrop. */
-      if (e.key !== "Tab" || !dialogRef.current) return;
-      const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
-      )].filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const inside = dialogRef.current.contains(document.activeElement);
-      if (e.shiftKey && (document.activeElement === first || !inside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  /* Move focus into the dialog when it opens and give it back when it closes.
-     Keyed on `open` alone: onClose is a fresh function most renders, and
-     re-running this would yank focus out of a field mid-typing. */
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (previous && document.contains(previous)) previous.focus({ preventScroll: true });
-    };
-  }, [open]);
+  const dialogRef = useDialog(open, onClose);
 
   if (!open) return null;
   /* Portalled to <body>. Rendered in place, any ancestor with a transform,
@@ -141,7 +103,8 @@ export function Field({
   label: string;
   hint?: string;
   error?: string;
-  children: ReactNode;
+  /* A function child gets the aria props to put on a control nested inside a wrapper (#68). */
+  children: ReactNode | ((aria: { "aria-describedby"?: string; "aria-invalid"?: true }) => ReactNode);
 }) {
   /* The hint or error sits OUTSIDE the <label>, so it is not read as part of
      the control's name, and is wired to it as its description instead
@@ -150,7 +113,9 @@ export function Field({
   const id = useId();
   const note = error ?? hint;
   const noteId = note ? `${id}-note` : undefined;
-  const control = isValidElement<Record<string, unknown>>(children)
+  const control = typeof children === "function"
+    ? children({ "aria-describedby": noteId, ...(error ? { "aria-invalid": true as const } : {}) })
+    : isValidElement<Record<string, unknown>>(children)
     ? cloneElement(children, {
         "aria-describedby": [children.props["aria-describedby"], noteId].filter(Boolean).join(" ") || undefined,
         ...(error ? { "aria-invalid": true } : {}),
@@ -222,12 +187,9 @@ export function Pill({ tone = "neutral", children }: { tone?: PillTone; children
   return <span className={`ui-pill ui-pill-${tone}`}>{children}</span>;
 }
 
-export function EmptyState({ icon, title, hint }: { icon: string; title: string; hint?: string }) {
+export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
     <div className="ui-empty">
-      <span className="ui-empty-icon" aria-hidden="true">
-        {icon}
-      </span>
       <strong>{title}</strong>
       {hint && <span>{hint}</span>}
     </div>
@@ -273,13 +235,16 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  scroll,
 }: {
   options: Array<{ value: T; label: string; count?: number }>;
   value: T;
   onChange: (next: T) => void;
+  /** A long row (menu categories): one line that scrolls by itself. */
+  scroll?: boolean;
 }) {
   return (
-    <div className="ui-seg" role="tablist">
+    <div className={scroll ? "ui-seg is-scroll" : "ui-seg"} role="tablist">
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -287,7 +252,7 @@ export function Segmented<T extends string>({
           role="tab"
           aria-selected={value === opt.value}
           className={value === opt.value ? "is-active" : ""}
-          onClick={() => onChange(opt.value)}
+          onClick={() => value !== opt.value && onChange(opt.value)} // U1: the active tab is not a change
         >
           {opt.label}
           {opt.count !== undefined && <em className="num">{opt.count}</em>}

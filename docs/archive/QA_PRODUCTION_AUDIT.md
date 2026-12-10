@@ -51,7 +51,7 @@ defect is either fixed with a regression test or listed under
 
 **Four lines of work.** Work was split across parallel audits: backend/API/DB,
 security, frontend/Playwright, and deployment. The lead folded the results
-together and fixed what fell between them. A separate Claude session (b1)
+together and fixed what fell between them. A separate workstream (b1)
 working on the same tree independently fixed five UI and printing issues; they
 are included here, credited, and not double-counted. A WIP commit
 (`42f4779`) was made by that session partway through and pushed, at the

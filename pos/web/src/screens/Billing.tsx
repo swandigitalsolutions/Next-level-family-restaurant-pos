@@ -20,9 +20,11 @@ import { useMediaQuery } from "../lib/useMediaQuery";
 import { callable } from "../lib/api";
 import { usePendingSale } from "../lib/usePendingSale";
 import { PendingSaleBanner } from "../components/PendingSaleBanner";
+import { MenuFilter } from "../components/MenuFilter";
 import type { PendingSale } from "../lib/pendingSale";
-import { byTableNo, invoiceDate, money } from "../lib/format";
+import { byTableNo, invoiceDate, money, plural } from "../lib/format";
 import { useSession } from "../lib/session";
+import { draftKey, readDraft, writeDraft } from "../lib/draftCart";
 import { DEFAULT_GST_PERCENT, discountError, GST_ERROR, GST_SLABS, percentOff, previewBills, splitGst, toPaise } from "../lib/billMath";
 import {
   Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast,
@@ -48,13 +50,16 @@ interface Line {
 }
 
 const lineTotal = (l: Line) => l.price * l.qty;
+const VOID_REASONS = ["Guest changed mind", "Wrong item entered", "Item not available", "Quality complaint"];
 
 export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const isBar = kind === "alcohol";
   const [mode, setMode] = useState<"table" | "direct">("table");
   const [sessionId, setSessionId] = useState<string | null>(null);
-  // Table mode bills a table: nothing is added or settled until one is open.
-  const needsTable = mode === "table" && !sessionId;
+  // #65: a free table tapped is only selected; its first save opens (occupies) it.
+  const [picked, setPicked] = useState<TableRow | null>(null);
+  // Table mode bills a table: nothing is added or settled until one is chosen.
+  const needsTable = mode === "table" && !sessionId && !picked;
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState<string | "all">("all");
@@ -62,7 +67,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const [settleOpen, setSettleOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const role = useSession({ optional: true })?.role;
+  const [showCustomer, setShowCustomer] = useState(false);
+  const me = useSession({ optional: true });
+  const role = me?.role;
   const [discount, setDiscount] = useState("0");
   /* Cashiers are told "give them ten percent" as often as "take fifty off",
      and doing that arithmetic by hand at the counter is where wrong discounts
@@ -155,25 +162,72 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      table / Discard / Cancel), never silently drops them. */
   const [leaving, setLeaving] = useState<null | (() => void)>(null);
   const sig = (ls: Line[]) => JSON.stringify(ls.map((l) => [l.item_id, l.qty, l.order_ref ?? null]));
-  const dirty = !!sessionId && sig(lines) !== sig(baseline.current);
+  const dirty = !!(sessionId || picked) && sig(lines) !== sig(baseline.current);
   const leave = (next: () => void) => (dirty ? setLeaving(() => next) : next());
 
   /** Reload the open table from the server, keeping what the cashier added
    * since it was loaded (untagged qty beyond the loaded bill) on top. */
   function reloadTable() {
     if (!sessionId) return;
+    keep.current = unsaved();
+    loadedSessionId.current = null;
+    session.reload();
+  }
+
+  /** What the cashier added to the table since it was loaded: untagged qty
+   * beyond the loaded bill (all of it on a table not yet opened). */
+  function unsaved(): Line[] {
     const had = new Map<string, number>();
     for (const l of baseline.current) if (!l.order_ref) had.set(String(l.item_id), (had.get(String(l.item_id)) ?? 0) + l.qty);
-    keep.current = [];
+    const out: Line[] = [];
     for (const l of lines) {
       if (l.order_ref) continue;
       const covered = Math.min(l.qty, had.get(String(l.item_id)) ?? 0);
       had.set(String(l.item_id), (had.get(String(l.item_id)) ?? 0) - covered);
-      if (l.qty > covered) keep.current.push({ ...l, qty: l.qty - covered });
+      if (l.qty > covered) out.push({ ...l, qty: l.qty - covered });
     }
-    loadedSessionId.current = null;
-    session.reload();
+    return out;
   }
+
+  /* A6: a session that ends mid-sale (expired, signed out elsewhere) must not
+     lose what was rung up. The unsaved part of the bill is kept on this device
+     under the cashier and till; the same cashier gets it back on signing in,
+     another never sees it. A table's additions go back onto that table (#53),
+     but only onto the same bill (A6-a): once it is settled and a new party sits
+     down (another session), the old items must not land on their bill. */
+  const draftAt = draftKey(me?.user?.id, isBar ? "ALCOHOL" : "FOOD");
+  const [draft] = useState(() => readDraft<{ tableId: string | null; tableNo?: string; sessionId: string | null; lines: Line[]; discount: string; discountMode: "amount" | "percent" }>(draftAt));
+  const [restored, setRestored] = useState<string | null>(null);
+  const [lost, setLost] = useState<string | null>(null);
+  const forTable = useRef(draft?.tableId && draft.lines?.length ? draft : null); // waits for the table list
+  useEffect(() => {
+    if (!draft?.lines?.length || draft.tableId) return;
+    setMode("direct");
+    setLines(draft.lines);
+    setDiscount(draft.discount);
+    setDiscountMode(draft.discountMode);
+    setRestored("Your unsaved bill was restored. Check it before settling.");
+  }, [draft]);
+  useEffect(() => {
+    const d = forTable.current;
+    if (!d || !tables.data) return;
+    forTable.current = null;
+    const t = tables.data.find((x) => x.id === d.tableId);
+    if (!t || (d.sessionId ? t.session_id !== d.sessionId : t.session_id)) {
+      writeDraft(draftAt, null);
+      return setLost(`Not restored: Table ${d.tableNo ?? ""}'s bill was closed.`);
+    }
+    orphan.current = { tableId: t.id, lines: d.lines };
+    setRestored(`Your unsaved items for Table ${t.table_no} were restored. Check them and save to the table.`);
+    void openTable(t);
+  }, [tables.data]); // eslint-disable-line react-hooks/exhaustive-deps -- once the table list is in
+  useEffect(() => {
+    // Not while kept lines wait for their table, nor while a table loads.
+    if (forTable.current || orphan.current || (sessionId && loadedSessionId.current !== sessionId)) return;
+    const add = mode === "direct" ? lines : sessionId || picked ? unsaved() : [];
+    const tableId = mode === "table" ? picked?.id ?? session.data?.table_id ?? null : null;
+    writeDraft(draftAt, add.length && { tableId, tableNo: picked?.table_no ?? session.data?.table_no, sessionId: mode === "table" ? sessionId : null, lines: add, discount, discountMode });
+  });
 
   /* The key identifies a CART, not an attempt, so it rotates when the contents
      change. Without this: attempt one succeeds but its response is lost, the
@@ -187,6 +241,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   function restoreSale(p: PendingSale) {
     setMode("direct");
     setSessionId(null);
+    setPicked(null);
     setLines(p.lines as Line[]);
     setDiscount(p.discount);
     setDiscountMode(p.discountMode === "percent" ? "percent" : "amount");
@@ -203,8 +258,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   }, [items.data, search, categoryId]);
 
   const subtotal = lines.reduce((a, l) => a + lineTotal(l), 0);
-  /* Tax before any discount: only what a percentage is worked out against.
-     The bill itself is taxed on the value AFTER the discount (T-06, CGST Act
+  /* The bill is taxed on the value AFTER the discount (T-06, CGST Act
      s.15(3)(a)) — see `split` and lib/billMath, which mirror the server. */
   const previewLines = useMemo(
     () => lines.map((l) => ({ kind: l.item_kind === "alcohol" ? ("alcohol" as const) : ("food" as const), lineTotal: lineTotal(l), taxRate: l.tax_rate })),
@@ -215,7 +269,6 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const showGst = !isBar || lines.some((l) => l.item_kind !== "alcohol");
   const gstValid = !showGst || (gst.trim() !== "" && GST_SLABS.includes(Number(gst)));
   const gstNum = showGst && gstValid ? Number(gst) : 0;
-  const preDiscountTax = previewBills(previewLines, 0, gstNum).reduce((a, g) => a + toPaise(g.tax), 0) / 100;
   const discountInput = Math.max(0, Number(discount) || 0);
   // A percentage comes off the bill before tax (#35); see percentOff.
   const discountNum = discountMode === "percent" ? percentOff(discountInput, subtotal) : discountInput;
@@ -310,8 +363,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
 
   async function openTable(table: TableRow, sure = false) {
     const carry = orphan.current?.tableId === table.id ? orphan.current.lines : null; // #53
-    if (!sure && !carry && dirty && table.session_id !== sessionId) return leave(() => openTable(table, true));
+    if (table.id === picked?.id) return;
+    if (!sure && !carry && dirty && (!!picked || table.session_id !== sessionId)) return leave(() => openTable(table, true));
     orphan.current = null;
+    setPicked(null);
     if (table.session_id) {
       // Always the bill as it is NOW (R1-17): the same table again is
       // re-fetched, keeping what the cashier added; another table starts clean.
@@ -321,16 +376,31 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       setSessionId(table.session_id);
       return;
     }
+    baseline.current = [];
+    setSessionId(null);
+    setPicked(table);
+    setLines(carry ?? []);
+  }
+
+  /** #65: open the picked table now that something is saved to it. */
+  async function openPicked(table: TableRow): Promise<string | null> {
     const out = await action.run(() =>
-      callable<{ session: { id: string } }>("billing", "openTable", { table_id: table.id, customer_name: customerName || "Walk-in" }),
+      callable<{ session: { id: string; version: number }; created: boolean }>("billing", "openTable", { table_id: table.id, customer_name: customerName || "Walk-in" }),
     );
-    if (out) {
-      // A brand-new session has no saved lines to copy in, so mark it loaded.
-      loadedSessionId.current = out.session.id;
-      setSessionId(out.session.id);
-      setLines(carry ?? []);
-      tables.reload();
+    if (!out) return null;
+    setPicked(null);
+    setSessionId(out.session.id);
+    tables.reload();
+    // #69: opened elsewhere first - load its bill with the typed lines on top, to check and save.
+    if (!out.created) {
+      keep.current = lines;
+      flash(`Table ${table.table_no} was just opened on another device: its bill is loaded with your items added. Check it and save again.`);
+      return null;
     }
+    // A brand-new session has no saved lines to copy in, so mark it loaded.
+    loadedSessionId.current = out.session.id;
+    loadedVersion.current = out.session.version;
+    return out.session.id;
   }
 
   /** Free an empty table that was opened by mistake (billing.releaseTable). */
@@ -374,13 +444,26 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   /** Push the working lines onto the session. Returns false if the write
    *  failed, so a caller that is about to bill can stop rather than charge
    *  for a stale basket. */
-  async function pushSession(): Promise<boolean> {
-    if (!sessionId) return true;
+  async function pushSession(reason?: string): Promise<string | false> {
+    // #71: saved items taken off (sent to the kitchen, or bar stock) are a void: ask why first.
+    const byId = (ls: Line[]) => {
+      const m = new Map<string, { name: string; qty: number }>();
+      for (const l of ls) if (!l.order_ref) m.set(String(l.item_id), { name: l.item_name, qty: (m.get(String(l.item_id))?.qty ?? 0) + l.qty });
+      return m;
+    };
+    const now = byId(lines);
+    const off = [...byId(baseline.current)].flatMap(([k, b]) => (b.qty > (now.get(k)?.qty ?? 0) ? [`${b.qty - (now.get(k)?.qty ?? 0)} × ${b.name}`] : []));
+    if (off.length && !reason) {
+      setVoidAsk(off);
+      return false;
+    }
+    const id = sessionId ?? (picked && (await openPicked(picked)));
+    if (!id) return false;
     let stale = false;
     let released = false;
     const out = await action.run(() =>
       callable<TableSession>("queries", "saveTableSession", {
-        id: sessionId,
+        id,
         version: loadedVersion.current,
         items: lines.map((l) => ({
           item_kind: l.item_kind,
@@ -395,6 +478,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         })),
         customer_name: customerName || "Walk-in",
         customer_phone: customerPhone || "-",
+        void_reason: reason,
       }).catch((e) => {
         stale = /changed on another device/i.test(String(e?.message));
         released = e?.status === 404;
@@ -416,7 +500,19 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     }
     loadedVersion.current = out.version!; // every save returns the bill's new version
     baseline.current = lines;
-    return true;
+    return id;
+  }
+
+  /* #71: what the kitchen has served stays on the bill (the server refuses it too). */
+  const servedOf = (l: Line) => (l.order_ref ? 0 : session.data?.served?.[String(l.item_id)] ?? 0);
+  const [voidAsk, setVoidAsk] = useState<string[] | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  async function confirmVoid() {
+    if (!(await pushSession(voidReason.trim()))) return;
+    setVoidAsk(null);
+    setVoidReason("");
+    flash("Saved to the table");
+    tables.reload();
   }
 
   /** The "Save to table" button: push, then say so. */
@@ -490,7 +586,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     lastPrintChoice.current = doPrint;
     let settled = false;
 
-    if (mode === "table" && sessionId) {
+    if (mode === "table") {
       /* Bill what is on the screen.
          settleTable charges whatever the SERVER has saved against the session,
          while the receipt is printed from the lines in front of the cashier.
@@ -498,11 +594,12 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
          without this flush the customer was charged for less than they ate and
          the paper disagreed with the bill. Pushing the lines first makes the
          two the same thing. */
-      if (!(await pushSession())) return;
+      const id = await pushSession();
+      if (!id) return;
 
       const out = await action.run(() =>
         callable<{ bills: Array<{ id: string; bill_no: string }> }>("billing", "settleTable", {
-          session_id: sessionId,
+          session_id: id,
           version: loadedVersion.current,
           payment_method: method,
           discount: discountNum,
@@ -585,25 +682,29 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
 
 
   // Both null on a free table, so only look one up for an open session.
-  const activeTable = sessionId ? tables.data?.find((t) => t.session_id === sessionId) : undefined;
+  const activeTable = sessionId ? tables.data?.find((t) => t.session_id === sessionId) : picked ?? undefined;
 
   /* The bill itself. Defined once and placed either in the docked panel or
      in the sheet — rendering it twice would mean two sets of the customer,
      phone and discount fields fighting over the same state. */
-  const billBody = (
+  /* #81: the lines (and customer) scroll; the adjusters and totals stay put
+     above Settle in the docked panel. The sheet shows the three in order. */
+  const billLines = (
     <>
           <ul className="till-lines">
             {lines.map((l, i) => (
               <li key={`${l.item_id}-${i}`}>
                 <div className="till-line-text">
-                  <strong>{l.item_name}</strong>
+                  <strong title={l.item_name}>{l.item_name}</strong>
                   <span className="num">
                     {money(l.price)}
                     {l.tax_rate > 0 ? ` + ${l.tax_rate}% tax` : ""}
                   </span>
+                  {l.qty <= servedOf(l) && <small className="till-line-served">Served — can't be removed</small>}
                 </div>
                 <NumberStepper
                   value={l.qty}
+                  min={servedOf(l)}
                   onChange={(q) => setQty(i, q)}
                   max={stockLeft(l.item_id) ?? undefined}
                   ariaLabel={`Quantity of ${l.item_name}`}
@@ -613,12 +714,26 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             ))}
           </ul>
     
-          <Field label="Customer name (optional)">
-            <Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-          </Field>
-          <Field label="Phone (optional)">
-            <Input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} inputMode="tel" />
-          </Field>
+          {/* #81: rarely used, so folded away; the bill and Settle get the room.
+              M4: before a table is picked there is no bill to adjust. */}
+          {needsTable ? (
+            <p className="till-pick-first">Pick a table or start a Direct sale</p>
+          ) : showCustomer || customerName || customerPhone ? (
+            <>
+              <Field label="Customer name (optional)">
+                <Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+              </Field>
+              <Field label="Phone (optional)">
+                <Input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} inputMode="tel" />
+              </Field>
+            </>
+          ) : (
+            <button type="button" className="till-link till-add-customer" onClick={() => setShowCustomer(true)}>+ Add customer</button>
+          )}
+    </>
+  );
+  const billAdjust = (
+    <fieldset className="till-adjust" disabled={needsTable}>
           <Field
             label="Discount"
             error={discountProblem}
@@ -628,8 +743,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
                 : undefined
             }
           >
-            <div className="till-discount">
+            {(aria) => <div className="till-discount">
               <Input
+                {...aria}
                 value={discount}
                 onChange={(e) => setDiscount(e.target.value)}
                 inputMode="decimal"
@@ -655,13 +771,13 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
                   %
                 </button>
               </div>
-            </div>
+            </div>}
           </Field>
           {showGst && (
             <Field
               label="GST %"
               error={gstValid ? undefined : GST_ERROR}
-              hint={gstValid && gstNum > 0 ? `CGST ${gstNum / 2}% + SGST ${gstNum / 2}%, on the food after any discount` : gstValid ? "No GST on this bill" : undefined}
+              hint={gstValid && gstNum === 0 ? "No GST on this bill" : undefined} /* the totals show the CGST/SGST split */
             >
               <Input value={gst} onChange={(e) => setGst(e.target.value)} inputMode="numeric" aria-label="GST percentage" />
             </Field>
@@ -673,7 +789,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
               <option value="Card">Card</option>
             </Select>
           </Field>
-
+    </fieldset>
+  );
+  const billTotals = (
           <dl className="till-totals">
             <dt>Subtotal</dt>
             <dd className="num">{money(subtotal)}</dd>
@@ -706,8 +824,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             <dt className="is-total">Total</dt>
             <dd className="is-total num">{money(grandTotal)}</dd>
           </dl>
-    </>
   );
+  const billBody = <>{billLines}{billAdjust}{billTotals}</>;
 
   return (
     <div className={`till${isBar ? " is-bar" : ""}`}>
@@ -718,21 +836,57 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       <div className="till-main">
         <header className="till-head">
           <h1>{isBar ? "Bar billing" : "Food billing"}</h1>
-          {isBar && <p className="till-taxnote">Every drink is taxed at its own rate. Food on a table bill takes the GST % set on the bill.</p>}
-        </header>
-
-        <Segmented
+          <Segmented
           value={mode}
           onChange={(m) => leave(() => {
             setMode(m);
             setLines([]);
             setSessionId(null);
+            setPicked(null);
           })}
           options={[
             { value: "table" as const, label: "Table" },
             { value: "direct" as const, label: "Direct sale" },
           ]}
-        />
+          />
+          {mode === "table" && picked && (
+            <p className="till-session-note">
+              Table {picked.table_no} selected. It opens when you save items to it.{" "}
+              {lines.length > 0 && (
+                <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
+                  Save to table
+                </button>
+              )}
+            </p>
+          )}
+          {mode === "table" && sessionId && (
+            <p className="till-session-note">
+              Table {activeTable?.table_no ?? session.data?.table_no} is open.{" "}
+              <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
+                Save to table
+              </button>
+              {lines.length > 0 && (
+                <>
+                  {" · "}
+                  <button type="button" className="till-link" onClick={openMove} disabled={action.busy}>
+                    Move
+                  </button>
+                </>
+              )}
+              {/* Opened by mistake, or just to look: free it again. Only while
+                  nothing is on it — anything with a line is a sale and settles. */}
+              {lines.length === 0 && (sessionLines?.length ?? 0) === 0 && (
+                <>
+                  {" · "}
+                  <button type="button" className="till-link" onClick={releaseTable} disabled={action.busy}>
+                    Release table
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+          {isBar && <p className="till-taxnote">Every drink is taxed at its own rate. Food on a table bill takes the GST % set on the bill.</p>}
+        </header>
 
         {mode === "table" && (
           <section className="till-tables" aria-label="Tables">
@@ -744,19 +898,19 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
                   <button
                     key={t.id}
                     type="button"
-                    className={`till-table${t.status === "open" ? " is-open" : ""}${t.pending ? " is-pending" : ""}${t.session_id === sessionId ? " is-active" : ""}`}
+                    className={`till-table${t.status === "open" ? " is-open" : ""}${t.pending ? " is-pending" : ""}${t.id === activeTable?.id ? " is-active" : ""}`}
                     onClick={() => openTable(t)}
                   >
                     <strong>{t.table_no}</strong>
                     {t.status === "open" ? (
                       <>
-                        <span className="num">{money(t.grand_total)}</span>
-                        <em className="num">{t.item_count} items</em>
+                        <span className="num">{money(t.payable ?? t.grand_total)}</span>
+                        <em className="num">{plural(t.item_count, "item")}</em>
                       </>
                     ) : (
-                      <span>{t.seats} seats</span>
+                      <span>{plural(t.seats, "seat")}</span>
                     )}
-                    {!!t.pending && <b className="till-table-pending">{t.pending} order{t.pending > 1 ? "s" : ""} pending</b>}
+                    {!!t.pending && <b className="till-table-pending">{t.pending} pending</b>}
                   </button>
                 ))}
               </div>
@@ -764,54 +918,35 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           </section>
         )}
 
-        {mode === "table" && sessionId && (
-          <p className="till-session-note">
-            Table {activeTable?.table_no ?? session.data?.table_no} is open.{" "}
-            <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
-              Save to table
-            </button>
-            {lines.length > 0 && (
-              <>
-                {" · "}
-                <button type="button" className="till-link" onClick={openMove} disabled={action.busy}>
-                  Move
-                </button>
-              </>
-            )}
-            {/* Opened by mistake, or just to look: free it again. Only while
-                nothing is on it — anything with a line is a sale and settles. */}
-            {lines.length === 0 && (sessionLines?.length ?? 0) === 0 && (
-              <>
-                {" · "}
-                <button type="button" className="till-link" onClick={releaseTable} disabled={action.busy}>
-                  Release table
-                </button>
-              </>
-            )}
-          </p>
-        )}
-
-        <div className="till-search">
-          <Input placeholder="Search the menu…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search the menu" />
-        </div>
-
-        <Segmented
+        <MenuFilter
+          search={search}
+          onSearch={setSearch}
+          label="Search the menu"
           value={categoryId}
           onChange={setCategoryId}
-          options={[
-            { value: "all" as const, label: "All" },
-            ...(categories.data ?? []).map((c) => ({ value: c.id, label: c.name })),
-          ]}
+          categories={[{ value: "all" as const, label: "All" }, ...(categories.data ?? []).map((c) => ({ value: c.id, label: c.name }))]}
         />
 
         {items.error && <ErrorNote message={items.error} onRetry={items.reload} />}
         {action.error && <ErrorNote message={action.error} />}
         <PendingSaleBanner pending={pending} onRestore={restoreSale} />
+        {restored && (
+          <p className="till-session-note" role="status">
+            {restored}{" "}
+            <button type="button" className="till-link" onClick={() => setRestored(null)}>OK</button>
+          </p>
+        )}
+        {lost && (
+          <p className="till-session-note" role="status">
+            {lost}{" "}
+            <button type="button" className="till-link" onClick={() => setLost(null)}>Discard</button>
+          </p>
+        )}
 
         {items.initial ? (
           <Spinner label="Loading the menu" />
         ) : visibleItems.length === 0 ? (
-          <EmptyState icon="🔎" title="Nothing matches" hint="Try a different search or category." />
+          <EmptyState title="Nothing matches" hint="Try a different search or category." />
         ) : (
           <div className="till-grid">
             {visibleItems.map((item) => {
@@ -858,7 +993,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           <button type="button" className="till-bar" onClick={() => setBillOpen(true)}>
             <span className="till-bar-count num">{itemCount}</span>
             <span>View bill</span>
-            <strong className="num">{money(subtotal + preDiscountTax)}</strong>
+            <strong className="num">{money(grandTotal)}</strong>
           </button>
         )}
 
@@ -870,11 +1005,13 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
            rendered once, in whichever container this screen width calls for. */
         <aside className="till-cart" aria-label="Current bill">
           <header className="till-cart-head">
-            <strong>{mode === "table" ? `Table ${activeTable?.table_no ?? "—"}` : "Counter sale"}</strong>
-            <span>{itemCount} item{itemCount === 1 ? "" : "s"}</span>
+            <strong>{mode === "direct" ? "Counter sale" : activeTable ? `Table ${activeTable.table_no}` : "No table selected"}</strong>
+            <span>{plural(itemCount, "item")}</span>
           </header>
-          <div className="till-cart-body">{billBody}</div>
+          <div className="till-cart-body">{billLines}</div>
           <footer className="till-cart-foot">
+            {billAdjust}
+            {billTotals}
             <Button variant="primary" large block onClick={() => setSettleOpen(true)} disabled={!canSettle}>
               Settle {money(grandTotal)}
             </Button>
@@ -884,8 +1021,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         <Sheet
           open={billOpen}
           onClose={() => setBillOpen(false)}
-          title={mode === "table" ? `Table ${activeTable?.table_no ?? ""} bill` : "Counter sale"}
-          subtitle={`${itemCount} item${itemCount === 1 ? "" : "s"}`}
+          title={mode === "direct" ? "Counter sale" : activeTable ? `Table ${activeTable.table_no} bill` : "No table selected"}
+          subtitle={plural(itemCount, "item")}
           footer={
             <>
               <Button onClick={() => setBillOpen(false)}>Keep adding</Button>
@@ -915,6 +1052,33 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         }
       >
         <p>Items added to this table have not been saved to its bill.</p>
+      </Sheet>
+
+      <Sheet
+        open={!!voidAsk}
+        onClose={() => setVoidAsk(null)}
+        title="Remove sent items?"
+        subtitle="These have gone to the kitchen. The owner sees each removal and its reason in the audit log."
+        footer={
+          <>
+            <Button onClick={() => setVoidAsk(null)}>Cancel</Button>
+            <Button variant="primary" disabled={action.busy || !voidReason.trim()} onClick={confirmVoid}>
+              Remove and save
+            </Button>
+          </>
+        }
+      >
+        <ul className="till-void-list">{voidAsk?.map((t) => <li key={t}>{t}</li>)}</ul>
+        <div className="till-void-reasons">
+          {VOID_REASONS.map((r) => (
+            <Button key={r} variant={voidReason === r ? "primary" : "secondary"} aria-pressed={voidReason === r} onClick={() => setVoidReason(r)}>
+              {r}
+            </Button>
+          ))}
+        </div>
+        <Field label="Reason">
+          <Input value={voidReason} onChange={(e) => setVoidReason(e.target.value)} maxLength={300} />
+        </Field>
       </Sheet>
 
       <Sheet

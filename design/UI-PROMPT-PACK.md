@@ -1,6 +1,6 @@
 # Next Level Family Restaurant — POS UI Prompt Pack (React)
 
-Prompts for generating the POS front-end in Claude. **Paste Prompt 0 first**
+Prompts for generating the POS front-end. **Paste Prompt 0 first**
 and keep that chat open — every later prompt builds on the design system it
 establishes. Then run the screen prompts one at a time, in any order you like.
 

@@ -24,6 +24,7 @@ import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
 import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
 import { waiterDisplayStatus } from "../../lib/waiterStatus";
+import { kitchenTicketRow } from "../../lib/ticketRow";
 import { cleanText } from "../../lib/cleanText";
 import { releaseIdleTables, TABLE_TX } from "../../lib/tableSession";
 import { cancelKitchenTicketInTx } from "../../lib/kitchenCancel";
@@ -224,6 +225,28 @@ export const handler = dispatch({
   async createOrder(body, event) {
     const caller = assertRole(event as any, WAITER_ROLES);
     return placeOrder(caller, { tableId: body?.tableId, items: body?.items, note: body?.note, clientRef: body?.clientRef });
+  },
+
+  /** V16: what is already on a table - every KOT on its open bill (any
+   * waiter's, the guest's or the till's) with its kitchen status, and today's
+   * orders still waiting for billing. Dish names and quantities, no money. */
+  async tableOrders(body, event) {
+    assertRole(event as any, WAITER_SUPPORT_ROLES);
+    const tableId = String(body?.tableId ?? "");
+    const pool = await getPool();
+    const lines = (items: any[]) => (items || []).map((i: any) => ({ name: String(i.name ?? i.itemName ?? ""), qty: Number(i.qty), note: i.note || null }));
+    const [kots, waiting] = await Promise.all([
+      pool.query(
+        `SELECT k.* FROM table_sessions s
+           JOIN kitchen_tickets k ON (k.source = 'counter' AND k.source_id LIKE s.id || ':%')
+             OR k.id IN (SELECT kitchen_ticket_id FROM qr_orders WHERE table_session_id = s.id)
+          WHERE s.table_id = $1 AND s.status = 'open' ORDER BY k.created_at LIMIT 100`, [tableId]),
+      pool.query("SELECT * FROM qr_orders WHERE table_id=$1 AND status='NEW' AND date_key=$2 ORDER BY created_at LIMIT 50", [tableId, dateKey(new Date(), RESTAURANT_TZ)]),
+    ]);
+    return {
+      kots: kots.rows.map((k) => ({ kot_no: kitchenTicketRow(k).kot_no, status: k.status, by: k.source === "counter" ? "Counter" : k.ordered_by_username || "Guest QR", items: lines(k.items) })),
+      waiting: waiting.rows.map((o) => ({ order_no: o.order_no, by: o.origin === "waiter" ? o.waiter_username : "Guest QR", items: lines(o.items) })),
+    };
   },
 
   /** The caller's own orders today, newest first. Any uid or filter in the

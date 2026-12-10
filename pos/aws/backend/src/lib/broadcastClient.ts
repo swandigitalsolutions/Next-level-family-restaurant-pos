@@ -13,7 +13,7 @@
 import { ApiGatewayManagementApiClient, PostToConnectionCommand, GoneException } from "@aws-sdk/client-apigatewaymanagementapi";
 import { getPool } from "./db";
 
-export type BroadcastChannel = "kitchen" | "live_orders" | "website_orders" | "waiter";
+export type BroadcastChannel = "kitchen" | "live_orders" | "website_orders" | "waiter" | "escalation";
 
 /**
  * Where a broadcast actually goes. Default is the API Gateway path below.

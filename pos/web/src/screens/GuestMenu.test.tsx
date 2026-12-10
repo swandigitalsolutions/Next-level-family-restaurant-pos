@@ -56,7 +56,7 @@ describe("guest menu search", () => {
 });
 
 test("a deleted table's QR code says it is no longer in use", async () => {
-  serve(410, { success: false, error: "This table is no longer in use. Please ask our staff." });
+  serve(410, { success: false, error: "This table is no longer in use, please ask our staff." });
   renderScreen(<GuestMenuScreen />);
-  expect(await screen.findByText("This table is no longer in use. Please ask our staff.")).toBeInTheDocument();
+  expect(await screen.findByText("This table is no longer in use, please ask our staff.")).toBeInTheDocument();
 });

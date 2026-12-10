@@ -7,100 +7,97 @@
  *   dayEnd     the Z report for one restaurant day: totals, by payment mode,
  *              by bill type, and the cancelled bills. Its net is the
  *              dashboard's "Sales today" (both sum non-voided grand totals).
+ *
+ * The owner only (#70):
+ *   monthReport      one month on the same sums, day by day, top 20 items, every bill
+ *   monthReportPdf   that month as a PDF (a closed month's is saved once)
+ *   monthlyArchives  the saved months, and the database size against
+ *                    REPORTS_DB_LIMIT_MB (warns at 80%; nothing is deleted)
+ *
+ * #80 ownerDashboard: today for REPORT_ROLES; 7d, 30d and month for the owner only.
  */
 import { dispatch } from "../../lib/callable";
-import { assertRole } from "../../lib/authz";
+import { assertRole, HttpError } from "../../lib/authz";
 import { REPORT_ROLES } from "../../lib/config";
 import { getPool } from "../../lib/db";
-import { toPaise, taxAfterDiscount } from "../../lib/money";
+import { toPaise } from "../../lib/money";
 import { dayRange, realDay, today } from "../../lib/days";
+import { gstFor, monthPdfFor, monthReport, rupees, salesFor } from "../../lib/monthReport";
+import { ownerDashboard, RANGES, type Range } from "../../lib/ownerDashboard";
 
 const MAX_REPORT_DAYS = 92;
-const NOT_VOIDED = "NOT EXISTS (SELECT 1 FROM bill_voids v WHERE v.bill_id = b.id)";
-const rupees = (p: unknown) => Number(p) / 100;
 
-/** A bill's lines as taxed: what the bill stored per line (GST food/cafe and
- * bar bills since T-06), else re-derived from its lines and discount (a bill
- * with no GST, a website bill). */
-function taxedLines(bill: { type?: string; discount: unknown; items: any[] }) {
-  const items = bill.items || [];
-  const lines = items.some((i) => i.taxableValue !== undefined)
-    ? items.map((i) => ({ taxableValue: i.taxableValue ?? i.lineTotal, taxAmount: i.taxAmount ?? 0 }))
-    : taxAfterDiscount(items, bill.discount, bill.type !== "ALCOHOL").perLine;
-  return lines.map((l, k) => ({ rate: Number(items[k].taxRate) || 0, taxableP: toPaise(l.taxableValue), taxP: toPaise(l.taxAmount) }));
+function realMonth(raw: unknown): string {
+  const s = String(raw ?? "");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) throw new HttpError(422, "invalid-argument", "month must be YYYY-MM");
+  return s;
 }
 
 export const handler = dispatch({
   async gstReport(body, event) {
     assertRole(event as any, REPORT_ROLES);
     const { from, to } = dayRange(body, MAX_REPORT_DAYS);
-    const bills = (await (await getPool()).query(
-      `SELECT b.type, b.discount, b.items FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${NOT_VOIDED}`,
-      [from, to],
-    )).rows;
-    const acc = new Map<string, { group: string; rate: number; taxableP: number; cgstP: number; taxP: number }>();
-    for (const bill of bills) {
-      const group = bill.type === "ALCOHOL" ? "ALCOHOL" : "FOOD_CAFE";
-      // Per bill and rate first, so CGST takes each bill's odd paisa as its receipt does.
-      const perRate = new Map<number, { taxableP: number; taxP: number }>();
-      for (const l of taxedLines(bill)) {
-        const r = perRate.get(l.rate) ?? { taxableP: 0, taxP: 0 };
-        perRate.set(l.rate, { taxableP: r.taxableP + l.taxableP, taxP: r.taxP + l.taxP });
-      }
-      for (const [rate, v] of perRate) {
-        const key = `${group}|${rate}`;
-        const a = acc.get(key) ?? { group, rate, taxableP: 0, cgstP: 0, taxP: 0 };
-        acc.set(key, { ...a, taxableP: a.taxableP + v.taxableP, cgstP: a.cgstP + Math.ceil(v.taxP / 2), taxP: a.taxP + v.taxP });
-      }
-    }
-    const rows = [...acc.values()]
-      .sort((a, b) => b.group.localeCompare(a.group) || a.rate - b.rate)
-      .map((a) => {
-        const gst = a.group === "FOOD_CAFE";
-        return { group: a.group, rate: a.rate, taxable: rupees(a.taxableP), cgst: gst ? rupees(a.cgstP) : null, sgst: gst ? rupees(a.taxP - a.cgstP) : null, tax: rupees(a.taxP) };
-      });
-    const total = (k: "taxable" | "cgst" | "sgst" | "tax") => rupees(rows.reduce((s, r) => s + toPaise(r[k]), 0));
-    return { from, to, bills: bills.length, rows, totals: { taxable: total("taxable"), cgst: total("cgst"), sgst: total("sgst"), tax: total("tax") } };
+    return { from, to, ...(await gstFor(await getPool(), from, to)) };
   },
 
   async dayEnd(body, event) {
     assertRole(event as any, REPORT_ROLES);
     const date = realDay(body?.date, "date") ?? today();
     const pool = await getPool();
-    const [sums, voids] = await Promise.all([
-      pool.query(
-        `SELECT b.type, b.payment_method, GROUPING(b.type, b.payment_method) AS g, count(*)::int AS bills,
-                sum(round(b.subtotal * 100))::bigint AS gross, sum(round(b.discount * 100))::bigint AS discount,
-                sum(round(b.tax * 100))::bigint AS tax, sum(round(b.round_off * 100))::bigint AS round_off,
-                sum(round(b.grand_total * 100))::bigint AS net
-           FROM bills b WHERE b.date_key = $1 AND ${NOT_VOIDED}
-          GROUP BY GROUPING SETS ((), (b.type), (b.payment_method))`,
-        [date],
-      ),
+    const [sales, voids] = await Promise.all([
+      salesFor(pool, date, date),
       pool.query(
         `SELECT v.bill_no, b.type, v.grand_total, v.reason, v.voided_by_username, v.voided_at
            FROM bill_voids v JOIN bills b ON b.id = v.bill_id WHERE b.date_key = $1 ORDER BY v.bill_no`,
         [date],
       ),
     ]);
-    // GROUPING bits: 3 = the whole day, 1 = by type, 2 = by payment mode.
-    const total = sums.rows.find((r) => r.g === 3);
-    const split = (g: number, key: string) => sums.rows.filter((r) => r.g === g)
-      .map((r) => ({ key: r[key] as string, bills: r.bills, net: rupees(r.net) }))
-      .sort((a, b) => a.key.localeCompare(b.key));
     return {
       date,
-      totals: {
-        bills: total?.bills ?? 0, gross: rupees(total?.gross ?? 0), discount: rupees(total?.discount ?? 0),
-        tax: rupees(total?.tax ?? 0), round_off: rupees(total?.round_off ?? 0), net: rupees(total?.net ?? 0),
-      },
-      by_payment: split(2, "payment_method"),
-      by_type: split(1, "type"),
+      ...sales,
       voided: {
         count: voids.rowCount,
         amount: rupees(voids.rows.reduce((s, v) => s + toPaise(v.grand_total), 0)),
         bills: voids.rows.map((v) => ({ bill_no: v.bill_no, type: v.type, grand_total: Number(v.grand_total), reason: v.reason, voided_by: v.voided_by_username ?? null, voided_at: new Date(v.voided_at).toISOString() })),
       },
+    };
+  },
+
+  async ownerDashboard(body, event) {
+    const { role } = assertRole(event as any, REPORT_ROLES);
+    const range = String(body?.range ?? "today") as Range;
+    if (!RANGES.includes(range)) throw new HttpError(422, "invalid-argument", `range must be one of ${RANGES.join(", ")}`);
+    if (range !== "today") assertRole(event as any, ["owner"]);
+    const r = await ownerDashboard(await getPool(), range, today());
+    if (role === "owner") return r;
+    // Admin and manager see today only: drop the 30-day trend and the item analysis.
+    return { ...r, trend: undefined, top_items: undefined, slow_items: undefined }; // JSON drops them
+  },
+
+  async monthReport(body, event) {
+    assertRole(event as any, ["owner"]);
+    return monthReport(await getPool(), realMonth(body?.month));
+  },
+
+  async monthReportPdf(body, event) {
+    assertRole(event as any, ["owner"]);
+    const month = realMonth(body?.month);
+    const pdf = await monthPdfFor(await getPool(), month);
+    return { filename: `report-${month}.pdf`, pdf_base64: pdf.toString("base64") };
+  },
+
+  async monthlyArchives(_body, event) {
+    assertRole(event as any, ["owner"]);
+    const pool = await getPool();
+    const [list, size] = await Promise.all([
+      pool.query("SELECT month, created_at FROM monthly_reports ORDER BY month DESC"),
+      pool.query("SELECT pg_database_size(current_database()) AS bytes"),
+    ]);
+    const used_mb = Math.round(Number(size.rows[0].bytes) / 1_048_576);
+    const limit_mb = Number(process.env.REPORTS_DB_LIMIT_MB) || null;
+    return {
+      months: list.rows.map((m) => ({ month: m.month, created_at: new Date(m.created_at).toISOString() })),
+      storage: { used_mb, limit_mb, warn: limit_mb !== null && used_mb >= limit_mb * 0.8 },
     };
   },
 });

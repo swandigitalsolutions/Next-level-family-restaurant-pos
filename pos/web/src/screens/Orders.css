@@ -8,6 +8,13 @@
 .orders-summary span { font-size: .76rem; font-weight: 700; letter-spacing: .06em;
   text-transform: uppercase; color: var(--text-faint); }
 .orders-summary strong { font-family: var(--font-display); font-size: 1.4rem; }
+.orders-summary .ui-btn { white-space: nowrap; padding-inline: 12px; }
+/* A phone has no room for the total and both buttons on one line: the total
+   takes its own, the buttons share the next. */
+@media (max-width: 479px) {
+  .orders-summary { flex-wrap: wrap; }
+  .orders-summary > div { flex-basis: 100%; }
+}
 
 .orders-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .orders-list button {
@@ -25,14 +32,16 @@
   .orders-list button:hover { border-color: var(--accent); box-shadow: var(--shadow-md); transform: translateY(-1px); }
 }
 .orders-list button:active { transform: scale(.995); }
-.orders-no { grid-area: no; font-family: var(--font-mono); font-size: .85rem; font-weight: 600; }
+.orders-no { grid-area: no; font-family: var(--font-body); font-size: .85rem; font-weight: 600; }
 .orders-mid { grid-area: mid; display: flex; align-items: center; gap: 7px; }
 .orders-mid em { font-style: normal; font-size: .82rem; color: var(--text-soft); }
 .orders-when { grid-area: when; font-size: .74rem; color: var(--text-faint); }
-.orders-list strong { grid-area: amt; font-family: var(--font-display); font-size: 1.1rem; }
+.orders-list strong { grid-area: amt; font-family: var(--font-display); font-size: 1.1rem; text-align: right; }
 
+/* Fixed outer columns: every row is its own grid, so `auto` let each
+   amount's width shift the date column (M3). */
 @media (min-width: 720px) {
-  .orders-list button { grid-template-columns: 150px 1fr 150px auto;
+  .orders-list button { grid-template-columns: 150px 1fr 150px 8rem;
     grid-template-areas: "no mid when amt"; }
 }
 
@@ -52,3 +61,6 @@
   text-decoration: line-through;
   color: var(--text-faint);
 }
+
+/* #70: said where the Cancel button would be. */
+.orders-closed { margin: 0; align-self: center; font-size: .85rem; color: var(--text-soft); }

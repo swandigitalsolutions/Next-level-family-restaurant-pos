@@ -316,25 +316,18 @@ test("T-06e each ALC line records its share of the discount, its taxable value a
 });
 
 /* ── T-12: the QR order is stored at exactly what the guest's cart shows ── */
-test("T-12 a QR order of 2 × Achari Chicken Tikka + Veg Roll + Kingfisher is stored at 730 + 45 tax = 775", async () => {
-  const { handler: qrApi } = await import("../src/handlers/http/qrApi");
+test("T-12 a waiter-priced order of 2 × Achari Chicken Tikka + Veg Roll + Kingfisher comes to 730 + 45 tax = 775", async () => {
+  const { priceQrLines } = await import("../src/lib/qrLines"); // #78: guests can't order the bar; the waiter's order prices the same way
   const pool = await getPool();
   const food = await seedCategory(pool, "food");
   const bar = await seedCategory(pool, "alcohol", "Beer");
   const tikka = await seedItem(pool, { kind: "food", categoryId: food, name: "Achari Chicken Tikka", price: 200 });
   const roll = await seedItem(pool, { kind: "food", categoryId: food, name: "Veg Roll", price: 80 });
   const kf = await seedItem(pool, { kind: "alcohol", categoryId: bar, name: "Kingfisher Premium", price: 250, taxRate: 18 });
-  const tableId = await seedTable(pool, "Q12");
-  const token = (await pool.query("SELECT qr_token FROM restaurant_tables WHERE id=$1", [tableId])).rows[0].qr_token;
   const items = [{ id: tikka, kind: "food", qty: 2 }, { id: roll, kind: "food", qty: 1 }, { id: kf, kind: "alcohol", qty: 1 }];
-  const res: any = await qrApi({
-    rawPath: "/api/qr/orders", body: JSON.stringify({ token, items }), isBase64Encoded: false, headers: {}, queryStringParameters: {},
-    requestContext: { http: { method: "POST", sourceIp: "10.9.9.9" } },
-  } as any);
-  assert.equal(res.statusCode, 201, res.body);
-  const row = (await pool.query("SELECT subtotal, tax, grand_total, items FROM qr_orders")).rows[0];
-  assert.deepEqual([paise(row.subtotal), paise(row.tax), paise(row.grand_total)], [73000, 4500, 77500]);
+  const p = await priceQrLines(pool, items);
+  assert.deepEqual([paise(p.subtotal), paise(p.tax), paise(p.grandTotal)], [73000, 4500, 77500]);
   // The displayed formula (web lib/billMath): Σ line + Σ per-line half-up tax on alcohol.
-  const shown = row.items.reduce((s: number, l: any) => s + paise(l.lineTotal) + (l.kind === "alcohol" ? taxPaise(paise(l.lineTotal), l.taxRate) : 0), 0);
-  assert.equal(paise(row.grand_total), shown);
+  const shown = p.lines.reduce((s: number, l: any) => s + paise(l.lineTotal) + (l.kind === "alcohol" ? taxPaise(paise(l.lineTotal), l.taxRate) : 0), 0);
+  assert.equal(paise(p.grandTotal), shown);
 });

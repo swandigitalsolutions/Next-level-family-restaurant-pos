@@ -57,7 +57,8 @@ test("QR menu: a valid token lists the live catalog; an unknown token is refused
   assert.equal(data.table.label, "Table 01");
   const names = data.categories.flatMap((c: any) => c.items.map((i: any) => i.name));
   assert.ok(names.includes("Biryani"));
-  assert.ok(names.includes("Lager"));
+  assert.ok(!names.includes("Lager"), "#78: no bar item on a guest menu");
+  assert.ok(!data.categories.some((c: any) => c.category === "Beer"), "#78: no bar category either");
   const fishFry = data.categories.flatMap((c: any) => c.items).find((i: any) => i.name === "Fish Fry");
   assert.equal(fishFry.available, false, "a zero-stock item must show as unavailable");
 
@@ -85,15 +86,13 @@ test("QR order: the server re-prices every line and ignores what the browser sen
   assert.equal(order.status, "NEW");
 });
 
-test("QR order: alcohol carries its tax, food does not", async () => {
-  const { token, food, beer } = await seedMenu();
+test("#78: a guest cannot order a bar item, even by sending its id", async () => {
+  const { pool, token, food, beer } = await seedMenu();
   const res = await qrApi(qrEvent("POST", "/api/qr/orders", {
-    token, items: [{ id: food, kind: "food", qty: 1 }, { id: beer, kind: "alcohol", qty: 2 }],
+    token, items: [{ id: food, kind: "food", qty: 1 }, { id: beer, kind: "food", qty: 2 }],
   }));
-  const order = parse(res).data;
-  assert.equal(order.subtotal, 660);   // 260 + 400
-  assert.equal(order.tax, 72);         // 18% of the 400 alcohol line only
-  assert.equal(order.grand_total, 732);
+  assert.equal((res as any).statusCode, 422);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM qr_orders")).rows[0].n, 0);
 });
 
 test("QR order: order numbers are gap-free across consecutive orders", async () => {

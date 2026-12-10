@@ -16,7 +16,7 @@ import { callable } from "../lib/api";
 import { useTableSync } from "../lib/useTableSync";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, Sheet, Spinner, Toast, Pill } from "../components/ui";
 import { QrCode } from "../components/QrCode";
-import { byTableNo, money } from "../lib/format";
+import { byTableNo, money, plural } from "../lib/format";
 import type { QrAdminTable } from "../lib/types";
 import "./Tables.css";
 
@@ -104,7 +104,7 @@ export function TablesScreen() {
       {initial ? (
         <Spinner label="Loading tables" />
       ) : tables.length === 0 ? (
-        <EmptyState icon="🪑" title="No tables yet" hint="Add your tables, then print a QR code for each one." />
+        <EmptyState title="No tables yet" hint="Add your tables, then print a QR code for each one." />
       ) : (
         <div className="tbl-grid">
           {tables.map((t) => (
@@ -113,9 +113,9 @@ export function TablesScreen() {
                 <strong>Table {t.table_no}</strong>
                 {/* #23: free, or its running bill; and any order still waiting to be accepted. */}
                 <Pill tone={t.bill == null ? "done" : "working"}>{t.bill == null ? "Free" : `Occupied ${money(t.bill)}`}</Pill>
-                {t.new_orders > 0 && <Pill tone="new">{`${t.new_orders} order${t.new_orders > 1 ? "s" : ""} pending`}</Pill>}
+                {t.new_orders > 0 && <Pill tone="new">{`${plural(t.new_orders, "order")} pending`}</Pill>}
               </div>
-              <span className="tbl-seats">{t.seats} seats</span>
+              <span className="tbl-seats">{plural(t.seats, "seat")}</span>
 
               <div className="tbl-card-actions">
                 <Button onClick={() => setShowQr(t)}>Show QR</Button>

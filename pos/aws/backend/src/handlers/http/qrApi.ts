@@ -25,7 +25,7 @@ function err(message: string, status = 400): APIGatewayProxyResultV2 {
 }
 
 /** The QR code of a deleted (archived, migration 016) table. */
-const TABLE_GONE = "This table is no longer in use. Please ask our staff.";
+const TABLE_GONE = "This table is no longer in use, please ask our staff.";
 
 async function tableByToken(token: string) {
   const pool = await getPool();
@@ -86,10 +86,10 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     // GET /menu/:token
     if (method === "GET" && parts[0] === "menu" && parts[1]) {
       const table = await tableByToken(parts[1]);
-      if (!table) return err("This table code is not valid. Please ask our staff.", 404);
+      if (!table) return err("This table code is not valid, please ask our staff.", 404);
       if (table.archived) return err(TABLE_GONE, 410);
 
-      const categories = await buildQrMenu(pool);
+      const categories = await buildQrMenu(pool, { guest: true });
       return ok({ restaurant: RESTAURANT_NAME, table: { id: table.id, label: table.table_no, token: parts[1] }, categories });
     }
 
@@ -110,7 +110,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       // uncapped cart is a free way to tie up a Lambda and run up a bill.
       if (rawItems.length > MAX_QR_LINES) return err(`An order can have at most ${MAX_QR_LINES} different items.`);
       const table = await tableByToken(token);
-      if (!table) return err("This table code is not valid. Please ask our staff.", 404);
+      if (!table) return err("This table code is not valid, please ask our staff.", 404);
       if (table.archived) return err(TABLE_GONE, 410);
 
       const customerName = String(body.customer_name || "Guest").trim().slice(0, 60) || "Guest";
@@ -157,9 +157,9 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
 
       let priced;
       try {
-        priced = await priceQrLines(pool, rawItems);
+        priced = await priceQrLines(pool, rawItems, { guest: true });
       } catch (e) {
-        if (e instanceof QrLineError) return err(e.message);
+        if (e instanceof QrLineError) return err(e.message, 422);
         throw e;
       }
       const clean = priced.lines; const subtotal = priced.subtotal; const taxTotal = priced.tax; const grandTotal = priced.grandTotal;

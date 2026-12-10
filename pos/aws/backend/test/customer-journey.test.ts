@@ -261,7 +261,7 @@ test("ACT 2 — dine-in: QR order rings reception, kitchen rings on accept, more
     const menu = (await (await fetch(`${base}/api/qr/menu/${qrToken}`)).json()) as any;
     assert.equal(menu.data.table.label, "7", "she can see she scanned the right table");
     const qrItems = menu.data.categories.flatMap((c: any) => c.items);
-    assert.ok(qrItems.find((i: any) => i.name === "Kingfisher"), "at the table, the bar IS available");
+    assert.ok(!qrItems.find((i: any) => i.name === "Kingfisher"), "#78: never the bar on a guest menu");
 
     /* 2. She orders food. */
     const placedRes = await fetch(`${base}/api/qr/orders`, {

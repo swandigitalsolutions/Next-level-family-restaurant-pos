@@ -35,44 +35,46 @@
   padding: 12px 16px; border-radius: var(--r-md); font-weight: 700; font-size: 1.05rem;
 }
 
-.kds-ticket-wrap { display: flex; flex-direction: column; gap: 6px; }
-.kds-ticket-wrap > .kds-ticket { flex: 1; }
+/* V17: the wrapper is the card, so Reprint sits inside it under the main tap target. */
+.kds-ticket-wrap {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  background: var(--surface); border: 3px solid var(--border); border-radius: var(--r-md);
+}
 .kds-reprint {
-  min-height: var(--tap); border-radius: var(--r-md); border: 2px solid var(--border);
-  background: var(--surface-dim); color: var(--text-soft); font-weight: 700; font-size: .95rem; cursor: pointer;
+  min-height: var(--tap); border-radius: var(--r-sm); border: 2px solid var(--border);
+  background: transparent; color: var(--text-soft); font-weight: 700; font-size: .95rem; cursor: pointer;
 }
 .kds-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); align-content: start; }
 
 .kds-ticket {
   display: flex; flex-direction: column; gap: 10px; text-align: left;
-  background: var(--surface); color: var(--text);
-  border: 3px solid var(--border); border-radius: var(--r-md);
-  padding: 14px; cursor: pointer; min-height: 200px;
+  flex: 1; background: none; color: var(--text);
+  border: 0; padding: 0; font: inherit; cursor: pointer; min-height: 160px;
   transition: transform .1s;
 }
 .kds-ticket:not(:disabled):active { transform: scale(.985); }
 .kds-ticket:disabled { opacity: .5; cursor: default; }
 /* age, not status, drives the colour — urgency is about waiting time */
-.kds-ticket.is-fresh { border-color: #4b8a3d; }
-.kds-ticket.is-ageing { border-color: var(--warn); }
-.kds-ticket.is-late { border-color: var(--accent); animation: kds-pulse 1.5s ease-in-out infinite; }
+.kds-ticket-wrap.is-fresh { border-color: #4b8a3d; }
+.kds-ticket-wrap.is-ageing { border-color: var(--warn); }
+.kds-ticket-wrap.is-late { border-color: var(--accent); animation: kds-pulse 1.5s ease-in-out infinite; }
 @keyframes kds-pulse { 50% { border-color: #ff8a93; } }
 
 .kds-ticket-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .kds-ticket-where { font-size: 1.15rem; font-weight: 700; letter-spacing: .04em; color: var(--text); }
 .kds-ticket-age { font-size: 1.4rem; font-weight: 700; font-family: var(--font-display); color: var(--text-soft); }
-.kds-ticket.is-late .kds-ticket-age { color: var(--accent); }
+.kds-ticket-wrap.is-late .kds-ticket-age { color: var(--accent); }
 .kds-ticket-kot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .kds-ticket-kot strong { font-size: 1.25rem; letter-spacing: .03em; color: var(--text); }
 .kds-ticket-status { margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: .85rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #111; }
-.kds-ticket.is-queued .kds-ticket-status { background: var(--accent); }
-.kds-ticket.is-preparing .kds-ticket-status { background: var(--warn); }
-.kds-ticket.is-ready .kds-ticket-status { background: #8fd07a; }
+.kds-ticket-wrap.is-queued .kds-ticket-status { background: var(--accent); }
+.kds-ticket-wrap.is-preparing .kds-ticket-status { background: var(--warn); }
+.kds-ticket-wrap.is-ready .kds-ticket-status { background: #8fd07a; }
 /* #30: a cancelled ticket stays up for 10 minutes so the cook stops; struck through, not tappable. */
-.kds-ticket.is-cancelled { border-color: var(--accent); opacity: .85; cursor: default; }
-.kds-ticket.is-cancelled .kds-ticket-status { background: var(--accent); }
-.kds-ticket.is-cancelled .kds-items { text-decoration: line-through; }
-.kds-ticket-ref { font-family: var(--font-mono); font-size: .9rem; color: var(--text-faint); }
+.kds-ticket-wrap.is-cancelled { border-color: var(--accent); opacity: .85; cursor: default; }
+.kds-ticket-wrap.is-cancelled .kds-ticket-status { background: var(--accent); }
+.kds-ticket-wrap.is-cancelled .kds-items { text-decoration: line-through; }
+.kds-ticket-ref { font-family: var(--font-body); font-size: .9rem; color: var(--text-faint); }
 
 .kds-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .kds-items li { display: flex; align-items: baseline; gap: 12px; }
@@ -101,4 +103,14 @@
 .kds-ticket-waiter {
   font-weight: 600;
   opacity: 0.85;
+}
+
+/* V17: a phone header in two rows — counts and clock, then the three buttons sharing one row. */
+@media (max-width: 479px) {
+  .kds-top { gap: 8px; }
+  .kds-counts { flex-wrap: nowrap; gap: 8px; }
+  .kds-count { font-size: .85rem; gap: 4px; }
+  .kds-count em { font-size: 1.3rem; }
+  .kds-clock { font-size: 1.1rem; }
+  .kds-sound, .kds-out { flex: 1 1 auto; min-height: var(--tap); padding: 0 8px; font-size: .85rem; white-space: nowrap; }
 }

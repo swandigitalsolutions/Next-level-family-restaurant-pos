@@ -184,7 +184,7 @@
 }
 .sm-tone.is-selected {
   border-color: var(--accent);
-  background: #fff;
+  background: var(--surface-raised);
 }
 .sm-tone input[type="radio"] {
   position: absolute;

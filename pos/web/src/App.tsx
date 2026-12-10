@@ -42,7 +42,7 @@ function Guarded({ children }: { children: React.ReactNode }) {
 
   if (loading) return <Spinner label="Signing in" />;
   if (!user || !role) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
-  if (!canAccess(role, location.pathname)) return <Navigate to={HOME[role]} replace />;
+  if (!canAccess(role, location.pathname, user.has_bar !== false)) return <Navigate to={HOME[role]} replace />;
   return <>{children}</>;
 }
 

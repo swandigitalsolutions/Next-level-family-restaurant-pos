@@ -126,6 +126,9 @@ test("openTable is idempotent per table: a second call returns the SAME open ses
   const b1 = JSON.parse(r1.body), b2 = JSON.parse(r2.body);
   assert.equal(b1.session.id, b2.session.id);
   assert.equal(b2.created, false);
+  // #69: both branches carry the version a first save must name.
+  await pool.query("UPDATE table_sessions SET items='[{}]' WHERE id=$1", [b1.session.id]);
+  assert.deepEqual([b1.session.version, JSON.parse(((await call("openTable", { table_id: tableId })) as any).body).session.version], [0, 1]);
   const count = await pool.query("SELECT count(*)::int AS n FROM table_sessions WHERE table_id=$1 AND status='open'", [tableId]);
   assert.equal(count.rows[0].n, 1);
 });

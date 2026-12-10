@@ -9,7 +9,8 @@
  * different rooms with different noise floors and want different answers.
  */
 import { useId, useState } from "react";
-import { ALARM_CHANNELS, CHANNEL_LABELS, type AlarmChannel } from "./soundEngine";
+import { useDialog } from "../components/useDialog";
+import { CHANNEL_LABELS, type AlarmChannel } from "./soundEngine";
 import { TONES, type ToneId } from "./tones";
 import { useAlarm } from "./useAlarm";
 import "./SoundManager.css";
@@ -41,23 +42,29 @@ function PlayIcon() {
 export interface SoundManagerProps {
   open: boolean;
   onClose: () => void;
+  /** The channels this role hears (alarmChannels, #79). */
+  channels: AlarmChannel[];
 }
 
-export function SoundManager({ open, onClose }: SoundManagerProps) {
+export function SoundManager({ open, onClose, channels }: SoundManagerProps) {
   const alarm = useAlarm();
-  const [active, setActive] = useState<AlarmChannel>("qr");
+  const [picked, setActive] = useState<AlarmChannel>(channels[0]);
+  const active = channels.includes(picked) ? picked : channels[0];
   const titleId = useId();
+  const dialogRef = useDialog(open, onClose); // #61
 
-  if (!open) return null;
+  if (!open || !active) return null;
 
   const channel = alarm.settings.channels[active];
 
   return (
     <div className="sm-backdrop" role="presentation" onClick={onClose}>
       <div
+        ref={dialogRef}
         className="sm-sheet"
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
       >
@@ -95,7 +102,7 @@ export function SoundManager({ open, onClose }: SoundManagerProps) {
 
         {/* which channel is being configured */}
         <div className="sm-tabs" role="tablist" aria-label="Sound channel">
-          {ALARM_CHANNELS.map((ch) => (
+          {channels.map((ch) => (
             <button
               key={ch}
               type="button"

@@ -1,0 +1,17 @@
+/* V13: on a phone the GST table is one card per rate, each value labelled,
+   instead of six columns scrolling sideways. */
+@media (max-width: 479px) {
+  .gst-table { min-width: 0; }
+  .gst-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .gst-table tr { display: block; padding: 10px 14px; border-bottom: 1px solid var(--border-soft); }
+  .gst-table th, .gst-table td { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; }
+  .gst-table th[scope="row"] { font-weight: 700; }
+  .gst-table td::before { content: attr(data-label); color: var(--text-soft); font-weight: 400; }
+  .gst-table .gst-empty { display: none; }
+}
+
+/* Item 5: each saved month report is one row, month left and its download right. */
+.rep-saved-title { margin: 8px 0 6px; font-size: 1.1rem; }
+.rep-saved { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.rep-saved li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }
+.rep-saved li + li { border-top: 1px solid var(--border); }

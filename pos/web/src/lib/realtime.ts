@@ -20,6 +20,7 @@
  */
 import { alarmEngine, type AlarmChannel } from "../alarm/soundEngine";
 import { AUTH_LOST_EVENT } from "./api";
+import { FEATURES } from "./features";
 import { alarmKey, fetchPendingOrders, type PendingFetcher, type ServerChannel } from "./pendingOrders";
 
 export type { ServerChannel } from "./pendingOrders";
@@ -43,7 +44,8 @@ export type ConnectionState = "connecting" | "connected" | "offline";
  */
 const ALARM_FOR: Record<string, AlarmChannel> = {
   "qr_order.created": "qr",
-  "order.confirmed": "website",
+  "qr_order.escalated": "qr", // #75: waited too long at billing; the manager is called
+  ...(FEATURES.websiteOrders ? { "order.confirmed": "website" as const } : {}), // #74
   "ticket.created": "kitchen",
 };
 
@@ -58,11 +60,16 @@ function eventKey(event: RealtimeEvent): string {
 
 const ALARM_FOR_CHANNEL: Record<ServerChannel, AlarmChannel | null> = {
   live_orders: "qr",
-  website_orders: "website",
+  escalation: "qr",
+  website_orders: FEATURES.websiteOrders ? "website" : null, // #74
   kitchen: "kitchen",
   // The waiter tablet is told about its own orders; nothing there rings.
   waiter: null,
 };
+
+/** #79: the sound channels a role's server feeds ring on; none = no Order sounds. */
+export const alarmChannels = (server: readonly string[] = []): AlarmChannel[] =>
+  [...new Set(server.map((c) => ALARM_FOR_CHANNEL[c as ServerChannel]).filter((c): c is AlarmChannel => !!c))];
 
 /** Far more than a tab can have waiting; stops a tablet left on for weeks growing. */
 const MAX_SEEN = 20_000;
@@ -106,6 +113,9 @@ export class RealtimeClient {
 
   /** Channels the server says this socket receives. */
   private channels: ServerChannel[] = [];
+  /** The feeds the server lets ring (#75/B9); null until a greeting says. */
+  private alarms: Set<string> | null = null;
+  private mayRing = (channel: string | undefined) => !this.alarms || (!!channel && this.alarms.has(channel));
   /** Server time this session first joined each channel. Older orders never ring. */
   private watchingSince = new Map<ServerChannel, number>();
   private syncRunning = false;
@@ -244,7 +254,8 @@ export class RealtimeClient {
       const isNew = !this.seen.has(key);
       if (isNew) this.remember(key);
 
-      const channel = ALARM_FOR[event.type];
+      // B9: the server says which feeds may ring (a manager's kitchen feed only refreshes).
+      const channel = this.mayRing(event.channel) ? ALARM_FOR[event.type] : undefined;
       if (channel && isNew) alarmEngine.ring(channel);
       // A quiet status change (a cancel, a reject, an accept on another till)
       // may have left nothing to answer on a channel that is still ringing.
@@ -294,6 +305,7 @@ export class RealtimeClient {
       if (!this.watchingSince.has(channel)) this.watchingSince.set(channel, serverNow);
     }
     this.channels = channels;
+    this.alarms = Array.isArray(event.alarms) ? new Set(event.alarms as string[]) : null;
     this.requestSync();
   }
 
@@ -336,7 +348,7 @@ export class RealtimeClient {
             if (!this.seen.has(order.key) && created >= since) count += 1;
             this.remember(order.key);
           }
-          const alarm = ALARM_FOR_CHANNEL[channel];
+          const alarm = this.mayRing(channel) ? ALARM_FOR_CHANNEL[channel] : null;
           if (count > 0 && alarm) {
             missed[alarm] = count;
             alarmEngine.ring(alarm); // one alarm however many orders were missed

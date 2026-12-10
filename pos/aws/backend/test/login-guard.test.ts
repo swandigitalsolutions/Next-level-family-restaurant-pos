@@ -2,7 +2,7 @@ import "./_env";
 import assert from "node:assert/strict";
 import { test, before, after, beforeEach } from "node:test";
 import { getPool } from "../src/lib/db";
-import { resetDb, seedUser } from "./_helpers";
+import { resetDb, seedUser, seedCategory, seedItem } from "./_helpers";
 import { writeCredential } from "../src/lib/repo";
 import { generatePasswordHash } from "../src/lib/werkzeugHash";
 import { setBroadcastSink } from "../src/lib/broadcastClient";
@@ -193,4 +193,28 @@ test("usernames and addresses are not stored in the clear", async () => {
   const keys = (await pool.query("SELECT ip_hash FROM auth_throttle")).rows.map((r) => r.ip_hash).join(" ");
   assert.ok(!keys.includes("cashier") && !keys.includes("192.168.1.50"), keys);
   assert.match(keys, /person:[0-9a-f]{64}/);
+});
+
+// #79: the web shows Order sounds only for the feeds the hub really gives a role.
+test("sign-in and /me carry the role's live feeds, from the hub's own table", async () => {
+  await staff("kitchen", "cook");
+  await staff("owner", "owner");
+  const cook = await login("192.168.1.30", "cook", PASSWORD);
+  assert.deepEqual(cook.body.user.channels, ["kitchen"]);
+  assert.deepEqual((await login("192.168.1.30", "owner", PASSWORD)).body.user.channels, []);
+  const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { authorization: `Bearer ${cook.body.token}` } });
+  assert.deepEqual(me.json().user.channels, ["kitchen"]);
+});
+
+// M6: a restaurant with no active bar items sees no Bar till, chip or report rows.
+test("sign-in and /me say whether the bar has anything to sell", async () => {
+  await staff("manager", "mgr");
+  assert.equal((await login("192.168.1.31", "mgr", PASSWORD)).body.user.has_bar, false);
+  const pool = await getPool();
+  const beer = await seedItem(pool, { kind: "alcohol", categoryId: await seedCategory(pool, "alcohol", "Beer"), name: "Lager", price: 200 });
+  const mgr = await login("192.168.1.31", "mgr", PASSWORD);
+  assert.equal(mgr.body.user.has_bar, true);
+  await pool.query("UPDATE catalog SET status='inactive' WHERE id=$1", [beer]);
+  const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { authorization: `Bearer ${mgr.body.token}` } });
+  assert.equal(me.json().user.has_bar, false);
 });

@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.stubGlobal("location", { protocol: "http:", host: "pos.local" } as Location);
   ring = vi.spyOn(alarmEngine, "ring").mockImplementation(() => {});
   ring.mockClear();
-  waiting = { live_orders: [], kitchen: [], website_orders: [], waiter: [] };
+  waiting = { live_orders: [], kitchen: [], website_orders: [], waiter: [], escalation: [] };
   fetchPending = vi.fn(async (channel: ServerChannel) => waiting[channel]);
   live = new RealtimeClient(fetchPending as never);
   events = [];
@@ -114,6 +114,22 @@ describe("missed orders", () => {
     expect(ring).toHaveBeenCalledWith("qr");
     expect(ring).toHaveBeenCalledWith("kitchen");
     expect(ring).toHaveBeenCalledTimes(2);
+  });
+
+  test("#75/B9 a manager back online: a missed escalation rings, a missed ticket does not", async () => {
+    const mgr = async (seconds: number) => {
+      FakeSocket.last!.onopen?.();
+      FakeSocket.last!.push({ type: "connected", channels: ["escalation", "kitchen"], alarms: ["escalation"], serverTime: at(seconds) });
+      await flush();
+    };
+    await mgr(0);
+    waiting.escalation = [{ key: "qr_order.escalated:q1", createdAt: at(10) }];
+    waiting.kitchen = [ticket("t1", 11)];
+    FakeSocket.last!.onclose?.({ code: 1006 });
+    window.dispatchEvent(new Event("online"));
+    await mgr(20);
+    expect(ring).toHaveBeenCalledTimes(1);
+    expect(ring).toHaveBeenCalledWith("qr");
   });
 
   test("an order someone else already handled does not ring, but the board refreshes", async () => {

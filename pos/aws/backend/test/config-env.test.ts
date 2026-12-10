@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { envNumber, envFlag } from "../src/lib/config";
+import { envNumber, envFlag, escalateMin } from "../src/lib/config";
 
 /* #54: a mistyped setting must not switch a safeguard off or take a screen
    down. A bad value is logged loudly and the default is used. */
@@ -21,4 +21,9 @@ test("the day-close hour: an integer 0-23, else the default", () => {
 test("a flag: true or false, else the default", () => {
   assert.deepEqual([envFlag("X", "true", false), envFlag("X", "FALSE", true), envFlag("X", undefined, true)], [true, false, true]);
   for (const bad of ["yes", "1", ""]) assert.equal(envFlag("X", bad, true), true, JSON.stringify(bad));
+});
+
+test("#75-a the escalation delay: whole minutes 1-120, else 5", () => {
+  assert.deepEqual([escalateMin("1"), escalateMin("10"), escalateMin("120"), escalateMin(undefined)], [1, 10, 120, 5]);
+  for (const bad of ["Infinity", "-1", "0", "2.5", "121", "", "five"]) assert.equal(escalateMin(bad), 5, JSON.stringify(bad));
 });

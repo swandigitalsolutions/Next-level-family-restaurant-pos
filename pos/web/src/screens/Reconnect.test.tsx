@@ -99,6 +99,7 @@ let ring: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   db.orders = [];
   db.tickets = [];
+  localStorage.setItem("kds.autoPrint", "0"); // printing is Kitchen.test's; this file is the board and the alarm
   vi.stubGlobal("WebSocket", FakeSocket as unknown as typeof WebSocket);
   ring = vi.spyOn(alarmEngine, "ring").mockImplementation(() => {});
   ring.mockClear();

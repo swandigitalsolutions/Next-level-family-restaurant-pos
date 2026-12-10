@@ -137,7 +137,7 @@ export function GuestMenuScreen() {
       .then(async (res) => {
         const body = await res.json().catch(() => null);
         // The server's own words (e.g. a deleted table: "no longer in use").
-        if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) ?? body?.message ?? "This table code is not valid.");
+        if (!res.ok) throw new Error((typeof body?.error === "string" ? body.error : body?.error?.message) ?? body?.message ?? "This table code is not valid, please ask our staff.");
         return body?.data ?? body;
       })
       .then((data: MenuPayload) => {
@@ -283,7 +283,7 @@ export function GuestMenuScreen() {
   if (loadError) {
     return (
       <div className="guest">
-        <EmptyState icon="🙏" title={loadError} hint="Please ask a member of staff for help." />
+        <EmptyState title={loadError} />
       </div>
     );
   }

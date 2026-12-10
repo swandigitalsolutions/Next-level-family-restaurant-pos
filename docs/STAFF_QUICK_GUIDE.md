@@ -4,15 +4,17 @@ One page per job. Find your role and read only that page.
 
 **Rules for everyone**
 - Sign in with **your own** username and password. Never share them.
-- **Sign out** when you leave the device.
+- **Sign out** when you leave the device. If you're signed out in the middle of a sale, the unsaved sale comes back only when **you** sign in again on the **same till**, on the **same business day** (04:00 to 04:00). Unsaved items for a table come back onto **that table's bill only if it is still open**. If the bill was closed, they're dropped and the till shows **"Not restored: Table X's bill was closed."** Another person never sees it, and a sale left overnight is dropped.
 - A bill can never be deleted. If something is wrong, ask a manager.
 - Items marked **(coming)** don't exist in the system yet.
 
 ---
 
-## Cashier (Food and Bar tills)
+## Cashier (Food till)
 
-You sign in as `billing`. Open **Food billing** or **Bar billing**.
+You sign in as `billing`. Open **Food billing**. (The bar menu is empty; bar items aren't used.)
+
+New QR and waiter orders ring on your screen. If you hear nothing, check **Order sounds** at the top isn't muted.
 
 **A quick counter sale (no table)**
 1. Search or tap items to add them. Use **+ / −** to change the quantity.
@@ -28,8 +30,8 @@ You sign in as `billing`. Open **Food billing** or **Bar billing**.
 1. Choose the table. It becomes busy.
 2. Add the items, then press **Save to table**. The dishes go to the **kitchen**, and a KOT prints there.
 3. Add more later the same way and press **Save to table** again.
+   - **Taking an item off:** an item already sent to the kitchen but not served can come off only with a **reason**. The reason is recorded in the audit log. Once the kitchen has marked it **Done**, it is served, and **a served item can't be removed from the bill**, not even by a manager.
 4. When the guests ask for the bill, press **View bill**, check it, then press **Save & print**.
-   - A table with **food and drinks** prints **two bills**: `FOOD-…` and `ALC-…`.
 5. **Opened the wrong table** and nothing is on it yet? Press **Release table**. If you forget, an empty table frees itself after 10 minutes. Tap it to open it again; anything you had added on the till is kept.
 
 **Moving a table**
@@ -38,8 +40,11 @@ You sign in as `billing`. Open **Food billing** or **Bar billing**.
 
 **Orders from QR codes and waiters** (the **QR orders** screen)
 - A new order **rings**.
-- Press **Accept to Kitchen** to send it to the kitchen. It is added to that table's bill.
-- Or press **Reject order** and type a reason. The waiter sees it and can fix the order.
+- Press **Accept to Kitchen** to send it to the kitchen.
+- **Waiter orders** go onto the table's bill automatically.
+- **Guest QR orders** don't. Press **Add to table bill** as a separate step, or they won't be charged. The card then says "Already on the table bill".
+- **Waiter order you can't take:** press **Reject** and type a reason. The waiter sees it and can fix the order. Once accepted, a waiter order can still be **cancelled with a reason** until the kitchen marks it Done.
+- **Guest QR order you can't take:** press **Cancel** before the kitchen marks it Done.
 
 **Reprint a bill**
 - Open **Bill history**, find the bill by number, name or phone, and print it. It prints marked **DUPLICATE**.
@@ -93,11 +98,12 @@ You sign in as `kitchen`. You see **Kitchen orders**.
 
 **KOT slips**
 - Every new order prints a **KOT** on the kitchen printer, numbered **K-0001**, K-0002… from the start of each day.
-- Check the top of the screen says **Auto-print KOT: On**. Only the main kitchen device should be On.
-- A KOT didn't print, or you need another copy? Tap **Reprint KOT** on that ticket.
+- **Auto-print KOT** is **On** by default. Only the main kitchen device should be On; switch it Off on any other device showing this screen.
+- A KOT didn't print, or you need another copy? Tap **Reprint KOT** on that ticket. The copy says **REPRINT**, and every reprint is recorded with your name. **Don't cook a REPRINT as a new order.**
 - Reloading the screen does not print the same KOT again.
-
-The kitchen screen never shows prices.
+- The KOT shows who sent the order: the waiter's name, or **Guest QR** (the customer ordered by QR code) or **Counter** (the cashier).
+- Press **Done** only when the food has really left the kitchen. After that it counts as **served** and can't be taken off the bill.
+- The printed KOT shows prices, unless the owner has switched them off. The kitchen screen never shows prices.
 
 **At 4 am** the previous day's leftover tickets close by themselves, so the screen starts the day clean.
 
@@ -127,10 +133,11 @@ You sign in as `manager`. You can do everything a cashier does, plus the followi
 **Cancel a bill**
 1. Open **Bill history**, open the bill, and cancel it.
 2. Type a real reason (at least 4 characters). The bill stays on record marked **CANCELLED** and drops out of sales.
+3. A bill from a **closed month** (its report already saved) can't be cancelled. It shows "Month closed — this bill can't be cancelled."
 
 **Menu**
 - **Menu** screen: add or edit items, prices, categories and photos.
-- Bar items need a bottle size and a tax %.
+- The bar menu stays empty: no bar items are used. Its tab shows "No bar items", and **+ Item** stays greyed out because there is no bar category. That's expected.
 - Set stock counts where you track stock.
 - Switch off sold-out items.
 
@@ -159,8 +166,9 @@ You sign in as `owner`. **You can see everything, but you can't change anything*
 
 - **Dashboard:** today's sales, bills, payment mix, top items and the last 7 days.
 - **Bill history:** any bill. Search by number, name or phone.
-- **Reports:** the Day-end (Z) report and the GST report.
+- **Reports:** the Day-end (Z) report, the GST report and **Month**: any month's totals, GST, daily sales, top items and every bill, with **Download PDF**. Each closed month is saved as a PDF automatically and listed under **Saved month reports** by name (for example "November 2026"), each with its own **Download PDF** button. Saved reports are never deleted. Report dates read like "15 Nov 2026".
+- **A closed month's bills can't be cancelled.** Once its PDF is saved, **Bill history** shows "Month closed — this bill can't be cancelled." on its bills instead of the cancel button.
 - **Staff:** who works here and their roles (view only).
-- **Audit log:** who did what and when, including cancelled bills and the reasons given.
+- **Audit log:** who did what and when, including cancelled bills with the reasons given, items taken off a table with the reason, and every KOT reprint.
 
 To change staff, prices or bills, ask the **admin** or a **manager**.

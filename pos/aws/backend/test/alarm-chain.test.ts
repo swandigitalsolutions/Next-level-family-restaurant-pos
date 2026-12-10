@@ -221,10 +221,9 @@ test("channel subscriptions keep each role to its own alarms", () => {
   assert.deepEqual(channelsForRole("kitchen"), ["kitchen"]);
   assert.ok(!channelsForRole("kitchen").includes("live_orders" as any));
 
-  // Admin and manager oversee everything.
-  for (const role of ["admin", "manager"] as const) {
-    assert.deepEqual(channelsForRole(role).sort(), ["kitchen", "live_orders", "website_orders"]);
-  }
+  // #75: the manager is called only for an escalated order (escalation.test.ts); admin is back office.
+  assert.deepEqual(channelsForRole("manager").sort(), ["escalation", "kitchen"]);
+  assert.deepEqual(channelsForRole("admin"), []);
 
   // The owner is strictly view-only and the cafe till has no order feed;
   // neither should ever be woken by an operational alarm.

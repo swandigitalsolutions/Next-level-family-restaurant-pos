@@ -39,7 +39,7 @@ export const MAX_NOTIFY_BYTES = 7_800;
 /** Base64 characters per chunk (ASCII, so characters == bytes), plus a small header. */
 const CHUNK_CHARS = 7_000;
 
-const KNOWN_CHANNELS: ReadonlySet<string> = new Set<BroadcastChannel>(["kitchen", "live_orders", "website_orders", "waiter"]);
+const KNOWN_CHANNELS: ReadonlySet<string> = new Set<BroadcastChannel>(["kitchen", "live_orders", "website_orders", "waiter", "escalation"]);
 const IDENT = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /** REALTIME_FANOUT: unset/"off"/"local" -> null (in-process only); "pg" -> Postgres fan-out. Anything else is a config error. */

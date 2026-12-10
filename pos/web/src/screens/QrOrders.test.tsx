@@ -92,9 +92,9 @@ describe("QR orders board", () => {
     await userEvent.click(await screen.findByRole("button", { name: /accept to kitchen/i }));
 
     // A nervous double-tap must not look like it placed a second order.
-    const accepted = await screen.findByRole("button", { name: /accepted/i });
-    expect(accepted).toBeDisabled();
-    expect(screen.queryByRole("button", { name: /accept to kitchen/i })).toBeNull();
+    // V18: a status badge, not a disabled button.
+    expect(await screen.findByText(/^✓ Accepted/, { selector: ".board-status" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /accept/i })).toBeNull();
   });
 
   test("an already-accepted order shows its kitchen progress instead of an Accept button", async () => {
@@ -102,7 +102,7 @@ describe("QR orders board", () => {
       "queries.qrAdminOrders": { orders: [order({ status: "ACCEPTED", kitchen_ticket_id: "kt_9", kitchen_status: "PREPARING" })] },
     });
     renderScreen(<QrOrdersScreen />);
-    expect(await screen.findByRole("button", { name: /accepted — preparing/i })).toBeDisabled();
+    expect(await screen.findByText("✓ Accepted — preparing", { selector: ".board-status" })).toBeInTheDocument();
   });
 
   test("an order already pushed onto a table bill says so", async () => {

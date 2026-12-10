@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQuery, useTicker, useAction } from "../lib/useQuery";
 import { useRealtime, useSession } from "../lib/session";
-import { RESYNC_EVENT } from "../lib/realtime";
+import { alarmChannels, RESYNC_EVENT } from "../lib/realtime";
 import { callable } from "../lib/api";
 import { elapsed, minutesSince, money } from "../lib/format";
 import { useAlarm, useAudioUnlockOnFirstGesture } from "../alarm/useAlarm";
@@ -55,8 +55,10 @@ const where = (t: Pick<KitchenTicket, "source" | "table_label">) =>
 /** #13: a ticket as kitchen.printKot gives it; rate, amount and total only when the owner has KOT prices on. */
 type Kot = Omit<KitchenTicket, "items"> & { reprint: boolean; lines: Array<{ name: string; qty: number; note: string; rate?: number; amount?: number }>; total?: number };
 
+/** #64: on a waiter order the ticket's customer name is the waiter's full name; the screen tile and the slip both show it. */
+const waiterOf = (t: Pick<KitchenTicket, "ordered_by" | "customer_name">) => (t.ordered_by ? `Waiter: ${t.customer_name || t.ordered_by}` : null);
 /** #57: who sent it. The waiter by name; a guest's or the counter's own ticket says so (customer_name is the guest). */
-const sentBy = (k: Kot) => (k.ordered_by ? `Waiter: ${k.ordered_by}` : k.source === "qr" ? "Guest QR" : k.source === "counter" ? "Counter" : "Website");
+const sentBy = (k: Kot) => waiterOf(k) ?? (k.source === "qr" ? "Guest QR" : "Counter"); // #74
 
 function KotSlip({ kot }: { kot: Kot }) {
   return (
@@ -98,7 +100,7 @@ function ageClass(createdAt: string | null, now: number): string {
 }
 
 export function KitchenScreen() {
-  const { signOut, connection } = useSession();
+  const { user, signOut, connection } = useSession();
   const { data, error, initial, reload } = useQuery<{ tickets: KitchenTicket[] }>("queries", "listKitchenTickets", { scope: "open" });
   const now = useTicker(1000);
   const action = useAction();
@@ -106,7 +108,8 @@ export function KitchenScreen() {
   const [soundOpen, setSoundOpen] = useState(false);
   const [flash, setFlash] = useState(false);
   useAudioUnlockOnFirstGesture();
-  const [autoPrint, setAutoPrint] = useState(() => localStorage.getItem("kds.autoPrint") === "1");
+  // M8: on unless switched off on this device; a kitchen screen exists to print KOTs.
+  const [autoPrint, setAutoPrint] = useState(() => localStorage.getItem("kds.autoPrint") !== "0");
   const [toPrint, setToPrint] = useState<Kot[]>([]);
 
   // A new ticket refreshes the board and flashes the screen edge — a cook may
@@ -216,16 +219,16 @@ export function KitchenScreen() {
       {initial ? (
         <Spinner label="Loading tickets" />
       ) : tickets.length === 0 ? (
-        <EmptyState icon="🍵" title="No tickets" hint="Nothing to cook right now. Orders appear here the moment reception accepts them." />
+        <EmptyState title="No tickets" hint="Nothing to cook right now. Orders appear here the moment reception accepts them." />
       ) : (
         <div className="kds-grid">
           {tickets.map((ticket) => {
             const next = NEXT[ticket.status];
             return (
-              <div key={ticket.id} className="kds-ticket-wrap">
+              <div key={ticket.id} className={`kds-ticket-wrap ${ageClass(ticket.created_at, now)} is-${ticket.status.toLowerCase()}`}>
               <button
                 type="button"
-                className={`kds-ticket ${ageClass(ticket.created_at, now)} is-${ticket.status.toLowerCase()}`}
+                className="kds-ticket"
                 onClick={() => advance(ticket)}
                 disabled={!next || action.busy}
               >
@@ -241,8 +244,7 @@ export function KitchenScreen() {
                   <span className="kds-ticket-status">{STAGE[ticket.status]}</span>
                 </span>
                 <span className="kds-ticket-ref">{ticket.ref}</span>
-                {/* The waiter's full name (the ticket's customer name on a waiter order). */}
-                {ticket.ordered_by && <span className="kds-ticket-waiter">Waiter: {ticket.customer_name || ticket.ordered_by}</span>}
+                {ticket.ordered_by && <span className="kds-ticket-waiter">{waiterOf(ticket)}</span>}
 
                 <ul className="kds-items">
                   {ticket.items.map((item, i) => (
@@ -268,7 +270,7 @@ export function KitchenScreen() {
       )}
 
       <PrintArea receipts={[]}>{toPrint.length > 0 && toPrint.map((k, i) => <KotSlip key={`${k.id}-${i}`} kot={k} />)}</PrintArea>
-      <SoundManager open={soundOpen} onClose={() => setSoundOpen(false)} />
+      <SoundManager open={soundOpen} onClose={() => setSoundOpen(false)} channels={alarmChannels(user?.channels)} />
     </div>
   );
 }

@@ -23,7 +23,7 @@ import { dateKey, round2 } from "../../lib/money";
 import { auditInTx, writeAudit } from "../../lib/audit";
 import { getPool, withTransaction } from "../../lib/db";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
-import { appendLinesToOpenSession, TABLE_TX } from "../../lib/tableSession";
+import { appendLinesToOpenSession, lockSessionById, TABLE_TX } from "../../lib/tableSession";
 
 /** rate: for the printed KOT only (#13); kitchenTicketRow never passes it to the screen. */
 interface TicketItem { name: string; kind: string; qty: number; note: string; rate: number }
@@ -128,10 +128,12 @@ export const handler = dispatch({
    * marked and audited (#56): a second KOT can cook food off the bill. */
   async printKot(body, event) {
     const caller = assertRole(event as any, KITCHEN_ROLES);
-    const r = (await (await getPool()).query("SELECT * FROM kitchen_tickets WHERE id=$1", [String(body?.id ?? "")])).rows[0];
+    const pool = await getPool();
+    const r = (await pool.query("SELECT * FROM kitchen_tickets WHERE id=$1", [String(body?.id ?? "")])).rows[0];
     if (!r) throw new HttpError(404, "not-found", "Ticket not found");
-    const { items: _screen, ...ticket } = kitchenTicketRow(r);
-    const reprint = body?.reprint === true;
+    const ticket = { ...kitchenTicketRow(r), items: undefined }; // the slip has its own lines
+    // #63: the server decides. The first print claims the ticket; any later one is a reprint.
+    const reprint = !(await pool.query("UPDATE kitchen_tickets SET kot_printed_at=now() WHERE id=$1 AND kot_printed_at IS NULL RETURNING id", [r.id])).rowCount;
     if (reprint) await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "kot.reprint", entityType: "kitchen_ticket", entityId: r.id, details: { kot_no: ticket.kot_no, ref: r.ref } });
     const stored = r.items as TicketItem[];
     const lines = stored.map((it) => ({ name: it.name, qty: Number(it.qty) || 0, note: it.note ?? "" }));
@@ -156,6 +158,8 @@ export const handler = dispatch({
       const src = (await client.query("SELECT source, source_id FROM kitchen_tickets WHERE id=$1", [id])).rows[0];
       if (src?.source === "qr") await client.query("SELECT 1 FROM qr_orders WHERE public_ref=$1 FOR UPDATE", [src.source_id]);
       else if (src?.source === "website") await client.query("SELECT 1 FROM website_orders WHERE id=$1 FOR UPDATE", [src.source_id]);
+      // A counter ticket's table bill, locked first too: DONE marks its dishes served (#71/#77).
+      const sess = src?.source === "counter" ? await lockSessionById(client, String(src.source_id).split(":")[0]) : null;
       const snap = await client.query("SELECT * FROM kitchen_tickets WHERE id=$1 FOR UPDATE", [id]);
       if (!snap.rowCount) throw new HttpError(404, "not-found", "Ticket not found");
       const t = snap.rows[0];
@@ -166,6 +170,17 @@ export const handler = dispatch({
       const readyAt = to === "READY" ? now : t.ready_at;
       const doneAt = to === "DONE" ? now : t.done_at;
       await client.query("UPDATE kitchen_tickets SET status=$2, updated_at=$3, ready_at=$4, done_at=$5 WHERE id=$1", [id, to, now, readyAt, doneAt]);
+      if (to === "DONE" && sess?.status === "open") {
+        const tillLines = (sess.items || []).filter((l: any) => !l.src);
+        const served: Record<string, number> = { ...(sess.served || {}) };
+        for (const it of t.items || []) {
+          const itemId = it.item_id ?? tillLines.find((l: any) => l.itemName === it.name)?.itemId; // older tickets name the dish only
+          if (!itemId) continue;
+          const onBill = tillLines.filter((l: any) => String(l.itemId) === String(itemId)).reduce((a: number, l: any) => a + Number(l.qty), 0);
+          served[itemId] = Math.min(onBill, (served[itemId] ?? 0) + Number(it.qty));
+        }
+        await client.query("UPDATE table_sessions SET served=$2 WHERE id=$1", [sess.id, JSON.stringify(served)]);
+      }
       if (t.source !== "counter") { // a counter ticket has no order row
         const table = t.source === "qr" ? "qr_orders" : "website_orders";
         const idCol = t.source === "qr" ? "public_ref" : "id";

@@ -153,6 +153,7 @@ export const handler = dispatch({
         items.map((l) => ({ ...l, src: { kind: "qr", ref } })),
       );
       await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2, status='SERVED', updated_at=now() WHERE public_ref=$1", [ref, sessionId]);
+      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "qr_order.push", entityType: "qr_order", entityId: ref, details: { order_no: order.order_no, table_no: order.table_no, grand_total: Number(order.grand_total) } }); // #73
       const after = await client.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref]);
       return { ref, table_session_id: sessionId, ...after.rows[0] };
     }, TABLE_TX);

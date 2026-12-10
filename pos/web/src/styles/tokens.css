@@ -45,12 +45,12 @@
   --sand-deep: #c9b69a;
 
   /* ── type ─────────────────────────────────────────────────────────────── */
-  /* A serif display face reads as restaurant *marketing*. This is software
-     staff stare at for eight hours, so both faces are geometric sans: Jakarta
-     for headings and money (slightly wider, more character), Inter for UI text
-     (the most legible screen face there is at small sizes). */
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-body: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* One screen family, the device's own UI face (B2): hinted, so it stays
+     crisp on the till's 1x screen, where the old self-hosted face drew "(" like "{".
+     Headings and money are the same face at a heavier weight. Mono is for the
+     80mm receipt only. */
+  --font-display: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
 
   /* ── shape ────────────────────────────────────────────────────────────── */
@@ -285,6 +285,8 @@ body {
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--font-body);
+  /* M3: figures line up in columns (bill numbers, times, prices). */
+  font-variant-numeric: tabular-nums;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

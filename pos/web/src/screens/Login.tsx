@@ -7,7 +7,7 @@
  * be revealed — a cashier in a hurry with wet hands mistypes constantly.
  */
 import { useState, type FormEvent, useId } from "react";
-import { useSession } from "../lib/session";
+import { SIGNED_OUT_KEY, useSession } from "../lib/session";
 import { ApiError } from "../lib/api";
 import { Button, Field, Input } from "../components/ui";
 import { Icon } from "../components/Icon";
@@ -22,6 +22,11 @@ export function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lockedFor, setLockedFor] = useState(0);
+  // A6: the server ended the session; say so. A kept bill is told only to its
+  // own cashier, by the till after sign-in (A6-b): this screen does not know who.
+  const [signedOut] = useState(() => {
+    try { return sessionStorage.getItem(SIGNED_OUT_KEY) ? "You were signed out. Sign in to continue." : null; } catch { return null; }
+  });
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -121,6 +126,7 @@ export function LoginScreen() {
           </div>
         </div>
 
+        {signedOut && !error && <p className="login-error" role="status">{signedOut}</p>}
         {error && (
           <p className="login-error" role="alert">
             {error}

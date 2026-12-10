@@ -149,7 +149,7 @@
 .shell-user-name {
   font-size: 0.82rem;
   font-weight: 600;
-  max-width: 11ch;
+  max-width: 14ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -315,21 +315,13 @@
   z-index: 40;
   display: flex;
   overflow-x: auto;
-  /* Translucent so a long list visibly runs underneath rather than stopping
-     dead at the bar. Falls back to the solid colour where blur is unsupported. */
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  /* B1: solid, so dish photos never show through the labels. */
+  background: var(--surface);
   border-top: 1px solid var(--border);
   box-shadow: 0 -8px 26px -18px rgba(0, 0, 0, 0.5);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   scrollbar-width: none;
   scroll-snap-type: x proximity;
-}
-@supports not (backdrop-filter: blur(4px)) {
-  .shell-tabs {
-    background: var(--surface);
-  }
 }
 .shell-tabs::-webkit-scrollbar {
   display: none;
@@ -346,7 +338,7 @@
   justify-content: center;
   gap: 3px;
   text-decoration: none;
-  color: var(--text-faint);
+  color: var(--text-soft); /* B10: >= 4.5:1 on the bar */
   font-size: 0.68rem;
   font-weight: 650;
   scroll-snap-align: center;
@@ -427,4 +419,20 @@
 /* One section (the waiter): no tab bar, so no room kept for it (#8). */
 .shell.is-single .shell-main {
   padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+}
+
+/* #16: on a phone the bar has room for one line: the section's name, with the
+   logo standing for the brand ("Next Level" wrapped and cut "My tables"). */
+@media (max-width: 479px) {
+  .shell-top { gap: 8px; padding-inline: 10px; }
+  .shell-logo { width: 32px; height: 32px; }
+  .shell-brand strong { display: none; }
+  .shell-brand-text > span { font-family: var(--font-display); font-size: 0.9rem; color: var(--on-bar); }
+  .shell-user { padding: 0 4px; justify-content: center; }
+  .shell-user-name { max-width: 10ch; }
+  .shell-user-rest { display: none; } /* V20: first name only */
+  .shell-user-role { display: none; }
+}
+@media (max-width: 379px) {
+  .shell-logo { display: none; }
 }

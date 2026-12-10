@@ -461,3 +461,27 @@ test("FW-03: the waiter's other tablets hear about a new or resubmitted order ({
   const again = await call("waiter", "resubmitOrder", w1, { ref: o.body.ref, clientRef: ref(), items: [{ id: roll, qty: 1 }] });
   assert.deepEqual(frames.filter((f) => f.channel === "waiter"), [{ channel: "waiter", payload: { type: "waiter_order.created", ref: again.body.ref, to: w1.uid } }]);
 });
+
+/* V16: a waiter opening a table sees what is already on it - any waiter's, the
+   guest's or the till's - each KOT with its kitchen status, and what still waits for billing. */
+test("V16 tableOrders: what is on the table, by KOT and status, for any waiter", async () => {
+  const empty = await call("waiter", "tableOrders", w2, { tableId: t5 });
+  assert.equal(empty.status, 200, JSON.stringify(empty.body));
+  assert.deepEqual(empty.body, { kots: [], waiting: [] });
+
+  const o = await call("waiter", "createOrder", w1, order());
+  const waiting = (await call("waiter", "tableOrders", w2, { tableId: t5 })).body;
+  assert.deepEqual(waiting.waiting.map((x: any) => [x.order_no, x.by, x.items]), [["WTR-000001", "waiter1", [{ name: "Chicken Tikka", qty: 2, note: "less spicy" }, { name: "Veg Roll", qty: 1, note: null }]]]);
+
+  assert.equal((await call("kitchen", "acceptOrderToKitchen", cashier, { source: "qr", id: o.body.ref })).status, 200);
+  await pool.query("UPDATE kitchen_tickets SET status='PREPARING'");
+  const on = (await call("waiter", "tableOrders", w2, { tableId: t5 })).body;
+  assert.deepEqual(on.waiting, []);
+  assert.equal(on.kots.length, 1);
+  assert.match(on.kots[0].kot_no, /^K-/);
+  assert.equal(on.kots[0].status, "PREPARING");
+  assert.equal(on.kots[0].by, "waiter1");
+  assert.deepEqual(on.kots[0].items.map((i: any) => [i.name, i.qty]), [["Chicken Tikka", 2], ["Veg Roll", 1]]);
+
+  assert.equal((await call("waiter", "tableOrders", cashier, { tableId: t5 })).status, 403); // waiters' screen only
+});

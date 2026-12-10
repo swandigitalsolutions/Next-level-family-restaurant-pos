@@ -41,7 +41,7 @@ const ROLE_CARDS: Array<{ role: Role; title: string; can: string; cannot: string
   {
     role: "billing",
     title: "Reception / billing",
-    can: "Food and bar tills, tables, and the QR and website order boards.",
+    can: "Food and bar tills, tables, and the QR orders board.",
     cannot: "Cannot edit the menu, manage tables, or see the kitchen screen.",
   },
   {
@@ -84,6 +84,7 @@ export function StaffScreen() {
   const [resetting, setResetting] = useState<{ staff: Staff; password: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Staff | null>(null);
+  const [deactivating, setDeactivating] = useState<Staff | null>(null);
 
   const staff: Staff[] = Array.isArray(data) ? data : (data?.staff ?? []);
 
@@ -96,7 +97,7 @@ export function StaffScreen() {
      so an error written on the page (a username already taken, a password
      too short) was invisible: Save seemed to do nothing. Open and close each
      sheet with a clean slate, and show its errors inside it. */
-  const sheetOpen = draft !== null || resetting !== null || deleting !== null;
+  const sheetOpen = draft !== null || resetting !== null || deleting !== null || deactivating !== null;
   // On a phone the admin has scrolled down to the roles and Save; the
   // refusal sits at the top of the sheet, so bring it into view.
   const sheetError = useRef<HTMLDivElement>(null);
@@ -158,21 +159,24 @@ export function StaffScreen() {
     }
   }
 
-  async function toggleActive(member: Staff) {
-    const active = (member.status || "active") === "active";
-    if (active) {
-      const ok = confirm(
-        `Deactivate ${member.full_name || member.username}?\n\nThey will be signed out immediately, on their next tap. The account is kept, not deleted, because their past bills refer to it.`,
-      );
-      if (!ok) return;
-      // Toast only on success — a failed deactivation must not tell the owner
-      // that someone who still has access "can no longer sign in".
-      const out = await action.run(() => callable("staffAdmin", "deactivateStaff", { uid: member.id }));
-      if (out) flash(`${member.username} can no longer sign in`);
-    } else {
-      const out = await action.run(() => callable("staffAdmin", "updateStaff", { uid: member.id, status: "active" }));
-      if (out) flash(`${member.username} can sign in again`);
+  function openDeactivate(next: Staff | null) {
+    action.clearError();
+    setDeactivating(next);
+  }
+  async function deactivate() {
+    if (!deactivating) return;
+    // Toast only on success — a failed deactivation must not tell the owner
+    // that someone who still has access "can no longer sign in".
+    const out = await action.run(() => callable("staffAdmin", "deactivateStaff", { uid: deactivating.id }));
+    if (out) {
+      flash(`${deactivating.username} can no longer sign in`);
+      setDeactivating(null);
+      reload();
     }
+  }
+  async function reactivate(member: Staff) {
+    const out = await action.run(() => callable("staffAdmin", "updateStaff", { uid: member.id, status: "active" }));
+    if (out) flash(`${member.username} can sign in again`);
     reload();
   }
 
@@ -195,7 +199,7 @@ export function StaffScreen() {
       {initial ? (
         <Spinner label="Loading staff" />
       ) : staff.length === 0 ? (
-        <EmptyState icon="👥" title="No staff accounts yet" hint="Add your first account to let someone sign in." />
+        <EmptyState title="No staff accounts yet" hint="Add your first account to let someone sign in." />
       ) : (
         <ul className="stf-list">
           {staff.map((member) => {
@@ -233,7 +237,7 @@ export function StaffScreen() {
                     <Button onClick={() => openReset({ staff: member, password: "" })}>Password</Button>
                     <Button
                       variant={active ? "danger" : "secondary"}
-                      onClick={() => toggleActive(member)}
+                      onClick={() => (active ? openDeactivate(member) : reactivate(member))}
                       disabled={action.busy || (isSelf && active)}
                       title={isSelf && active ? "You cannot deactivate your own account" : undefined}
                     >
@@ -346,6 +350,21 @@ export function StaffScreen() {
       >
         <div ref={sheetError}>{action.error && <ErrorNote message={action.error} />}</div>
         <p>Only an account with no bills, orders or audit entries can be deleted. Anyone who has worked a shift is deactivated instead, so the records keep their name.</p>
+      </Sheet>
+
+      <Sheet
+        open={deactivating !== null}
+        onClose={() => openDeactivate(null)}
+        title={`Deactivate ${deactivating?.full_name || deactivating?.username || ""}?`}
+        footer={
+          <>
+            <Button onClick={() => openDeactivate(null)}>Cancel</Button>
+            <Button variant="danger" onClick={deactivate} disabled={action.busy}>Deactivate account</Button>
+          </>
+        }
+      >
+        <div ref={sheetError}>{action.error && <ErrorNote message={action.error} />}</div>
+        <p>They can't sign in; their history is kept. You can reactivate later.</p>
       </Sheet>
 
       {toast && <Toast message={toast} />}

@@ -48,14 +48,10 @@ async function menu() {
 
 /* ── Only alcohol is taxed (README rule 2) ─────────────────────────────── */
 
-test("a QR guest cannot relabel a beer as food to dodge its tax", async () => {
+test("a QR guest cannot order a beer, even relabelled as food (#78)", async () => {
   const { beer, token } = await menu();
   const res: any = await qrApi(qrEvent("POST", "/api/qr/orders", JSON.stringify({ token, items: [{ id: beer, kind: "food", qty: 1 }] })));
-  assert.equal(res.statusCode, 201);
-  const order = JSON.parse(res.body).data;
-  assert.equal(order.items[0].item_kind, "alcohol", "the catalog decides the kind, not the browser");
-  assert.equal(order.tax, 36, "18% of 200");
-  assert.equal(order.grand_total, 236);
+  assert.equal(res.statusCode, 422);
 });
 
 test("a QR order cannot contain a cafe-till item (the QR menu never offers one)", async () => {
@@ -63,7 +59,7 @@ test("a QR order cannot contain a cafe-till item (the QR menu never offers one)"
   const cafeCat = await seedCategory(pool, "cafe", "Tea");
   const tea = await seedItem(pool, { kind: "cafe", categoryId: cafeCat, name: "Chai", price: 20 });
   const res: any = await qrApi(qrEvent("POST", "/api/qr/orders", JSON.stringify({ token, items: [{ id: tea, qty: 1 }] })));
-  assert.equal(res.statusCode, 400);
+  assert.equal(res.statusCode, 422);
 });
 
 test("a food line saved to a table never picks up tax, whatever tax_rate the client sends or omits", async () => {
@@ -170,12 +166,12 @@ test("listOrders pages in SQL: a deep offset returns the right page without load
 
 /* ── Public QR route: garbage in is a 400 ──────────────────────────────── */
 
-test("the public QR order route answers malformed JSON and null lines with 400, not 500", async () => {
+test("the public QR order route answers malformed JSON with 400 and null lines with 422, not 500", async () => {
   const { token } = await menu();
   const bad: any = await qrApi(qrEvent("POST", "/api/qr/orders", "{not json"));
   assert.equal(bad.statusCode, 400);
   const nullLine: any = await qrApi(qrEvent("POST", "/api/qr/orders", JSON.stringify({ token, items: [null] })));
-  assert.equal(nullLine.statusCode, 400);
+  assert.equal(nullLine.statusCode, 422);
 });
 
 /* ── Catalog: a bad status is a 422 ────────────────────────────────────── */

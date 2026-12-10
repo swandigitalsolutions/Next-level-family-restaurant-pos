@@ -17,7 +17,8 @@ import { useQuery, useAction, useTicker, type QueryState } from "../lib/useQuery
 import { useRealtime, useSession } from "../lib/session";
 import { callable, ApiError } from "../lib/api";
 import { RESYNC_EVENT } from "../lib/realtime";
-import { elapsed, money, time } from "../lib/format";
+import { elapsed, money, time, plural } from "../lib/format";
+import { MenuFilter } from "../components/MenuFilter";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { useMenuSync, useTableSync } from "../lib/useTableSync";
 import {
@@ -151,7 +152,7 @@ function TablesView({ state, onOpen }: { state: QueryState<{ tables: WaiterTable
   if (state.initial) return <Spinner label="Loading tables" />;
   if (state.error) return <ErrorNote message={state.error} onRetry={state.reload} />;
   const list = state.data?.tables ?? [];
-  if (list.length === 0) return <EmptyState icon="🍽️" title="No tables yet" hint="A manager adds tables under Tables & QR." />;
+  if (list.length === 0) return <EmptyState title="No tables yet" hint="A manager adds tables under Tables & QR." />;
   return (
     <ul className="wtr-tables" aria-label="Tables">
       {list.map((t) => {
@@ -179,6 +180,36 @@ function TablesView({ state, onOpen }: { state: QueryState<{ tables: WaiterTable
 }
 
 /* ── order ───────────────────────────────────────────────────────────── */
+
+/* V16: what is already on the table, so a waiter adding a course does not
+   re-order what the kitchen is cooking. Folded: the menu stays the main thing. */
+type TableLine = { name: string; qty: number; note: string | null };
+const KOT_STATUS: Record<string, string> = { QUEUED: "In queue", PREPARING: "Preparing", READY: "Ready", DONE: "Served", CANCELLED: "Cancelled" };
+function OnTable({ tableId }: { tableId: string }) {
+  const { data, error, reload } = useQuery<{ kots: Array<{ kot_no: string | null; status: string; by: string; items: TableLine[] }>; waiting: Array<{ order_no: string; by: string; items: TableLine[] }> }>("waiter", "tableOrders", { tableId });
+  useRealtime(reload, WAITER_EVENTS);
+  useTableSync(reload);
+  if (error) return <ErrorNote message={error} onRetry={reload} />;
+  if (!data || data.kots.length + data.waiting.length === 0) return null;
+  const lines = (items: TableLine[]) => (
+    <ul>{items.map((i, n) => <li key={n}>{`${i.qty} × ${i.name}${i.note ? ` — ${i.note}` : ""}`}</li>)}</ul>
+  );
+  const groups = [
+    ...data.kots.map((k) => ({ head: `${k.kot_no ?? "KOT"} · ${k.by}`, status: KOT_STATUS[k.status] ?? k.status, items: k.items })),
+    ...data.waiting.map((o) => ({ head: `${o.order_no} · ${o.by}`, status: "Waiting for billing", items: o.items })),
+  ];
+  return (
+    <details className="wtr-ontable">
+      <summary>{`Already on this table · ${plural(data.kots.length, "KOT")}${data.waiting.length ? `, ${data.waiting.length} waiting` : ""}`}</summary>
+      {groups.map((g) => (
+        <section key={g.head}>
+          <p><strong>{g.head}</strong><span>{g.status}</span></p>
+          {lines(g.items)}
+        </section>
+      ))}
+    </details>
+  );
+}
 
 function OrderView({ uid, table, offline, onBack, onSent }: {
   uid: string; table: WaiterTable; offline: boolean; onBack: () => void; onSent: (o: WaiterOrder) => void;
@@ -252,20 +283,21 @@ function OrderView({ uid, table, offline, onBack, onSent }: {
 
       <div className="wtr-order-body">
         <section className="wtr-menu" aria-label="Menu">
-          <Field label="Search the menu">
-            <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Dish name" />
-          </Field>
-          {!search && categories.length > 0 && (
-            <div className="wtr-cats">
-              <Segmented value={current} onChange={setCategory} options={categories.map((c) => ({ value: c.category, label: c.category }))} />
-            </div>
-          )}
+          <OnTable tableId={table.id} />
+          <MenuFilter
+            search={search}
+            onSearch={setSearch}
+            label="Search the menu"
+            value={current}
+            onChange={setCategory}
+            categories={search ? [] : categories.map((c) => ({ value: c.category, label: c.category }))}
+          />
           {menu.initial ? (
             <Spinner label="Loading the menu" />
           ) : menu.error ? (
             <ErrorNote message={menu.error} onRetry={menu.reload} />
           ) : items.length === 0 ? (
-            <EmptyState icon="🔎" title={search ? "No dish matches" : "Nothing in this category"} />
+            <EmptyState title={search ? "No dish matches" : "Nothing in this category"} />
           ) : (
             <ul className="wtr-items">
               {items.map((it) => {
@@ -298,7 +330,7 @@ function OrderView({ uid, table, offline, onBack, onSent }: {
           <>
             <div className="wtr-cart-bar">
               <Button variant="primary" large block onClick={() => setCartOpen(true)} disabled={count === 0}>
-                {count === 0 ? "Cart is empty" : `Review order · ${count} item${count === 1 ? "" : "s"} · ${money(total.total)}`}
+                {count === 0 ? "Cart is empty" : `Review order · ${plural(count, "item")} · ${money(total.total)}`}
               </Button>
             </div>
             <Sheet open={cartOpen} onClose={() => setCartOpen(false)} title={`Table ${table.table_no}`} subtitle="Check the order with the table">
@@ -316,7 +348,7 @@ function CartPanel({ draft, total, busy, offline, notConfirmed, error, onQty, on
   onQty: (i: number, q: number) => void; onRemove: (i: number) => void; onLineNote: (i: number, n: string) => void; onNote: (n: string) => void; onSend: () => void;
 }) {
   if (draft.lines.length === 0) {
-    return <EmptyState icon="🧾" title="No items yet" hint="Tap a dish to add it." />;
+    return <EmptyState title="No items yet" hint="Tap a dish to add it." />;
   }
   return (
     <div className="wtr-cart">
@@ -372,7 +404,7 @@ function MyOrders({ state, onResubmit, onChanged }: {
   if (state.initial) return <Spinner label="Loading your orders" />;
   if (state.error) return <ErrorNote message={state.error} onRetry={state.reload} />;
   const list = state.data?.orders ?? [];
-  if (list.length === 0) return <EmptyState icon="📝" title="No orders yet today" hint="Open a table to take an order." />;
+  if (list.length === 0) return <EmptyState title="No orders yet today" hint="Open a table to take an order." />;
   const byRef = new Map(list.map((o) => [o.ref, o]));
   return (
     <>

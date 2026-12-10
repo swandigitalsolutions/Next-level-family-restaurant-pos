@@ -66,6 +66,12 @@ export async function getUserByUid(uid: string): Promise<UserProfile | null> {
   return res.rows[0] ? toProfile(res.rows[0]) : null;
 }
 
+/** M6: the web hides the Bar till, chips and rows when there is nothing to sell there. */
+export async function hasActiveBar(): Promise<boolean> {
+  const res = await (await getPool()).query("SELECT EXISTS (SELECT 1 FROM catalog WHERE kind = 'alcohol' AND status = 'active') AS x");
+  return res.rows[0].x;
+}
+
 export async function usernameTaken(usernameLower: string): Promise<boolean> {
   const pool = await getPool();
   const res = await pool.query("SELECT 1 FROM users WHERE username_lower = $1 LIMIT 1", [usernameLower]);

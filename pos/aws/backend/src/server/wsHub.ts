@@ -33,8 +33,12 @@ import type { BroadcastChannel } from "../lib/broadcastClient";
 
 /** Which realtime channels each role is allowed to receive. */
 const CHANNELS_BY_ROLE: Record<Role, BroadcastChannel[]> = {
-  admin: ["live_orders", "website_orders", "kitchen"],
-  manager: ["live_orders", "website_orders", "kitchen"],
+  // #75: floor orders are not admin's job; admin is back office.
+  admin: [],
+  // #75: a QR order reaches the manager only once it has waited
+  // ORDER_ESCALATE_MIN unaccepted (escalation). The kitchen feed keeps their
+  // Kitchen board live but never rings for them (alarmsForRole).
+  manager: ["escalation", "kitchen"],
   billing: ["live_orders", "website_orders"],
   kitchen: ["kitchen"],
   // The cafe till has no order feed — walk-up trade only, no tickets.
@@ -51,6 +55,10 @@ const CHANNELS_BY_ROLE: Record<Role, BroadcastChannel[]> = {
 export function channelsForRole(role: Role): BroadcastChannel[] {
   return CHANNELS_BY_ROLE[role] ?? [];
 }
+
+/** B9: the feeds that may ring. The manager is rung for an escalated order only. */
+export const alarmsForRole = (role: Role): BroadcastChannel[] =>
+  channelsForRole(role).filter((c) => c !== "waiter" && !(role === "manager" && c === "kitchen"));
 
 interface Client {
   socket: WebSocket;
@@ -85,6 +93,7 @@ export class RealtimeHub {
       type: "connected",
       role,
       channels: [...client.channels],
+      alarms: alarmsForRole(role),
       serverTime: new Date().toISOString(),
     });
 
@@ -117,6 +126,13 @@ export class RealtimeHub {
     for (const client of this.clients) {
       if (!client.channels.has(channel)) continue;
       this.sendRaw(client, frame);
+    }
+    // #75: a QR order's later changes (accepted, rejected, cancelled) also go to
+    // the escalation feed, so a manager's board and alarm follow it. Never the
+    // fresh order itself: that is billing's for the first minutes.
+    if (channel === "live_orders" && (payload as { type?: string })?.type !== "qr_order.created") {
+      const mirror = JSON.stringify({ ...(payload as object), channel: "escalation", serverTime: new Date().toISOString() });
+      for (const client of this.clients) if (client.channels.has("escalation")) this.sendRaw(client, mirror);
     }
   };
 

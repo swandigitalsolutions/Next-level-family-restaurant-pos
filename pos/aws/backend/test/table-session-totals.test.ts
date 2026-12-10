@@ -61,4 +61,15 @@ test("the till's own table save taxes per line in paise too", async () => {
   assert.equal(shown.body.tax, 4.42, JSON.stringify(shown.body));
   const tables = await as(queries, "listTables", {});
   assert.equal(tables.body.find((t: any) => t.id === tableId).tax, 4.42);
+  // V3: the tile shows what Settle charges: 28.92 rounds to ₹29.
+  assert.equal(tables.body.find((t: any) => t.id === tableId).payable, 29);
+});
+
+test("V3 a food table's tile is its payable at the till's default 5% GST, rounded like the bill", async () => {
+  const { payable } = await import("../src/lib/tableSession");
+  const food = (lineTotal: number) => ({ kind: "food", item_id: "f", price: lineTotal, qty: 1, lineTotal, taxRate: 0 });
+  assert.equal(payable([food(200)]), 210);
+  assert.equal(payable([food(199)]), 209); // 208.95 -> ₹209
+  assert.equal(payable([food(200), { kind: "alcohol", item_id: "b", price: 100, qty: 1, lineTotal: 100, taxRate: 18 }]), 328); // 210 + 118
+  assert.equal(payable([]), 0);
 });

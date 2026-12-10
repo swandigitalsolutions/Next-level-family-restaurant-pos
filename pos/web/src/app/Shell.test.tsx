@@ -5,25 +5,28 @@
  */
 import { test, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { writeDraft, hasDraft } from "../lib/draftCart";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { sessionUser } from "../test/render";
 import type { Role } from "../lib/types";
 
-const who = vi.hoisted(() => ({ role: "waiter" as string }));
+const who = vi.hoisted(() => ({ role: "waiter" as string, channels: [] as string[], alarms: undefined as string[] | undefined, signOut: vi.fn() }));
 vi.mock("../lib/session", async () => {
   const actual = await vi.importActual<typeof import("../lib/session")>("../lib/session");
   return {
     ...actual,
     useRealtime: () => {},
-    useSession: () => ({ user: sessionUser(who.role as Role), role: who.role, connection: "connected", signOut: () => {} }),
+    useSession: () => ({ user: { ...sessionUser(who.role as Role), channels: who.channels, alarms: who.alarms }, role: who.role, connection: "connected", signOut: who.signOut }),
   };
 });
 
 import { Shell } from "./Shell";
 import { ThemeProvider } from "../lib/theme";
 
-const renderAt = (role: Role, path: string) => {
+const renderAt = (role: Role, path: string, channels: string[] = []) => {
   who.role = role;
+  who.channels = channels;
   return render(
     <ThemeProvider><MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -42,7 +45,55 @@ test("a one-section role (the waiter) gets no bottom tab bar to cover its screen
   expect(container.querySelector(".shell")?.classList.contains("is-single")).toBe(true);
 });
 
+// V20: a phone shows the first name only; the rest of the name is a separate span the phone hides.
+test("the header splits the name so a phone can show the first name only", () => {
+  const { container } = renderAt("waiter", "/waiter");
+  const first = container.querySelector(".shell-user-first")!.textContent!;
+  expect(first).not.toMatch(/\s/);
+  expect(container.querySelector(".shell-user-name")!.textContent!.startsWith(first)).toBe(true);
+});
+
 test("a role with several sections keeps its tab bar", () => {
   const { container } = renderAt("billing", "/dashboard");
   expect(container.querySelector(".shell-tabs")).toBeTruthy();
+});
+
+// #79: the bell and "Order sounds" only where the server sends a feed that rings.
+test.each([
+  ["owner", [], false],
+  ["waiter", ["waiter"], false],
+  ["billing", ["live_orders", "website_orders"], true],
+  ["kitchen", ["kitchen"], true],
+] as const)("%s: order sounds shown = %s", (role, channels, shown) => {
+  renderAt(role as Role, "/x", [...channels]);
+  expect(!!screen.queryByRole("button", { name: "Order sounds" })).toBe(shown);
+});
+
+// B9: the bell follows what may ring. Admin has none; the manager's rings for escalations only.
+test.each([
+  ["admin", [], [], false],
+  ["manager", ["escalation", "kitchen"], ["escalation"], true],
+] as const)("B9 %s: order sounds shown = %s", (role, channels, alarms, shown) => {
+  who.alarms = [...alarms];
+  renderAt(role as Role, "/x", [...channels]);
+  expect(!!screen.queryByRole("button", { name: "Order sounds" })).toBe(shown);
+  who.alarms = undefined;
+});
+
+// A6-b: signing out with a bill still on a till asks what to do with it.
+test.each([
+  ["Keep it", true],
+  ["Discard it", false],
+])("Sign out with an unsaved bill asks Keep or Discard: %s", async (choice, kept) => {
+  who.signOut.mockClear();
+  renderAt("billing", "/billing");
+  const id = sessionUser("billing").id;
+  writeDraft(`nlpos.draft.${id}.FOOD`, { lines: [1] });
+  await userEvent.click(screen.getByRole("button", { expanded: false, name: /test billing/i }));
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(screen.getByRole("dialog", { name: /unsaved bill/i })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${choice}`) }));
+  expect(who.signOut).toHaveBeenCalledTimes(1);
+  expect(hasDraft(id)).toBe(kept);
+  localStorage.clear();
 });

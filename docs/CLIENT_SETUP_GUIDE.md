@@ -12,8 +12,8 @@ The POS runs in a **web browser**. Any device with an up-to-date **Google Chrome
 
 | # | Item | How many | Why |
 |---|---|---|---|
-| 1 | **Counter PC, laptop or Windows touch POS terminal** | 3: Food, Bar, Cafe | Bills are rung up here. **Choose Windows.** Bills print through the computer's own printer driver, and Windows is the tested choice for thermal printers. A laptop keeps working through a power cut on its battery |
-| 2 | **80 mm thermal receipt printer** with auto-cutter, USB connection and a Windows driver | 3, one per till | Prints the customer's tax invoice. **It must be 80 mm (3-inch) paper.** A 58 mm printer cuts off the prices on the right. Suitable models include Epson TM-T82/T88, TVS RP 3160, Posiflex, Rugtek, or a generic 80 mm USB printer |
+| 1 | **Counter PC, laptop or Windows touch POS terminal** | 2: Food and Cafe | Bills are rung up here. The bar menu is empty for now, so no Bar till is needed. **Choose Windows.** Bills print through the computer's own printer driver, and Windows is the tested choice for thermal printers. A laptop keeps working through a power cut on its battery |
+| 2 | **80 mm thermal receipt printer** with auto-cutter, USB connection and a Windows driver | 2, one per till | Prints the customer's tax invoice. **It must be 80 mm (3-inch) paper.** A 58 mm printer cuts off the prices on the right. Suitable models include Epson TM-T82/T88, TVS RP 3160, Posiflex, Rugtek, or a generic 80 mm USB printer |
 | 3 | **Kitchen device**: a Windows PC, laptop or tablet with a 10-inch or larger screen, on a wall mount | 1 | Orders appear here with a loud alarm, and it prints the KOTs. It must have Chrome or Edge and a USB port for the kitchen printer. Keep it plugged in |
 | 4 | **Kitchen 80 mm printer for KOTs** (same type as item 2) | 1 | Prints a KOT (kitchen order ticket) for every new order, numbered K-0001, K-0002… each day |
 | 5 | **Waiter phones or tablets** | 1 per waiter on shift | Waiters take orders at the table and send them to the billing counter. A 7–10-inch Android tablet or any recent smartphone with Chrome works. They don't print |
@@ -67,7 +67,6 @@ Do this once on each till, for its own printer.
 7. **Test print checklist.** All of these must pass before opening:
    - A short bill prints on **one slip**, with nothing cut off on the right and **one cut**.
    - A long bill (15 or more items) comes out as **one continuous slip**.
-   - A table with food and drinks prints **two slips**: `FOOD-…` then `ALC-…`.
    - A reprint from **Bill history** says **DUPLICATE**.
 
 > To check the layout without using paper, choose **Save as PDF** in the print box. The PDF shows exactly what the roll will print.
@@ -81,10 +80,14 @@ Do steps 1–5 above on the **kitchen device**, with the kitchen printer as its 
    chrome.exe --kiosk-printing --app=http://<POS address>/kitchen
    ```
 2. **Sign in** with a `kitchen` account and tap the screen once (for the sound).
-3. **Switch auto-print on.** Tap **Auto-print KOT** at the top until it says **On**. This is set on each device separately. Leave it **Off** on any other device that opens the kitchen screen, or both will print.
+3. **Check auto-print.** **Auto-print KOT** at the top is **On** by default. It is set on each device separately: switch it **Off** on any other device that opens the kitchen screen, or both will print.
 4. **Test.** Send one order to the kitchen. One KOT should print, numbered **K-0001** on the first order of the day.
    - Reload the page: the same KOT must **not** print again. Each ticket prints once on this device.
-   - Tap **Reprint KOT** on the ticket: it prints again.
+   - Tap **Reprint KOT** on the ticket: it prints again, marked **REPRINT**.
+
+**What a KOT shows.** The KOT number, the table, the time and the dishes with their notes. It also shows who sent the order: the waiter's name, or **Guest QR** or **Counter** when no waiter took it.
+
+**Reprints are recorded.** The server decides whether a print is a reprint, so any second print of the same ticket, from any device, says **REPRINT**. Each reprint is recorded in the **Audit log** with who did it. This stops a second copy being passed off as a new order.
 
 **Prices on the KOT.** The KOT shows rates and the total by default. To print KOTs without prices, ask your installer to set `KOT_SHOW_PRICES=false` on the server. The kitchen screen itself never shows prices.
 
@@ -103,7 +106,7 @@ The admin does these steps once, before the first real service.
 
    | Role | For |
    |---|---|
-   | `billing` | Cashiers on the Food and Bar tills, and the reception that accepts orders |
+   | `billing` | Cashiers on the Food till, and the reception that accepts orders |
    | `waiter` | Waiters with tablets or phones |
    | `kitchen` | The kitchen screen |
    | `cafe_billing` | The outside cafe counter |
@@ -119,16 +122,16 @@ The admin does these steps once, before the first real service.
    - If a card is lost, regenerate that table's code and reprint it.
 4. **Menu and photos.**
    - Open **Menu** and check every item, its price and its category.
-   - Bar items need a bottle size and a tax rate (18% by default).
+   - The **bar menu is empty**: no bar items are used. Leave it empty. Its tab shows "No bar items", and **+ Item** stays greyed out because there is no bar category.
    - Add photos: tap the photo box and pick a JPEG, PNG or WEBP of up to 12 MB.
    - Switch off any item you don't sell.
 5. **GST.**
    - **Food and cafe bills:** the cashier picks the GST rate on the till (0, 5, 12, 18 or 28%). It starts at **5%** and stays as set between sales. Confirm the right rate with your accountant.
-   - **Bar:** each drink carries its own tax rate, set in **Menu**.
    - The GSTIN (29DAJPM7356F1Z8) and FSSAI licence (21226012000778) print on every bill. If either changes, ask your installer to update it, because it needs a rebuild.
 6. **Kitchen screen.**
    - Sign in on the kitchen device with a `kitchen` account.
    - **Tap the screen once** to switch on the sound. Browsers stay silent until someone taps.
+   - **Order sounds** only ring for the roles that receive orders: `billing` (reception), `manager` and `kitchen`. Waiter, cafe and owner screens are silent.
    - Check **Auto-print KOT: On** (see §2, Kitchen KOT printer).
    - Turn screen sleep off and keep the device plugged in.
 7. **Server settings.** Your installer sets these. Tell them if you want anything other than the default:
@@ -141,8 +144,8 @@ The admin does these steps once, before the first real service.
 
    **Empty tables free themselves.** A table opened by mistake, with nothing on it, frees itself after **10 minutes** without changes.
 8. **Rehearse first.** Bills can **never be deleted**, so run a practice service on a **test copy** of the system that your installer sets up, never on the live one. Practise:
-   - a food bill and a bar bill;
-   - a table with both (two bills);
+   - a food bill and a cafe bill;
+   - a table bill;
    - a QR order and a waiter order through to the kitchen, each printing a KOT;
    - a bill reprint and a KOT reprint;
    - a discount above 20% (the cashier is refused; a manager can give it);
@@ -176,12 +179,13 @@ The admin does these steps once, before the first real service.
 2. **Print the Z report.**
    - A manager, admin or owner opens **Reports → Day-end (Z)**.
    - Choose today's date and print it on the 80 mm printer.
-   - The report shows the number of bills, gross sales, discounts, tax, round-off and **net sales**, split by Cash/Card/UPI and by Food/Bar/Cafe, plus the list of cancelled bills.
+   - The report shows the number of bills, gross sales, discounts, tax, round-off and **net sales**, split by Cash/Card/UPI and by Food/Cafe, plus the list of cancelled bills.
 3. **Count the cash and check it against the Z report.**
    - **Cash:** the cash in the drawer must match the report's Cash total.
    - **Card / UPI:** compare with your card machine's and UPI app's settlement for the day.
 4. **Sign out.** Each person signs out.
 5. **For your accountant:** a manager can download any period from **Bill history → Export CSV**. **Reports → GST report** gives GST totals for up to 92 days at a time.
+6. **Month reports (owner).** The owner's **Reports → Month** tab shows any month's totals, GST, day-by-day sales, top items and every bill, with **Download PDF**. When a month closes, its PDF is saved on the server automatically and listed under **Saved month reports** by name (for example "November 2026"), each with a **Download PDF** button. Saved reports are never deleted. Report dates read like "15 Nov 2026". **Once a month's report is saved, its bills can't be cancelled:** Bill history shows "Month closed — this bill can't be cancelled." So cancel any wrong bill before the month ends.
 
 ---
 
@@ -196,6 +200,10 @@ The admin does these steps once, before the first real service.
 3. When the internet is back, **enter every paper bill in the POS as a new bill**, in pad order. Then file the pad pages.
 
 > **Alternative setup:** if the POS server is placed **in the restaurant** instead of online, billing keeps working without internet. Only the owner's view from home and the online backup wait for the connection. Ask your installer if outages are frequent.
+
+### Someone was signed out in the middle of a sale
+
+The sale isn't lost. When **the same person** signs in again on **the same till** during **the same business day** (04:00 to 04:00), the unsaved sale comes back. Unsaved items for a table come back onto that table's bill **only if it is still open**. If the bill was closed meanwhile, they're dropped and the till shows **"Not restored: Table X's bill was closed."** Someone else signing in doesn't see it, and a sale left overnight is dropped.
 
 ### A sale says "not confirmed"
 
@@ -218,13 +226,19 @@ The connection dropped while saving. **Don't ring it up again.** When the till c
 
 ### No alarm sound
 
-Tap the screen once, which is needed after every reload. Check the device volume.
+Tap the screen once, which is needed after every reload. Check the device volume, and that **Order sounds** isn't muted. Only `billing`, `manager` and `kitchen` sign-ins have order sounds.
 
 ### The POS server is down, or a till shows a "Reconnecting…" banner for a long time
 
 1. Check the internet first (see "The internet is down"). If the internet works, switch to the **paper bill pad**.
 2. Call your installer.
 3. When the system is back, enter the paper bills as new bills. Bills are never edited.
+
+### An item has to come off a table's bill
+
+- **Not yet saved to the table:** remove it freely.
+- **Already sent to the kitchen but not served:** it can be removed only with a reason. The reason, the item, the quantity and the amount are recorded in the **Audit log**.
+- **Served** (the kitchen pressed **Done**): **a served item can't be removed from the bill** by anyone, a manager included, even with a reason.
 
 ### A wrong bill was printed
 

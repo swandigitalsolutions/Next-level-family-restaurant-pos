@@ -46,7 +46,7 @@ _6 Dec 2026._
 | KOT on the kitchen screen | **Yes** | QR, waiter and till-table orders appear oldest first with an alarm; the kitchen never sees prices (`Kitchen.tsx`, `kitchen.ts`) | KDS optional; paper KOT is the norm in India | — |
 | KOT print | **Yes** | **Auto-print KOT** switch per device; each new ticket prints once (no repeat after a reload); numbered K-0001 per day; prices printed unless `KOT_SHOW_PRICES=false` (`Kitchen.tsx`, `kitchen.printKot`, #13). Not yet tested on a real printer | Automatic KOT print to the kitchen or station printer on every order | — (test before go-live) |
 | KOT reprint | **Yes** | **Reprint KOT** button on each ticket (`Kitchen.tsx`) | Reprint any KOT | — |
-| Modify KOT / cancel an item after the KOT | **Partial** | A whole order or ticket can be cancelled; the kitchen sees **CANCELLED** (migration 006). Cancelling **one item** from a sent KOT, with a reason and a cancellation KOT, was not found | Item-level cancel or modify after KOT, a reason required, and a cancellation KOT printed | **MUST** |
+| Modify KOT / cancel an item after the KOT | **Partial** | Taking a sent-but-not-served dish or a bar item off a table needs a reason and is audited (`table.item_void`, #71). A served item (ticket DONE) can't be removed. No cancellation KOT is printed | Item-level cancel or modify after KOT, a reason required, and a cancellation KOT printed | SHOULD |
 | KOT for till-table orders | **Yes** | **Save to table** creates a counter ticket (migration 015, `source='counter'`) | Same | — |
 | KOT for counter / takeaway sales | **No** | A DIRECT counter sale creates a bill only, no kitchen ticket | Every order type sends a KOT | **MUST** |
 | KOT number on the slip | **Yes** | `kot_no` (else the order ref), table, time, waiter, items and notes (`KotSlip`) | Same | — |
@@ -147,7 +147,7 @@ Ranked by how soon service would break without them.
 3. **Internet resilience.** Hosting is planned on Oracle Cloud, so either build offline billing or make a **4G fail-over router mandatory** with a rehearsed paper-pad procedure. Decide this before go-live.
 4. **Split payment** (cash + UPI on one bill). This happens daily, and without it cash and UPI totals in the Z report won't reconcile.
 5. **Complimentary items and discount reasons.** Cashiers are now capped at 20%, but there is no NC/complimentary mark and no discount reason in the reports.
-6. **Cancel one item after the KOT**, with a reason, a cancellation KOT and a report line. This is a standard anti-theft control. Verify what the current cancel paths allow.
+6. **Cancellation KOT.** Removing an item after its KOT now needs a reason and is audited, and a served item can't be removed (#71). The kitchen still gets no printed cancellation slip.
 7. **Item- and category-wise sales report** for any date range. Owners use it daily to decide stock and menu.
 8. **Prove one backup restore and one real-printer bill print** on the production setup before the first service.
 

@@ -95,3 +95,15 @@ test("#56 printKot: a reprint says REPRINT and is audited with the ticket, KOT n
   const a = (await pool.query("SELECT actor_uid, entity_id, details FROM audit_log WHERE action='kot.reprint'")).rows;
   assert.deepEqual(a.map((r: any) => [r.actor_uid, r.entity_id, r.details.kot_no]), [[cook.uid, id, "K-0001"]]);
 });
+
+/* #63: the server decides what is a reprint, whatever the client says: a
+   second print of the same ticket is a REPRINT, audited, even from a client
+   claiming a first print; a client claiming a reprint on the first print gets
+   a normal KOT. */
+test("#63 printKot: the server, not the client, decides reprint", async () => {
+  const ref = await accepted();
+  const id = (await pool.query("SELECT id FROM kitchen_tickets WHERE source_id=$1", [ref])).rows[0].id;
+  assert.equal((await call("kitchen", "printKot", cook, { id, reprint: true })).body.reprint, false, "the first print is the KOT");
+  assert.equal((await call("kitchen", "printKot", cook, { id, reprint: false })).body.reprint, true, "a second print is a reprint");
+  assert.equal((await pool.query("SELECT count(*)::int n FROM audit_log WHERE action='kot.reprint'")).rows[0].n, 1);
+});

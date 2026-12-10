@@ -119,7 +119,7 @@ export function WebsiteOrdersScreen() {
       {initial ? (
         <Spinner label="Loading orders" />
       ) : visible.length === 0 ? (
-        <EmptyState icon="🌐" title="No website orders" hint="Paid pre-orders appear here and ring this device." />
+        <EmptyState title="No website orders" hint="Paid pre-orders appear here and ring this device." />
       ) : (
         <div className="board-grid">
           {visible.map((order) => (

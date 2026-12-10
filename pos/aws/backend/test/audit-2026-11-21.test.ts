@@ -52,6 +52,11 @@ async function acceptToKitchen(ref: string, source: "qr" | "website" = "qr") {
   return r.body.id as string;
 }
 
+/** How the kitchen screen shows a ticket (#30: a cancelled one stays 10 minutes, marked). */
+async function shownAs(id: string): Promise<string | undefined> {
+  const r = await as(queries, "kitchen", "listKitchenTickets", { scope: "open" });
+  return r.body.tickets.find((t: any) => t.id === id)?.status;
+}
 async function openTickets(): Promise<string[]> {
   const r = await as(queries, "kitchen", "listKitchenTickets", { scope: "open" });
   return r.body.tickets.map((t: any) => t.id);
@@ -105,7 +110,7 @@ test("F-1: a cooking or ready order can still be cancelled (the guest left)", as
     await as(kitchenHandler, "kitchen", "setKitchenTicketStatus", { id: ticket, status: reached });
     const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED" });
     assert.equal(c.status, 200, `${reached}: ${JSON.stringify(c.body)}`);
-    assert.ok(!(await openTickets()).includes(ticket));
+    assert.equal(await shownAs(ticket), "CANCELLED", "on the screen as Stop, not as live (#30)");
   }
 });
 
@@ -122,6 +127,9 @@ test("F-2: an order the kitchen has handed over cannot be cancelled, and can sti
 
   const push = await as(qrAdmin, "billing", "pushQrOrderToBill", { ref });
   assert.equal(push.status, 200, "the served food still reaches a bill: " + JSON.stringify(push.body));
+  // #73: putting a guest order on the bill is audited.
+  const a = (await (await getPool()).query("SELECT actor_role, details FROM audit_log WHERE action='qr_order.push' AND entity_id=$1", [ref])).rows;
+  assert.deepEqual(a, [{ actor_role: "billing", details: { order_no: "QR-000009", table_no: a[0]?.details.table_no, grand_total: 260 } }]);
 });
 
 test("F-2: a QR cancel is written to the audit log with who, what and how much", async () => {
@@ -153,7 +161,7 @@ test("F-1/F-2: a website order follows the same rules", async () => {
   const ta = await acceptToKitchen(a, "website");
   const ca = await as(websiteAdmin, "billing", "setWebsiteOrderStatus", { order_id: a, status: "CANCELLED" });
   assert.equal(ca.status, 200, JSON.stringify(ca.body));
-  assert.ok(!(await openTickets()).includes(ta));
+  assert.equal(await shownAs(ta), "CANCELLED");
 
   const b = await mk();
   const tb = await acceptToKitchen(b, "website");

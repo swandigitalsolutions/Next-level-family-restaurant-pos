@@ -64,6 +64,28 @@ describe("the waiter tablet", () => {
   });
 
   /* A dish with no photo gets a compact card: no empty picture box taking a row of the grid. */
+  test("V16 an open table shows what is already on it, each KOT with its kitchen status", async () => {
+    const onTable = {
+      kots: [{ kot_no: "K-0003", status: "PREPARING", by: "anil", items: [{ name: "Chicken Tikka", qty: 2, note: "less spicy" }] },
+             { kot_no: "K-0004", status: "QUEUED", by: "Counter", items: [{ name: "Veg Roll", qty: 1, note: null }] }],
+      waiting: [{ order_no: "WTR-000007", by: "Guest QR", items: [{ name: "Lassi", qty: 2, note: null }] }],
+    };
+    const spy = makeCallable({ "waiter.listTables": { tables }, "waiter.listMyOrders": { orders: [] }, "waiter.getMenu": menu, "waiter.tableOrders": onTable });
+    callable.fn.mockImplementation(spy);
+    renderScreen(<WaiterScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: /T05/ }));
+    const already = await screen.findByText("Already on this table · 2 KOTs, 1 waiting");
+    expect(spy).toHaveBeenCalledWith("waiter", "tableOrders", { tableId: "t5" });
+    await userEvent.click(already);
+    const box = already.closest("details")!;
+    expect(within(box).getByText("K-0003 · anil")).toBeInTheDocument();
+    expect(within(box).getByText("Preparing")).toBeInTheDocument();
+    expect(within(box).getByText("In queue")).toBeInTheDocument();
+    expect(within(box).getByText("2 × Chicken Tikka — less spicy")).toBeInTheDocument();
+    expect(within(box).getByText("WTR-000007 · Guest QR")).toBeInTheDocument();
+    expect(within(box).getByText("Waiting for billing")).toBeInTheDocument();
+  });
+
   test("a dish without a photo has no empty picture box", async () => {
     callable.fn.mockImplementation(makeCallable({ "waiter.listTables": { tables }, "waiter.listMyOrders": { orders: [] }, "waiter.getMenu": menu }));
     renderScreen(<WaiterScreen />);

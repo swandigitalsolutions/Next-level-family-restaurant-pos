@@ -19,6 +19,7 @@
     "aws-jwt-verify": "^4.0.1",
     "fastify": "^5.12.5",
     "jsonwebtoken": "^9.0.3",
+    "pdfkit": "^0.21.0",
     "pg": "^8.12.0",
     "sharp": "^0.35.4"
   },
@@ -26,6 +27,7 @@
     "@types/aws-lambda": "^8.10.140",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.14.0",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.11.6",
     "@types/ws": "^8.18.1",
     "@typescript-eslint/eslint-plugin": "^7.16.0",

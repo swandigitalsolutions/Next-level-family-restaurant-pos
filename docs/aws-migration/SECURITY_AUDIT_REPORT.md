@@ -423,3 +423,182 @@ Tools on the branch: semgrep (`p/typescript`, `p/javascript`, `p/react`,
 date regex is a false positive; the rest are the section 4 false positives).
 `npm audit` production 0 in backend, web and db; backend dev-only 7 moderate
 (esbuild, minimatch), unchanged from `main`. The branch changes no lockfile.
+
+## 10. SEC-06 release candidate review: release/2026-12-05 (6 Dec 2026)
+
+Scope: `release/2026-12-05` at `60ed896` plus its uncommitted changes
+(including the untracked migration 016), against `main` `9fe99e6`: migrations
+014 (round-off), 015 (counter KOT) and 016 (table archive); Reports (GST,
+day-end); the owner's read-only screens; table and item moves; GST on food and
+cafe bills; counter KOT; receipts. Read-only review. Changes the developer
+made after the snapshot (staff delete, cancel after accept, auto-release, KOT
+with prices) are not covered here.
+
+**Verdict: no Critical or High finding.** One Medium, three Lows.
+
+| ID | Severity | Where | Finding | Fix |
+|---|---|---|---|---|
+| S6-M1 | Medium | `billing.ts` `lockMove` (moveTable, moveItems); `lib/tableSession.ts` `lockTableAndOpenSession` | A bill can be moved, or an order's lines added, onto an **archived** table: it is still status `available`, and only existence is checked. Every screen hides archived tables, so the open bill disappears from the tills while the food is served and never settled. That's a cash-skimming path for anyone with the billing role; only `table.move` in the audit log records it | Lock the table row with `archived` and refuse an archived table with 409 in both helpers; test move/push onto an archived table → 409, nothing changed |
+| S6-L1 | Low | `billing.ts` moveItems, `items[p?.index]` | `index` is not validated. Reproduced with the exact code: `"constructor"` with `item_id:"undefined"` passes and appends a nameless line (`lineTotal` null, settles at ₹0) to the target table; `"length"` or `"__proto__"` → 500. No money moves | `Number.isInteger(index)`, `0 ≤ index < items.length`, no duplicate indexes; test |
+| S6-L2 | Low | `pos/aws/backend/package-lock.json` | Production `minimatch` 11.0.6–11.0.9 under `@fastify/static` (GHSA-3924-r96c-gp9w, a new advisory; the branch did not change the lockfile) | `npm audit fix` (lockfile only) and re-run the tests |
+| S6-L3 | Low | web `nav.ts` vs `config.ts` `WAITER_ACTIVITY_ROLES` | The nav no longer shows Waiter activity to the owner, but the server still allows it (read-only). Harmless | Make the two agree |
+
+Status at release: all four fixed. S6-M1 (#18): archived tables are refused on open, move, accept, push and new orders. S6-L1: indexes must be distinct integers in range. S6-L2 (#19): lockfile updated, production `npm audit` 0. S6-L3: `WAITER_ACTIVITY_ROLES` is admin and manager, matching the nav.
+
+Info: Receipt.tsx defaults to the restaurant's real GSTIN and FSSAI numbers
+(public identifiers, not secrets), so dev and e2e builds print real-looking
+tax invoices; use a TEST value there. Migration 014's CHECK scans `bills`
+under an exclusive lock; that's fine at this size, but run it outside service
+hours or use `NOT VALID` + `VALIDATE`.
+
+Verified:
+
+| Area | Result |
+|---|---|
+| Migrations 014–016 | Additive. Round-off `numeric(4,2)`, CHECK −0.50…0.50, computed only on the server. `bills` stay UPDATE/DELETE-revoked for `pos_app`; its table-level INSERT grant covers the new column. Each rollback refuses while data depends on it |
+| Authorization | `reports.*`: admin, manager, owner. `listStaff`: admin and owner (no password hash in the projection). Audit log: admin and owner. `getBill`: the existing role set, and the cafe till sees CAFE bills only. Cashier, waiter and kitchen get 403 on all of these |
+| Money | GST is an allow-list of slabs; food rates are set at settle, never taken from stored lines; tax per line in paise after discount; non-finite totals refused; payment mode allow-list (T-03) unchanged |
+| Counter KOT | Quantities sent come from the stored lines, never the client; waiter-order tags are capped by what the order put on the bill; tickets carry no money |
+| Concurrency | moveTable and moveItems lock orders → tables (by id) → sessions, consistent with the one lock order |
+| Output | Receipts and reports render as text; no new HTML sink |
+| Live table sync | A content-free `tables.changed` frame to every waiter socket is **accepted** (no ref, id or money; tablets refetch through ownership-checked reads). Debouncing the refetch is suggested |
+
+Tools: semgrep (7 rule packs, 196 files) found 19 results, none new and real.
+The `days.ts` `regex_dos` hit is an anchored-regex false positive; the rest are
+the known false positives (section 4). `npm audit` production: web 0, db 0,
+backend 1 Low (S6-L2).
+
+## 11. Money, table-lifecycle and kitchen changes: review (6 Dec 2026)
+
+Scope: the uncommitted work in `wt/integrate` on top of `release/2026-12-05`.
+It covers:
+- discounts (#35, #36, #50);
+- CGST/SGST rounding per half (#44);
+- table archive (#18) and table delete (#7);
+- idle-table release (#11, #29, #46, #53);
+- business-day close (#27, #34, #52);
+- KOT numbers (#39, migration 018) and KOT print (#13);
+- live menu and table signals (#21, #41, #47, #48);
+- config validation (#54).
+
+### Owner decision: prices on the printed KOT (#13, #60)
+
+The owner asked for rates and amounts on the printed kitchen ticket.
+`KOT_SHOW_PRICES` therefore defaults to on. README rule 4 now reads: the
+kitchen never sees money on screen, and the printed KOT carries prices only
+when `KOT_SHOW_PRICES` is on.
+
+Verified:
+- `rate` is stored in `kitchen_tickets.items`. Only `kitchen.printKot`
+  (kitchen, manager, admin) reads it.
+- Every screen read and every WebSocket frame goes through
+  `kitchenTicketRow`, which drops it: listKitchenTickets, accept,
+  status change, move, day close and counter KOT.
+- On the KDS the slip renders only inside the hidden print area.
+- No waiter, till-board or guest frame carries ticket items.
+
+**Accepted risk:** a kitchen login can read the prices of any ticket it can
+print.
+
+### Findings
+
+| ID | Severity | Location | Issue | Status |
+|---|---|---|---|---|
+| S7-M1 | Medium | `billing.ts` `assertDiscountAllowed` | A till could bypass the full-discount rule (#36) with subtotal − ₹0.01 | Fixed: a till cap, `MAX_TILL_DISCOUNT_PCT` (default 20%), compared in paise, on createBill and settleTable; manager/admin above it |
+| S7-M2 | Medium | `tablesAdmin.ts` deleteTable | A table with a guest order that was accepted but not pushed could be archived, so the cooked order could not be billed. An unlocked `archived` read let a new order land on a deleted table | Fixed: "busy" covers live unpushed orders; order inserts re-check `NOT archived FOR SHARE` |
+| S7-M3 | Medium | `lib/dayClose.ts` | Day close at calendar midnight removed tickets cooking mid-service and silently cancelled late orders | Fixed: `DAY_CLOSE_HOUR` (04:00), never younger than 6 h; kitchen, board and waiter are told |
+| S7-L1 | Low | `lib/tableSession.ts` | Idle release counted from `opened_at`, and other devices were not told | Fixed: migration 019 `updated_at` trigger, `tablesChanged`, and the till turns a 404 into "reopen" |
+| S7-L2 | Low | `lib/config.ts` | A bad env value disabled the discount cap (NaN) or broke day close | Fixed: `envNumber`/`envFlag` validate and fall back to the default |
+| S7-L3 | Low | `staffAdmin.ts` deleteStaff | `bill_voids.voided_by_uid` has no FK, so an account whose only history is voids could be deleted | Fixed: explicit check in the delete transaction |
+| S6-L4 | Low | `qrOrdersAdmin.ts` takeOffTheBill | A partial move dead-ended the cancel | Fixed: the cancel removes the tagged lines that remain |
+| S7-L4 | Low | `kitchen.printKot` | Reprints are unlimited, not audited and not marked REPRINT (a duplicate KOT can get food cooked off the bill) | Fixed: the server records the first print (`kot_printed_at`); every later print is marked REPRINT and audited (`kot.reprint`) |
+| S7-L5 | Low | `Kitchen.tsx` KotSlip | "Waiter:" prints the guest's name | Fixed: the slip names the waiter, or the source (Guest QR, Counter, Website) |
+| S7-L6 | Low | `kitchen.printKot` | Tickets from before #13 reprint with ₹0 rates and a ₹0 total | Fixed: a ticket with no stored rate prints without money |
+
+Verified, no finding:
+- #35: a % discount comes off the pre-tax subtotal; the server re-checks
+  the amount.
+- #44: server and web share the same formula; CGST = SGST.
+- #18: refusals on open, move, push, accept, waiter tablet and QR (410).
+- #39: the `kot` counter lock is taken last; `UNIQUE (date_key, kot_no)`;
+  the migration can be rerun.
+- #41: tills reprice from the catalog; order lines keep their accepted
+  price.
+- #47/#48: move frames carry no money.
+- #7: history is FK-protected; a deleted account's tokens fail on the next
+  request.
+- Lock order is still order → ticket → table → session.
+
+## 12. Final release review (10 Dec 2026)
+
+Scope: the remaining changes in `wt/integrate` before release. Covered:
+- the whole-app pass;
+- item voids (#71/#77);
+- the owner Reports tab (#70) and dashboard (#80);
+- QR escalation (#75);
+- guest menus without bar items (#78);
+- role feeds (#79);
+- website ordering switched off (#74);
+- the saved till cart (A6);
+- smaller UI batches.
+
+### Whole-app pass
+
+**Authorization.** Every callable action checks the role first. The role
+sets match the design:
+- the owner is read-only;
+- the kitchen gets no money (except the printed KOT, section 11);
+- waiters use only `waiter.*`;
+- staff management is admin-only.
+
+The live feed channels are set on the server from the role at the
+handshake. A client cannot subscribe to more.
+
+**Tools.**
+- `npm audit` production: 0 in backend, web and db.
+- semgrep (7 packs): 22 results, all known false-positive classes; no new
+  finding.
+- No secrets, local paths or session names in the tree.
+- `.gitignore` covers `.env*`, `*.pem` and `*.key`, verified by the
+  sec-lows test (c) in a real worktree.
+
+### Findings
+
+| ID | Severity | Location | Issue | Status |
+|---|---|---|---|---|
+| S8-M1 | Medium | `queries.saveTableSession` | A till could take kitchen-sent or bar items off an open bill with no reason or trace | Fixed (#71, #77): a reduction needs a reason and is audited as `table.item_void`; served quantities (tracked per item, carried by moves) can't be removed |
+| S8-M2 | Medium | `websiteOrdersAdmin.setWebsiteOrderStatus` | A paid website order could be cancelled without a reason or audit | Closed by #74: website ordering is off by default (`WEBSITE_ORDERS_ENABLED`), its routes and webhook return 503, and its admin actions are refused. **Reopens if the flag is turned on** |
+| S8-L1 | Low | `qrOrdersAdmin.pushQrOrderToBill` | Not audited | Fixed (#73): `qr_order.push` |
+| A6-a | Medium | web `Billing.tsx` saved cart | A cart kept after sign-out could be restored onto a new party's bill at the same table | Fixed: it is restored only onto the same open bill; otherwise it is shown as "not restored" and dropped |
+| A6-b | Low | web `draftCart.ts` | Saved carts never expired; the login notice showed to any user | Fixed: dropped after the business day; Keep/Discard on sign-out; notice only to the owner of the cart |
+| R70-a | Low | `billing.voidBill` | A bill in a month already saved as a PDF could be voided, so the saved report went stale | Fixed: 409 "Month closed". Void and archive share an advisory lock under SERIALIZABLE, tested in both orders |
+| R70-b | Low | `lib/monthReport.ts` | Building a big PDF in the server process could slow the tills | Fixed: one build at a time, 5-minute cache for the open month, 10,000-bill cap, "Generated" stamp |
+| R75-a | Low | `config.ts` `ORDER_ESCALATE_MIN` | The env value is not validated (Infinity → 500; negative → no delay; decimal → the sweep fails) | Fixed: `escalateMin()` accepts only an integer from 1 to 120 and otherwise falls back to 5 (logged); covered by `config-env.test.ts` |
+| R75-b | Info | `qrAdminTables`, `waiter.listTables` | A manager sees a table's pending flag and count before the 5-minute escalation | **Accepted** (manager decision): the till needs it before settling; it carries no items or reference |
+
+### Verified, no finding
+
+- **#70 owner Reports.**
+  - Owner-only on every route; month validated on the server and in the
+    database.
+  - The PDF shows bill number, time, table/source, payment and amount only
+    (no customer data).
+  - Saved months are insert-only for the app user.
+  - `pdfkit` has no production advisories.
+- **#75 escalation.**
+  - The manager gets a QR order only after `ORDER_ESCALATE_MIN` minutes, in
+    SQL and on the feed (a fresh `qr_order.created` is never mirrored); admin
+    gets none.
+  - The sweep escalates an order once, never an accepted one.
+- **#78 guest menus.** No bar items on the QR menu. A bar item ID is refused
+  (422) even when sent labelled as food, because the server uses the catalog
+  row's kind.
+- **#79 feeds.** `user.channels` and `alarms` are display only; the hub
+  enforces the channels.
+- **#80 owner dashboard.**
+  - Today: report roles; 7 days, 30 days and month: owner only.
+  - Trend and item analysis are stripped server-side for other roles.
+  - Queries are parameterised; chart labels render as text.
+- **UI batches** (V17–V20, B3–B10, the self-hosted fonts): no new HTML sink;
+  the only one is the QR SVG generated by the app. CSP `font-src 'self'`
+  holds.

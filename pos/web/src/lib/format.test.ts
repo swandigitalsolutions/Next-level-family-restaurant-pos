@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { money, paise, elapsed, minutesSince, todayKey, titleCase, dateTime, time } from "./format";
+import { money, paise, elapsed, minutesSince, todayKey, titleCase, dateTime, time, plural } from "./format";
 
 describe("money", () => {
   test("renders rupees to 2dp", () => {
@@ -99,4 +99,12 @@ describe("misc", () => {
     expect(dateTime("nope")).toBe("—");
     expect(time(null)).toBe("—");
   });
+});
+
+// V9: "1 item", never "1 items".
+test("plural says one or many", () => {
+  expect(plural(1, "item")).toBe("1 item");
+  expect(plural(0, "bill")).toBe("0 bills");
+  expect(plural(3, "order")).toBe("3 orders");
+  expect(plural(2, "dish", "dishes")).toBe("2 dishes");
 });

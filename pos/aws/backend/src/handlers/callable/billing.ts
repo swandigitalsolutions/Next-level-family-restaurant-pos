@@ -12,13 +12,13 @@ import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, SessionLine, CleanFoodLine, round2, toPaise, paymentMethodOf } from "../../lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, CleanFoodLine, round2, toPaise, paymentMethodOf } from "../../lib/money";
 import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
 import { auditInTx } from "../../lib/audit";
 import { getPool, withTransaction } from "../../lib/db";
-import { lockSessionById, TABLE_TX, appendLinesToOpenSession, sessionTotals, assertFresh, assertFreshIfGiven, assertLive, releaseIfIdle } from "../../lib/tableSession";
+import { toSessionLine, lockSessionById, TABLE_TX, appendLinesToOpenSession, sessionTotals, assertFresh, assertFreshIfGiven, assertLive, releaseIfIdle } from "../../lib/tableSession";
 import { priceFromCatalog, Kind } from "../../lib/catalogPrices";
 import { MAX_BILL_LINES, MAX_TILL_DISCOUNT_PCT } from "../../lib/config";
 import { refreshRollingSoon } from "../../lib/statsService";
@@ -68,19 +68,6 @@ function replayFor(existing: { id: string; type: string; bill_no: string; create
    aborted and retried, and a burst of them ran out of retries — a third of the
    bills failed in a 30-till load test. */
 const BILL_TX = { isolation: "READ COMMITTED" as const };
-
-const toSessionLine = (i: any): SessionLine => ({
-  itemKind: i.kind === "alcohol" ? "alcohol" : "food",
-  itemId: i.itemId ?? i.item_id ?? null,
-  itemName: i.itemName ?? i.item_name ?? "",
-  brand: i.brand ?? "",
-  bottleSize: i.bottleSize ?? i.bottle_size ?? "",
-  price: Number(i.price) || 0,
-  qty: Number(i.qty) || 0,
-  // splitSettlement replaces a food line's rate with the GST chosen at settle.
-  taxRate: Number(i.taxRate ?? i.tax_rate) || 0,
-  lineTotal: Number(i.lineTotal ?? i.line_total) || 0,
-});
 
 /** What a settle created, read back from its bills - the answer to a retry. */
 async function settledResult(client: { query: (q: string, p: unknown[]) => Promise<any> }, sess: any) {
@@ -278,7 +265,7 @@ export const handler = dispatch({
         [id, tableId, tableRes.rows[0].table_no, customerName, customerPhone, now, caller.uid],
       );
       await client.query("UPDATE restaurant_tables SET status='occupied', open_session_id=$2, updated_at=now() WHERE id=$1", [tableId, id]);
-      return { session: { id, tableId, tableNo: tableRes.rows[0].table_no, customerName, customerPhone, status: "open", items: [] }, created: true };
+      return { session: { id, tableId, tableNo: tableRes.rows[0].table_no, customerName, customerPhone, status: "open", items: [], version: 0 }, created: true };
     }, TABLE_TX);
   },
 
@@ -393,6 +380,9 @@ export const handler = dispatch({
       const items: any[] = [...(sess.items || [])];
       const moved: any[] = [];
       const seen = new Set<number>();
+      // #77: served dishes move first, and their served mark goes with them.
+      const served: Record<string, number> = { ...(sess.served || {}) };
+      const servedMoved: Record<string, number> = {};
       for (const p of picks) {
         // #14: a real, distinct line number - never "constructor", -1 or 1.5.
         if (!Number.isInteger(p?.index) || p.index < 0 || p.index >= items.length || seen.has(p.index)) throw new HttpError(422, "invalid-argument", "Choose the items to move");
@@ -404,14 +394,19 @@ export const handler = dispatch({
         // `kot` (qty already sent to the kitchen) is split with the qty.
         const part = (q: number, kot?: number) => ({ ...l, qty: q, lineTotal: toPaise(l.price) * q / 100, ...(l.kot != null && { kot }) });
         moved.push(part(qty, Math.min(l.kot, qty)));
+        const s = l.src ? 0 : Math.min(qty, served[l.itemId] ?? 0);
+        if (s) { served[l.itemId] -= s; servedMoved[l.itemId] = (servedMoved[l.itemId] ?? 0) + s; }
         items[p.index] = part(l.qty - qty, Math.max(0, l.kot - qty));
       }
       const left = items.filter((l) => l.qty > 0);
       const leftRefs = new Set(left.filter((l) => l.src).map((l) => l.src.ref));
       for (const m of moved) if (m.src && leftRefs.has(m.src.ref)) delete m.src;
       const t = sessionTotals(left);
-      await client.query("UPDATE table_sessions SET items=$2, subtotal=$3, tax=$4, grand_total=$5 WHERE id=$1", [sess.id, JSON.stringify(left), t.subtotal, t.tax, t.grandTotal]);
+      await client.query("UPDATE table_sessions SET items=$2, subtotal=$3, tax=$4, grand_total=$5, served=$6 WHERE id=$1", [sess.id, JSON.stringify(left), t.subtotal, t.tax, t.grandTotal, JSON.stringify(served)]);
       const { sessionId } = await appendLinesToOpenSession(client, { tableId: to.id, tableNo: to.table_no, customerName: "Walk-in", openedByUid: caller.uid }, moved);
+      const there: Record<string, number> = (await client.query("SELECT served FROM table_sessions WHERE id=$1", [sessionId])).rows[0].served ?? {};
+      for (const [k, n] of Object.entries(servedMoved)) there[k] = (there[k] ?? 0) + n;
+      await client.query("UPDATE table_sessions SET served=$2 WHERE id=$1", [sessionId, JSON.stringify(there)]);
       const tickets: any[] = [];
       /* #48: part of an order, or a counter line, moved: its ticket stays on
          this table, so say so on it, e.g. "1× Chicken Tikka moved to T18". */
@@ -515,6 +510,12 @@ export const handler = dispatch({
       );
       const bill = res.rows[0];
       if (!bill) throw new HttpError(404, "not-found", "That bill does not exist.");
+      // #70-a: a month saved as its PDF is closed; its bills stay as reported. The
+      // month lock waits out an archive in progress (lib/monthReport buildPdf).
+      const month = String(bill.date_key).slice(0, 7);
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('month:' || $1))", [month]);
+      const closed = await client.query("SELECT 1 FROM monthly_reports WHERE month = $1", [month]);
+      if (closed.rowCount) throw new HttpError(409, "failed-precondition", "Month closed — can't void a bill from a month already reported.");
 
       const already = await client.query(
         "SELECT reason, voided_at, voided_by_username FROM bill_voids WHERE bill_id=$1",
@@ -574,5 +575,5 @@ export const handler = dispatch({
 });
 
 function sessionRow(row: any) {
-  return { id: row.id, tableId: row.table_id, tableNo: row.table_no, customerName: row.customer_name, customerPhone: row.customer_phone, status: row.status, items: row.items };
+  return { id: row.id, tableId: row.table_id, tableNo: row.table_no, customerName: row.customer_name, customerPhone: row.customer_phone, status: row.status, items: row.items, version: row.version };
 }

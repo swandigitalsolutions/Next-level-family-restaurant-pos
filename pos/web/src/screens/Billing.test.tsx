@@ -4,7 +4,7 @@
  * discount splits pro-rata with the remainder landing on the last group so
  * the parts add back to exactly what was entered.
  */
-import { describe, test, expect, beforeEach, vi } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -20,11 +20,21 @@ vi.mock("../lib/api", () => ({
   logout: vi.fn(),
   ApiError: class extends Error {},
 }));
+const who = vi.hoisted(() => ({ id: null as string | null }));
 const realtime = vi.hoisted(() => ({ handlers: [] as Array<{ fn: () => void; types?: string[] }> }));
 vi.mock("../lib/session", async () => {
   const actual = await vi.importActual<typeof import("../lib/session")>("../lib/session");
-  return { ...actual, useRealtime: (fn: () => void, types?: string[]) => { realtime.handlers.push({ fn, types }); } };
+  return {
+    ...actual,
+    useRealtime: (fn: () => void, types?: string[]) => { realtime.handlers.push({ fn, types }); },
+    // A6: a signed-in cashier only where a test names one; otherwise no session, as before.
+    useSession: () => (who.id ? { user: { id: who.id }, role: undefined } : null),
+  };
 });
+
+// The docked (≥1100px) bill only where a test asks for it.
+const wide = vi.hoisted(() => ({ on: false }));
+vi.mock("../lib/useMediaQuery", () => ({ useMediaQuery: () => wide.on }));
 
 import { BillingScreen } from "./Billing";
 
@@ -49,6 +59,7 @@ const baseMap = {
 
 beforeEach(() => {
   callable.fn = makeCallable(baseMap);
+  wide.on = false;
 });
 
 /** Table mode needs an open table; these tests bill at the counter. */
@@ -68,12 +79,40 @@ describe("food till", () => {
     expect(screen.queryByRole("button", { name: /view bill/i })).not.toBeInTheDocument();
   });
 
+  test("M4 with no table picked the docked bill says what to do, and its fields are off", async () => {
+    wide.on = true;
+    renderScreen(<BillingScreen kind="food" />);
+    const bill = await screen.findByRole("complementary", { name: "Current bill" });
+    expect(within(bill).getByText("Pick a table or start a Direct sale")).toBeInTheDocument();
+    expect(within(bill).getByText("No table selected")).toBeInTheDocument();
+    expect(within(bill).getByLabelText("Discount in rupees")).toBeDisabled();
+    expect(within(bill).getByLabelText("Payment mode")).toBeDisabled();
+    expect(within(bill).queryByRole("button", { name: /add customer/i })).not.toBeInTheDocument();
+    await directSale();
+    expect(within(bill).getByLabelText("Discount in rupees")).toBeEnabled();
+  });
+
   test("tapping an item adds it and the running total appears, with the default 5% GST", async () => {
     renderScreen(<BillingScreen kind="food" />);
     await directSale();
     await userEvent.click(await screen.findByText("Masala Dosa"));
     const bar = await screen.findByRole("button", { name: /view bill/i });
     expect(within(bar).getByText("₹126.00")).toBeInTheDocument(); // 120 + 5%
+  });
+
+  test("V3 the View bill bar shows what Settle charges, rounded off like the bill", async () => {
+    callable.fn = makeCallable({ ...baseMap, "queries.listCatalogItems": [item({ price: 119 })] });
+    renderScreen(<BillingScreen kind="food" />);
+    await directSale();
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    expect(within(await screen.findByRole("button", { name: /view bill/i })).getByText("₹125.00")).toBeInTheDocument(); // 124.95 -> 125
+  });
+
+  test("V3 an open table's tile shows its payable total", async () => {
+    callable.fn = makeCallable({ ...baseMap, "queries.listTables": [table({ status: "open", session_id: "s1", item_count: 1, subtotal: 200, grand_total: 200, payable: 210 })] });
+    renderScreen(<BillingScreen kind="food" />);
+    expect(within(await screen.findByRole("button", { name: /^6/ })).getByText("₹210.00")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /^6/ })).getByText("1 item")).toBeInTheDocument(); // V9
   });
 
   test("tapping the same item twice makes it quantity two, not two lines", async () => {
@@ -451,6 +490,9 @@ describe("the food + alcohol split", () => {
     await userEvent.clear(field);
     await userEvent.type(field, d);
     expect(await screen.findByText(msg)).toBeInTheDocument();
+    // #68: the input itself is marked invalid and described by the error.
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(msg);
     for (const b of screen.getAllByRole("button", { name: /^settle/i })) expect(b).toBeDisabled();
   });
 
@@ -675,7 +717,7 @@ test("the strip refreshes when an order moves on the board", async () => {
   const h = realtime.handlers.filter((x) => x.types?.includes("qr_order.status"));
   expect(h.length).toBeGreaterThan(0);
   act(() => h[h.length - 1].fn());
-  expect(await within(strip).findByText("1 items")).toBeInTheDocument();
+  expect(await within(strip).findByText("1 item")).toBeInTheDocument();
 });
 
 /* R1-17 (#0): a till that had loaded a table before a waiter order was accepted
@@ -717,8 +759,8 @@ test("the table strip says when a table has an order waiting to be accepted", as
   callable.fn = makeCallable({ ...baseMap, "queries.listTables": [table({ pending: 1 }), table({ id: "t2", table_no: "7", status: "open", session_id: "s2", item_count: 2, pending: 2 }), table({ id: "t3", table_no: "8" })] });
   renderScreen(<BillingScreen kind="food" />);
   const strip = await screen.findByRole("region", { name: "Tables" });
-  expect(await within(strip).findByText("1 order pending")).toBeInTheDocument();
-  expect(within(strip).getByText("2 orders pending")).toBeInTheDocument();
+  expect(await within(strip).findByText("1 pending")).toBeInTheDocument();
+  expect(within(strip).getByText("2 pending")).toBeInTheDocument();
   expect(within(strip).getAllByText(/pending/)).toHaveLength(2);
 });
 
@@ -733,7 +775,7 @@ test("a save to a released table says reopen it, keeps the lines, and reopening 
     ...baseMap,
     "queries.listTables": () => [table(released ? {} : { status: "open", session_id: "s1" })],
     "queries.getTableSession": (b: any) => ({ ...s1, id: b.id }),
-    "billing.openTable": () => ({ session: { ...s1, id: "s2" } }),
+    "billing.openTable": () => ({ session: { ...s1, id: "s2" }, created: true }),
     "queries.saveTableSession": (b: any) => {
       saves.push(b);
       if (b.id === "s1") { released = true; throw Object.assign(new Error("Table session not found"), { status: 404 }); }
@@ -747,7 +789,7 @@ test("a save to a released table says reopen it, keeps the lines, and reopening 
   await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
   expect(await screen.findByText(/table 6 was released.*reopen it/i)).toBeInTheDocument();
   await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
-  await screen.findByText(/Table 6 is open/);
+  await screen.findByText(/Table 6 selected/); // #65: reopened by the save, not the tap
   await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
   await waitFor(() => expect(saves).toHaveLength(2));
   expect([saves[1].id, saves[1].items.map((l: any) => l.item_id)]).toEqual(["s2", ["i1"]]);
@@ -773,6 +815,22 @@ describe("unsaved items on a table", () => {
   };
   const saves = (spy: any) => spy.mock.calls.filter((c: unknown[]) => c[1] === "saveTableSession").length;
 
+  // U1: tapping the tab you are already on is not leaving.
+  test("tapping the active Table tab does nothing", async () => {
+    callable.fn = makeCallable({
+      ...baseMap,
+      "queries.listTables": [table({ status: "open", session_id: "s1", item_count: 0 })],
+      "queries.getTableSession": { id: "s1", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [], subtotal: 0, tax: 0, grand_total: 0, version: 0 },
+    });
+    renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    await screen.findByText(/Table 6 is open/);
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    await userEvent.click(screen.getByRole("tab", { name: "Table" }));
+    expect(screen.queryByRole("dialog", { name: /unsaved/i })).toBeNull();
+    expect(screen.getByText(/Table 6 is open/)).toBeInTheDocument();
+  });
+
   test("Cancel stays on the table with the item", async () => {
     const { spy, dialog } = await start();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -792,5 +850,154 @@ describe("unsaved items on a table", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Save to table" }));
     await waitFor(() => expect(saves(spy)).toBe(1));
     await waitFor(() => expect(screen.queryByText(/Table 6 is open/)).toBeNull());
+  });
+});
+
+/* #65: tapping a free table only selects it; the table is opened (occupied) by the first save to it, never by the tap. */
+test("a free table is opened by its first save, not by the tap", async () => {
+  const s9 = { id: "s9", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [], subtotal: 0, tax: 0, grand_total: 0, version: 0 };
+  const spy = makeCallable({ ...baseMap, "billing.openTable": { session: s9, created: true }, "queries.getTableSession": s9, "queries.saveTableSession": (b: any) => ({ ...s9, items: b.items, version: 1 }) });
+  callable.fn = spy;
+  renderScreen(<BillingScreen kind="food" />);
+  await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+  await screen.findByText(/Table 6 selected/);
+  await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+  expect(spy.mock.calls.some((c: unknown[]) => c[1] === "openTable")).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await screen.findByText(/Table 6 is open/);
+  const calls = spy.mock.calls.map((c: unknown[]) => c[1]);
+  expect(calls.indexOf("openTable")).toBeLessThan(calls.indexOf("saveTableSession"));
+  expect(spy.mock.calls.find((c: unknown[]) => c[1] === "saveTableSession")![2]).toMatchObject({ id: "s9", version: 0, items: [expect.objectContaining({ item_id: "i1" })] });
+});
+
+/* #69: the picked table was opened elsewhere first (a waiter's order): the till loads that bill with the cashier's lines on top and saves at its version - no 409. */
+test("a picked table already opened elsewhere loads its bill, keeps the typed lines, and saves at its version", async () => {
+  const w = { item_kind: "food", item_id: "i9", item_name: "Chicken Tikka", brand: "", bottle_size: "", price: 180, qty: 2, tax_rate: 0, line_total: 360, order_ref: "w1" };
+  const s5 = { id: "s5", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [w], subtotal: 360, tax: 0, grand_total: 360, version: 3 };
+  const saves: any[] = [];
+  callable.fn = makeCallable({ ...baseMap, "billing.openTable": { session: s5, created: false }, "queries.getTableSession": s5,
+    "queries.saveTableSession": (b: any) => { saves.push(b); if (b.version !== 3) throw Object.assign(new Error("This table changed on another device"), { status: 409 }); return { ...s5, items: b.items, version: 4 }; } });
+  renderScreen(<BillingScreen kind="food" />);
+  await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  expect(await screen.findByText(/opened on another device/i)).toBeInTheDocument();
+  expect(saves).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect([saves[0].version, saves[0].items.map((l: any) => [l.item_id, l.order_ref ?? null])]).toEqual([3, [["i9", "w1"], ["i1", null]]]);
+});
+
+/* #71: a saved line has gone to the kitchen. What the kitchen has served is
+   locked on the bill; taking an unserved saved item off asks why (a void). */
+describe("taking sent items off a table bill", () => {
+  const dosa = { item_kind: "food", item_id: "i1", item_name: "Masala Dosa", brand: "", bottle_size: "", price: 120, qty: 2, tax_rate: 0, line_total: 240, order_ref: null };
+  const start = (served: Record<string, number>) => {
+    const saves: any[] = [];
+    const s1 = { id: "s1", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [dosa], subtotal: 240, tax: 0, grand_total: 240, version: 1, served };
+    callable.fn = makeCallable({ ...baseMap, "queries.listTables": [table({ status: "open", session_id: "s1" })], "queries.getTableSession": s1,
+      "queries.saveTableSession": (b: any) => { saves.push(b); return { ...s1, items: b.items, version: 2 }; } });
+    renderScreen(<BillingScreen kind="food" />);
+    return saves;
+  };
+  const stepper = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    return screen.findByRole("group", { name: "Quantity of Masala Dosa" });
+  };
+
+  test("a served dish cannot be reduced", async () => {
+    start({ i1: 2 });
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    expect(within(await stepper()).getByRole("button", { name: "One less" })).toBeDisabled();
+    expect(screen.getByText("Served — can't be removed")).toBeInTheDocument();
+  });
+
+  test("an unserved sent dish is voided only with a reason", async () => {
+    const saves = start({});
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    await userEvent.click(within(await stepper()).getByRole("button", { name: "One less" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+    const dialog = await screen.findByRole("dialog", { name: /remove sent items/i });
+    expect(within(dialog).getByText(/1 × Masala Dosa/)).toBeInTheDocument();
+    expect(saves).toHaveLength(0);
+    const go = within(dialog).getByRole("button", { name: "Remove and save" });
+    expect(go).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Guest changed mind" }));
+    await userEvent.click(go);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect([saves[0].void_reason, saves[0].items[0].qty]).toEqual(["Guest changed mind", 1]);
+  });
+});
+
+describe("A6 the session ends mid-sale: the unsaved bill is kept for the same cashier", () => {
+  afterEach(() => { who.id = null; localStorage.clear(); });
+  const dosa = { item_kind: "food", item_id: "i1", item_name: "Masala Dosa", brand: "", bottle_size: "", price: 120, qty: 1, tax_rate: 0, line_total: 120 };
+
+  test("a direct sale comes back after the same cashier signs in again, with a banner", async () => {
+    who.id = "u1";
+    const first = renderScreen(<BillingScreen kind="food" />);
+    await directSale();
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    first.unmount();
+    renderScreen(<BillingScreen kind="food" />);
+    expect(await screen.findByText(/your unsaved bill was restored/i)).toBeInTheDocument();
+    expect(within(await screen.findByRole("button", { name: /view bill/i })).getByText("₹126.00")).toBeInTheDocument();
+  });
+
+  test("another cashier on the same tablet does not get it, and it stays kept for its owner", async () => {
+    who.id = "u1";
+    const first = renderScreen(<BillingScreen kind="food" />);
+    await directSale();
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    first.unmount();
+    who.id = "u2";
+    const second = renderScreen(<BillingScreen kind="food" />);
+    await screen.findByText("Masala Dosa");
+    expect(screen.queryByText(/your unsaved bill was restored/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /view bill/i })).toBeNull();
+    second.unmount();
+    who.id = "u1";
+    renderScreen(<BillingScreen kind="food" />);
+    expect(await screen.findByText(/your unsaved bill was restored/i)).toBeInTheDocument();
+  });
+
+  test("items added to an open table come back on top of its saved bill", async () => {
+    who.id = "u1";
+    callable.fn = makeCallable({
+      ...baseMap,
+      "queries.listTables": [table({ status: "open", session_id: "s1", item_count: 1 })],
+      "queries.getTableSession": { id: "s1", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [dosa], subtotal: 120, tax: 0, grand_total: 120, version: 1 },
+    });
+    const first = renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    await screen.findByText(/Table 6 is open/);
+    await userEvent.click(await screen.findByText("Paneer Tikka"));
+    first.unmount();
+    renderScreen(<BillingScreen kind="food" />);
+    expect(await screen.findByText(/your unsaved items for table 6 were restored/i)).toBeInTheDocument();
+    // 120 saved + 180 added, + 5% GST
+    expect(within(await screen.findByRole("button", { name: /view bill/i })).getByText("₹315.00")).toBeInTheDocument();
+  });
+
+  // A6-a: the table's bill was settled and a new party sat down (a new session):
+  // the old items must not land on their bill.
+  test.each([
+    ["its open bill", table({ status: "open", session_id: "s1", item_count: 1 }), table({ status: "open", session_id: "s2", item_count: 1 })],
+    ["a free table picked", table(), table({ status: "open", session_id: "s9", item_count: 1 })],
+  ])("items kept for %s are not restored once the table has a different bill", async (_, before, after) => {
+    who.id = "u1";
+    const sessionOf = (id: string) => ({ id, table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [dosa], subtotal: 120, tax: 0, grand_total: 120, version: 1 });
+    callable.fn = makeCallable({ ...baseMap, "queries.listTables": [before], "queries.getTableSession": sessionOf("s1") });
+    const first = renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    await userEvent.click(await screen.findByText("Paneer Tikka"));
+    first.unmount();
+    callable.fn = makeCallable({ ...baseMap, "queries.listTables": [after], "queries.getTableSession": sessionOf(after.session_id!) });
+    renderScreen(<BillingScreen kind="food" />);
+    expect(await screen.findByText("Not restored: Table 6's bill was closed.")).toBeInTheDocument();
+    expect(screen.queryByText(/were restored/i)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText(/not restored/i)).toBeNull();
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("nlpos.draft."))).toEqual([]);
   });
 });

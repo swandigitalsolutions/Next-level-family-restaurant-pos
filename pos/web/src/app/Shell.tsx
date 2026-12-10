@@ -12,8 +12,10 @@
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../lib/session";
+import { alarmChannels } from "../lib/realtime";
 import { navFor, tabsFor } from "../lib/nav";
-import { Sheet } from "../components/ui";
+import { Button, Sheet } from "../components/ui";
+import { dropDrafts, hasDraft } from "../lib/draftCart";
 import { Icon } from "../components/Icon";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { SoundManager, AlarmBar } from "../alarm/SoundManager";
@@ -30,14 +32,18 @@ export function Shell() {
   const { user, role, connection, signOut } = useSession();
   const alarm = useAlarm();
   const [soundOpen, setSoundOpen] = useState(false);
+  const sounds = alarmChannels(user?.alarms ?? user?.channels); // #79, B9: none = no bell, no Order sounds
   const [menuOpen, setMenuOpen] = useState(false);
+  const [keepAsk, setKeepAsk] = useState(false); // A6-b
   const [moreOpen, setMoreOpen] = useState(false);
   const location = useLocation();
   useAudioUnlockOnFirstGesture();
 
   if (!role || !user) return null;
+  // V20: a phone shows the first name only (CSS hides the rest).
+  const [first, rest] = (user.full_name || user.username).split(/(?<=^\S+)\s+/);
 
-  const items = navFor(role);
+  const items = navFor(role, user?.has_bar !== false);
   const current = items.find((i) => location.pathname.startsWith(i.path));
   const tabs = tabsFor(items, location.pathname);
   // One section (the waiter): no tab bar to cover the bottom of the screen (#8).
@@ -66,14 +72,16 @@ export function Shell() {
 
         <ThemeToggle />
 
-        <button
-          type="button"
-          className={alarm.settings.muted ? "shell-icon is-muted" : "shell-icon"}
-          onClick={() => setSoundOpen(true)}
-          aria-label="Order sounds"
-        >
-          <Icon name={alarm.settings.muted ? "bell-off" : "bell"} />
-        </button>
+        {sounds.length > 0 && (
+          <button
+            type="button"
+            className={alarm.settings.muted ? "shell-icon is-muted" : "shell-icon"}
+            onClick={() => setSoundOpen(true)}
+            aria-label="Order sounds"
+          >
+            <Icon name={alarm.settings.muted ? "bell-off" : "bell"} />
+          </button>
+        )}
 
         <button
           type="button"
@@ -81,15 +89,19 @@ export function Shell() {
           onClick={() => setMenuOpen((v) => !v)}
           aria-expanded={menuOpen}
         >
-          <span className="shell-user-name">{user.full_name || user.username}</span>
+          <span className="shell-user-name">
+            <span className="shell-user-first">{first}</span> {rest && <span className="shell-user-rest">{rest}</span>}
+          </span>
           <span className="shell-user-role">{role.replace("_", " ")}</span>
         </button>
 
         {menuOpen && (
           <div className="shell-menu" role="menu">
-            <button type="button" onClick={() => { setMenuOpen(false); setSoundOpen(true); }}>
-              Order sounds
-            </button>
+            {sounds.length > 0 && (
+              <button type="button" onClick={() => { setMenuOpen(false); setSoundOpen(true); }}>
+                Order sounds
+              </button>
+            )}
             {/* A till sits on a busy counter and this button is one row below
                 "Order sounds". Tapped by accident mid-service it drops the
                 cashier to the login screen and loses whatever is in the
@@ -97,10 +109,9 @@ export function Shell() {
             <button
               type="button"
               onClick={() => {
-                if (confirm("Sign out?\n\nAnything not yet saved to a bill will be lost.")) {
-                  setMenuOpen(false);
-                  signOut();
-                }
+                setMenuOpen(false);
+                if (hasDraft(user.id)) return setKeepAsk(true);
+                if (confirm("Sign out?")) signOut();
               }}
             >
               Sign out
@@ -115,7 +126,7 @@ export function Shell() {
         </p>
       )}
 
-      {alarm.settings.muted && (
+      {alarm.settings.muted && sounds.length > 0 && (
         <p className="shell-muted" role="status">
           Order sounds are muted on this device. New orders arrive silently.
         </p>
@@ -176,7 +187,22 @@ export function Shell() {
         </nav>
       </Sheet>
 
-      <SoundManager open={soundOpen} onClose={() => setSoundOpen(false)} />
+      {/* A6-b: a bill still on a till is the cashier's call, not lost silently. */}
+      <Sheet
+        open={keepAsk}
+        onClose={() => setKeepAsk(false)}
+        title="Sign out with an unsaved bill?"
+        footer={
+          <>
+            <Button onClick={() => { dropDrafts(user.id); signOut(); }}>Discard it</Button>
+            <Button variant="primary" onClick={() => signOut()}>Keep it for me</Button>
+          </>
+        }
+      >
+        <p>A bill on this device is not settled yet. Keep it and it comes back when you sign in again today, or discard it.</p>
+      </Sheet>
+
+      <SoundManager open={soundOpen} onClose={() => setSoundOpen(false)} channels={sounds} />
     </div>
   );
 }

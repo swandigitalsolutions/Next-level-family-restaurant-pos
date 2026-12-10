@@ -70,9 +70,10 @@ describe("which events ring", () => {
     expect(ring).toHaveBeenCalledWith("qr");
   });
 
-  test("a paid website order rings reception", () => {
+  // #74: website orders are switched off (lib/features), so one can never ring.
+  test("a website order does not ring while the feature is off", () => {
     FakeSocket.last!.push({ channel: "website_orders", type: "order.confirmed", ref: "WEB-000001" });
-    expect(ring).toHaveBeenCalledWith("website");
+    expect(ring).not.toHaveBeenCalled();
   });
 
   test("a new kitchen ticket rings the kitchen", () => {
@@ -93,6 +94,19 @@ describe("which events ring", () => {
     FakeSocket.last!.push({ type: "connected", role: "billing", channels: ["live_orders"] });
     expect(ring).not.toHaveBeenCalled();
     expect(seen).not.toHaveBeenCalled();
+  });
+});
+
+describe("#75 / B9 what rings is the server's call", () => {
+  test("a manager's kitchen feed refreshes the board but never rings; an escalated order does", () => {
+    const seen = vi.fn();
+    client.onEvent(seen);
+    FakeSocket.last!.push({ type: "connected", role: "manager", channels: ["escalation", "kitchen"], alarms: ["escalation"] });
+    FakeSocket.last!.push({ channel: "kitchen", type: "ticket.created", ticket: { id: "kt_1" } });
+    expect(ring).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledTimes(1); // the Kitchen board still refreshes
+    FakeSocket.last!.push({ channel: "escalation", type: "qr_order.escalated", ref: "q1" });
+    expect(ring).toHaveBeenCalledWith("qr");
   });
 });
 

@@ -312,7 +312,7 @@ ported" line, it is outdated):**
   deploy (Razorpay/website-API-key secrets weren't reaching the Lambda that
   needed them).
 - A real cross-project integration gap reported by the separate Website
-  team's own Claude session was found and fixed (a 409 "still processing"
+  team was found and fixed (a 409 "still processing"
   response didn't carry a distinguishable error code, so their retry logic
   couldn't tell it apart from a genuine rejection) — see
   `aws/backend/src/handlers/http/websiteApi.ts` and the exchange recorded

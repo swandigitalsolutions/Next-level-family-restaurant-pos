@@ -28,6 +28,7 @@ const ratio = (a: string, b: string) => {
 
 const PAIRS: Array<[string, string]> = [
   ...["text", "text-soft", "text-faint"].flatMap((t) => ["bg", "bg-deep", "surface", "surface-dim"].map((g) => [t, g] as [string, string])),
+  ["text", "surface-raised"], ["text-soft", "surface-raised"], // #79 S2: the selected sound card
   ["on-accent", "accent"], ["on-ok", "ok"], ["on-warn", "warn"],
 ];
 
@@ -46,8 +47,15 @@ test("the dark theme's two copies (device setting, toggle) are identical", () =>
   expect(inMedia).toEqual(inToggle);
 });
 
+const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith(".css") ? [join(dir, d.name)] : []));
+
+// #79 S2: the selected sound card was hard-coded white under the dark theme's near-white text (1.18:1).
+test("the selected sound card takes its ground from the tokens", () => {
+  const sm = readFileSync(join(SRC, "alarm/SoundManager.css"), "utf8");
+  expect(sm.slice(sm.indexOf(".sm-tone.is-selected {")).split("}")[0]).toMatch(/background:\s*var\(--surface-raised\)/);
+});
+
 test("text on an accent, ok, warn or danger ground is always its --on-* colour", () => {
-  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith(".css") ? [join(dir, d.name)] : []));
   const bad: string[] = [];
   for (const f of files(SRC)) {
     for (const rule of readFileSync(f, "utf8").split("}")) {

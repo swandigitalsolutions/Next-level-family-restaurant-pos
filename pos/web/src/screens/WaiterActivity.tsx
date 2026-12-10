@@ -44,7 +44,7 @@ export function WaiterActivityScreen() {
       {!valid ? null : initial || (loading && !data) ? (
         <Spinner label="Loading waiter activity" />
       ) : !data || data.waiters.length === 0 ? (
-        <EmptyState icon="🍽️" title="No waiter orders in this period" hint="Orders placed on the waiter tablet show up here." />
+        <EmptyState title="No waiter orders in this period" hint="Orders placed on the waiter tablet show up here." />
       ) : (
         <>
           <Card className="wact-card">

@@ -29,6 +29,11 @@ describe("the role matrix", () => {
     expect(navFor("admin").map((n) => n.path)).not.toContain("/waiter");
   });
 
+  test("M6 no Bar till in the menu when the bar has nothing to sell", () => {
+    expect(navFor("manager", false).map((n) => n.path)).not.toContain("/alcohol");
+    expect(navFor("manager").map((n) => n.path)).toContain("/alcohol");
+  });
+
   test("reports are for admin, manager and owner only", () => {
     for (const r of ROLES) expect(canAccess(r, "/reports")).toBe(["admin", "manager", "owner"].includes(r));
   });
@@ -188,4 +193,11 @@ test("the waiter's screen title is short enough for a phone header", () => {
   const w = navFor("waiter")[0];
   expect(w.label).toBe("My tables");
   expect(w.label.length).toBeLessThanOrEqual(10);
+});
+
+// B7: with nothing on the bar, /alcohol typed directly goes home like any hidden screen.
+test("the Bar till is closed when the bar has nothing on it", () => {
+  expect(canAccess("billing", "/alcohol", false)).toBe(false);
+  expect(canAccess("billing", "/alcohol", true)).toBe(true);
+  expect(canAccess("billing", "/billing", false)).toBe(true);
 });

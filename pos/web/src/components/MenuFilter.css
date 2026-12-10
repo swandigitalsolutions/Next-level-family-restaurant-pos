@@ -1,0 +1,7 @@
+/* #81: search and category chips on one row from 768px; stacked on a phone. */
+.menu-filter { display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 768px) {
+  .menu-filter { flex-direction: row; align-items: center; gap: 12px; }
+  .menu-filter > .ui-input { flex: 0 0 15rem; min-height: 40px; height: 40px; padding-block: 0; }
+  .menu-filter > .ui-seg { flex: 1; min-width: 0; }
+}

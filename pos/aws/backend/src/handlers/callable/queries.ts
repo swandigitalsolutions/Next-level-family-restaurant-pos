@@ -12,7 +12,7 @@
  */
 import { dispatch } from "../../lib/callable";
 import { assertRole, HttpError } from "../../lib/authz";
-import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, WAITER_ACTIVITY_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY } from "../../lib/config";
+import { OPS_ROLES, CATALOG_READ_ROLES, MANAGE_ROLES, DASHBOARD_ROLES, BILLING_ROLES, CAFE_ROLES, KITCHEN_ROLES, AUDIT_ROLES, WAITER_ACTIVITY_ROLES, RESTAURANT_TZ, MAX_BILL_LINES, MAX_BILL_LINE_QTY, MAX_REASON, ORDER_ESCALATE_MIN } from "../../lib/config";
 import { dateKey, round2, toPaise, toFloat, toPositiveInt, ValidationError, MAX_BILL_AMOUNT } from "../../lib/money";
 import { getPool, withTransaction } from "../../lib/db";
 import { broadcast } from "../../lib/broadcastClient";
@@ -20,13 +20,16 @@ import { randomUUID } from "crypto";
 import { computeRolling } from "../../lib/statsService";
 import { posImageUrl } from "../../lib/assetUrl";
 import { priceFromCatalog } from "../../lib/catalogPrices";
-import { taxOf, lockSessionById, releaseIdleTables, TABLE_TX, STALE_TABLE } from "../../lib/tableSession";
+import { taxOf, payable, lockSessionById, releaseIdleTables, TABLE_TX, STALE_TABLE } from "../../lib/tableSession";
 import { guestStatus } from "../http/qrApi";
 import { listOrders as listOrdersQuery } from "../../lib/billSearch";
 import { dayRange } from "../../lib/days";
 import { kitchenTicketRow } from "../../lib/ticketRow";
 import { nextKotNo } from "../../lib/counters";
 import { closePreviousDay } from "../../lib/dayClose";
+import { auditInTx } from "../../lib/audit";
+import { cleanText } from "../../lib/cleanText";
+
 
 const channelOf = (kind: string, salesChannel: string) => salesChannel || (kind === "cafe" ? "OUTSIDE_CAFE" : "RESTAURANT");
 const catRow = (r: any) => ({ id: r.id, name: r.name, status: r.status, sort_order: r.sort_order, kind: r.kind, sales_channel: channelOf(r.kind, r.sales_channel) });
@@ -73,6 +76,13 @@ const websiteOrderRow = (r: any) => ({
 });
 /** The longest waiterActivity range, in days (security L2). */
 const MAX_ACTIVITY_DAYS = 92;
+/** #75: which NEW (unaccepted) QR orders a role sees. Billing: all. The manager:
+ *  only those waiting ORDER_ESCALATE_MIN or more. Admin: none (not floor work).
+ *  Every later status is visible to all three. A constant, never caller input. */
+const newOrdersFor = (role: string) =>
+  role === "billing" ? "TRUE"
+  : role === "manager" ? `(status <> 'NEW' OR created_at <= now() - interval '${ORDER_ESCALATE_MIN} minutes')`
+  : "status <> 'NEW'";
 const qrOrderRow = (r: any) => ({
   id: r.public_ref, order_no: r.order_no, public_ref: r.public_ref, table_id: r.table_id, table_label: r.table_no,
   customer_name: r.customer_name, note: r.note ?? null, status: r.status, kitchen_ticket_id: r.kitchen_ticket_id ?? null, kitchen_status: r.kitchen_status ?? null,
@@ -143,7 +153,7 @@ export const handler = dispatch({
       const items = s ? s.items || [] : [];
       const subtotal = round2(items.reduce((a: number, i: any) => a + Number(i.price) * Number(i.qty), 0));
       const tax = taxOf(items.map((i: any) => ({ lineTotal: round2(Number(i.price) * Number(i.qty)), taxRate: Number(i.taxRate) || 0 })));
-      return { id: t.id, table_no: t.table_no, seats: t.seats, status: s ? "open" : "available", session_id: s ? s.id : null, customer_name: s ? s.customer_name : null, customer_phone: s ? s.customer_phone : null, opened_at: s ? new Date(s.opened_at).toISOString() : null, subtotal, tax, grand_total: round2(subtotal + tax), item_count: items.reduce((a: number, i: any) => a + Number(i.qty), 0), pending: pendingOn.get(t.id) ?? 0 };
+      return { id: t.id, table_no: t.table_no, seats: t.seats, status: s ? "open" : "available", session_id: s ? s.id : null, customer_name: s ? s.customer_name : null, customer_phone: s ? s.customer_phone : null, opened_at: s ? new Date(s.opened_at).toISOString() : null, subtotal, tax, grand_total: round2(subtotal + tax), payable: payable(items), item_count: items.reduce((a: number, i: any) => a + Number(i.qty), 0), pending: pendingOn.get(t.id) ?? 0 };
     });
   },
 
@@ -152,7 +162,8 @@ export const handler = dispatch({
     const pool = await getPool();
     const res = await pool.query("SELECT * FROM table_sessions WHERE id=$1", [String(body?.id ?? "")]);
     if (!res.rowCount) throw new HttpError(404, "not-found", "Table session not found");
-    return sessionRow(res.rows[0]);
+    // #71: per item id, how many are served - the till locks that part of the line.
+    return { ...sessionRow(res.rows[0]), served: res.rows[0].served ?? {} };
   },
 
   async saveTableSession(body, event) {
@@ -226,18 +237,33 @@ export const handler = dispatch({
       });
       for (const l of stored) if (!lines.includes(l)) lines.push(l); // omitted by the till: kept
       const { subtotal, tax } = totals(lines);
+      /* #71: a saved line has gone to the kitchen (or is bar stock): taking it
+         off is a void - a reason, audited. What the kitchen has served stays. */
+      const tillQty = (ls: any[]) => {
+        const m = new Map<string, { l: any; qty: number }>();
+        for (const l of ls) if (!(l.src && ours.has(l.src.ref))) m.set(String(l.itemId), { l, qty: (m.get(String(l.itemId))?.qty ?? 0) + Number(l.qty) });
+        return m;
+      };
+      const kept = tillQty(lines);
+      const voids = [...tillQty(locked.items || [])].flatMap(([k, b]) => { const left = kept.get(k)?.qty ?? 0; return left < b.qty ? [{ l: b.l, qty: b.qty - left, left }] : []; });
+      if (voids.length) {
+        for (const v of voids) if (v.left < Number(locked.served?.[String(v.l.itemId)] ?? 0)) throw new HttpError(422, "invalid-argument", `${v.l.itemName} has been served and can't be taken off the bill.`);
+        const reason = cleanText(body?.void_reason, MAX_REASON, "The reason");
+        if (!reason) throw new HttpError(422, "invalid-argument", "A reason is needed to take sent items off the bill.");
+        for (const v of voids) await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.item_void", entityType: "table_session", entityId: id, details: { item: v.l.itemName, qty: v.qty, amount: round2(v.l.price * v.qty), reason } });
+      }
       /* F1: food newly saved at the counter goes to the kitchen (a KOT, like an
          accepted QR order). `kot` is the qty already sent per line; a line saved
          before it existed counts as sent, and a waiter line has its own KOT. */
       const sentBefore = new Map<string, number>();
       const add = (itemId: string, n: number) => sentBefore.set(itemId, (sentBefore.get(itemId) ?? 0) + n);
       for (const l of locked.items || []) if (l.kind === "food" && !(l.src && ours.has(l.src.ref))) add(String(l.itemId), Number(l.kot ?? l.qty));
-      const kot: Array<{ name: string; kind: string; qty: number; note: string; rate: number }> = [];
+      const kot: Array<{ name: string; item_id: string; kind: string; qty: number; note: string; rate: number }> = [];
       for (const l of lines) {
         if (l.kind !== "food" || l.src) continue;
         const covered = Math.min(l.qty, sentBefore.get(String(l.itemId)) ?? 0);
         sentBefore.set(String(l.itemId), (sentBefore.get(String(l.itemId)) ?? 0) - covered);
-        if (l.qty > covered) kot.push({ name: l.itemName, kind: "food", qty: l.qty - covered, note: "", rate: l.price });
+        if (l.qty > covered) kot.push({ name: l.itemName, item_id: String(l.itemId), kind: "food", qty: l.qty - covered, note: "", rate: l.price });
         l.kot = l.qty;
       }
       const ticketId = "kt_" + randomUUID();
@@ -311,14 +337,15 @@ export const handler = dispatch({
     // The table and the cashier print on the tax invoice.
     const res = await pool.query(
       `SELECT b.*, v.reason AS void_reason, v.voided_at, v.voided_by_username,
-              s.table_no, coalesce(nullif(u.full_name, ''), u.username) AS cashier
+              s.table_no, coalesce(nullif(u.full_name, ''), u.username) AS cashier,
+              EXISTS (SELECT 1 FROM monthly_reports m WHERE m.month = left(b.date_key::text, 7)) AS month_closed
        FROM bills b LEFT JOIN bill_voids v ON v.bill_id = b.id
        LEFT JOIN table_sessions s ON s.id = b.table_session_id LEFT JOIN users u ON u.uid = b.created_by_uid
        WHERE b.id=$1`,
       [String(body?.id ?? "")],
     );
     if (!res.rowCount || (caller.role === "cafe_billing" && res.rows[0].type !== "CAFE")) throw new HttpError(404, "not-found", "Bill not found");
-    return { ...withVoid(res.rows[0]), table_no: res.rows[0].table_no ?? null, cashier: res.rows[0].cashier ?? null };
+    return { ...withVoid(res.rows[0]), table_no: res.rows[0].table_no ?? null, cashier: res.rows[0].cashier ?? null, month_closed: res.rows[0].month_closed };
   },
 
   async listOrders(body, event) {
@@ -479,7 +506,7 @@ export const handler = dispatch({
   },
 
   async qrAdminOrders(body, event) {
-    assertRole(event as any, BILLING_ROLES as any);
+    const { role } = assertRole(event as any, BILLING_ROLES as any);
     await closePreviousDay(); // #34
     const pool = await getPool();
     const status = String(body?.status ?? "").toUpperCase();
@@ -491,18 +518,20 @@ export const handler = dispatch({
     if (origin === "waiter" || origin === "guest") { params.push(origin); where.push(`origin = $${params.length}`); }
     if (dateF) { params.push(dateF); where.push(`date_key = $${params.length}`); }
     else if (scope !== "all") { params.push(dateKey(new Date(), RESTAURANT_TZ)); where.push(`date_key = $${params.length}`); }
-    const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
+    where.push(newOrdersFor(role));
+    const whereSql = "WHERE " + where.join(" AND ");
     const rows = (await pool.query(`SELECT * FROM qr_orders ${whereSql} ORDER BY created_at DESC LIMIT 500`, params)).rows;
-    let orders = rows.map(qrOrderRow);
+    // escalated_at: when a manager was (or will be) called, for their catch-up read.
+    let orders = rows.map((r) => ({ ...qrOrderRow(r), escalated_at: new Date(new Date(r.created_at).getTime() + ORDER_ESCALATE_MIN * 60_000).toISOString() }));
     if (scope === "active") orders = orders.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED" && o.status !== "REJECTED");
     return { orders, status_flow: ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] };
   },
 
   async qrPulse(body, event) {
-    assertRole(event as any, BILLING_ROLES as any);
+    const { role } = assertRole(event as any, BILLING_ROLES as any);
     const pool = await getPool();
     const after = body?.after || "";
-    const rows = (await pool.query("SELECT * FROM qr_orders ORDER BY created_at DESC LIMIT 50")).rows.map(qrOrderRow);
+    const rows = (await pool.query(`SELECT * FROM qr_orders WHERE ${newOrdersFor(role)} ORDER BY created_at DESC LIMIT 50`)).rows.map(qrOrderRow);
     const latest = rows.reduce((m, o) => Math.max(m, suffix(o.order_no)), 0);
     return {
       latest_id: latest, new_count: rows.filter((o) => o.status === "NEW").length, active_count: rows.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED").length,

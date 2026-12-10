@@ -17,6 +17,14 @@ describe("what counts as waiting", () => {
     expect(callable.fn).toHaveBeenCalledWith("queries", "qrAdminOrders", { status: "NEW", scope: "all" });
   });
 
+  test("#75 manager: orders escalated to them, keyed like the escalation event, at the time they escalated", async () => {
+    callable.fn.mockResolvedValue({ orders: [{ public_ref: "abc", created_at: "2026-11-23T12:00:00.000Z", escalated_at: "2026-11-23T12:05:00.000Z" }] });
+    await expect(fetchPendingOrders("escalation")).resolves.toEqual([
+      { key: "qr_order.escalated:abc", createdAt: "2026-11-23T12:05:00.000Z" },
+    ]);
+    expect(callable.fn).toHaveBeenCalledWith("queries", "qrAdminOrders", { status: "NEW", scope: "all" });
+  });
+
   test("kitchen: only QUEUED tickets, because a cook has already started the rest", async () => {
     callable.fn.mockResolvedValue({
       tickets: [
