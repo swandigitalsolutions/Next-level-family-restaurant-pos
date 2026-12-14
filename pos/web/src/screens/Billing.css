@@ -243,6 +243,10 @@
 
 /* The cafe has no separate Settle step, so its docked footer carries the two
    settle buttons side by side. */
+/* Send to kitchen | Settle, side by side; they wrap when the amount is long. */
+.till-cart-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.till-cart-actions .ui-btn { flex: 1 0 auto; white-space: nowrap; padding-inline: 12px; }
+
 .cafe-cart-foot {
   display: flex;
   gap: 8px;

@@ -111,7 +111,7 @@ export function QrOrdersScreen() {
     const out = await action.run(() =>
       callable("kitchen", "acceptOrderToKitchen", { source: "qr", id: order.public_ref }),
     );
-    if (out) flash(isWaiter(order) ? `${order.order_no} sent to the kitchen and table ${order.table_label}'s bill` : `${order.order_no} sent to the kitchen`);
+    if (out) flash(`${order.order_no} sent to the kitchen and table ${order.table_label}'s bill`);
     else setJustAccepted((s) => {
       const next = new Set(s);
       next.delete(order.public_ref);
@@ -253,7 +253,7 @@ export function QrOrdersScreen() {
                         Reject
                       </Button>
                     )}
-                    {!isWaiter(order) && !order.pushed_to_bill && order.status !== "CANCELLED" && (
+                    {!isWaiter(order) && accepted && !justAccepted.has(order.public_ref) && !order.pushed_to_bill && order.status !== "CANCELLED" && (
                       <Button onClick={() => pushToBill(order)} disabled={action.busy}>
                         Add to table bill
                       </Button>
@@ -272,7 +272,8 @@ export function QrOrdersScreen() {
                       <Button
                         variant="danger"
                         onClick={() => {
-                          if (confirm(`Cancel ${order.order_no}? The guest will not be served.`)) setStatus(order, "CANCELLED");
+                          if (order.pushed_to_bill) setAsk({ order, kind: "cancel" }); // its items come off the bill: say why
+                          else if (confirm(`Cancel ${order.order_no}? The guest will not be served.`)) setStatus(order, "CANCELLED");
                         }}
                         disabled={action.busy}
                       >

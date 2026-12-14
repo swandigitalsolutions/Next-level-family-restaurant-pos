@@ -115,6 +115,13 @@ describe("kitchen display", () => {
     expect(screen.getByText("COUNTER")).toBeInTheDocument();
   });
 
+  test("a cafe sale's ticket says CAFE, a direct sale's COUNTER", async () => {
+    callable.fn = makeCallable({ "queries.listKitchenTickets": { tickets: [ticket({ id: "a", source: "counter", ref: "CAFE-000004", table_label: null }), ticket({ id: "b", source: "counter", ref: "FOOD-000009", table_label: null })] } });
+    renderScreen(<KitchenScreen />);
+    expect(await screen.findByText("CAFE")).toBeInTheDocument();
+    expect(screen.getByText("COUNTER")).toBeInTheDocument();
+  });
+
   /* #27: queued, cooking and ready each have their own label and colour on the ticket. */
   test("each ticket says its stage, in that stage's colour", async () => {
     callable.fn = makeCallable({

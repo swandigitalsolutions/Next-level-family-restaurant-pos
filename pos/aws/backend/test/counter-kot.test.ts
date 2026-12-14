@@ -17,8 +17,8 @@ import { handler as qrAdminHandler } from "../src/handlers/callable/qrOrdersAdmi
 
 beforeEach(resetDb);
 
-async function call(handler: any, action: string, body: unknown, role = "billing") {
-  const uid = await seedUser(await getPool(), role);
+async function call(handler: any, action: string, body: unknown, role = "billing", uid?: string) {
+  uid ??= await seedUser(await getPool(), role);
   const res: any = await handler(fakeEvent({ role, action, body, uid }));
   assert.equal(res.statusCode, 200, res.body);
   return JSON.parse(res.body);
@@ -122,4 +122,38 @@ test("the kitchen sees the counter ticket with no money on it", async () => {
   assert.equal(list.length, 1);
   assert.equal(list[0].table_label, "T6");
   assert.doesNotMatch(JSON.stringify(list), /price|total/i);
+});
+
+/* Direct and cafe sales have no table to save: the bill itself sends the food. */
+test("a direct food sale and a cafe sale each send one KOT; a retry never sends a second; a bar sale sends none", async () => {
+  const { ids } = await setup();
+  const pool = await getPool();
+  const chai = await seedItem(pool, { kind: "cafe", categoryId: await seedCategory(pool, "cafe", "Tea"), name: "Chai", price: 20 });
+  const sale = { type: "FOOD", items: [{ item_id: ids.dosa, qty: 2 }], customer_name: "Ravi", client_ref: "d".repeat(24) };
+  const till = await seedUser(pool, "billing", "till1");
+  const food = await call(billingHandler, "createBill", sale, "billing", till);
+  assert.equal((await call(billingHandler, "createBill", sale, "billing", till)).id, food.id);
+  const cafe = await call(billingHandler, "createBill", { type: "CAFE", items: [{ item_id: chai, qty: 1 }] }, "cafe_billing");
+  await call(billingHandler, "createBill", { type: "ALCOHOL", items: [{ item_id: ids.beer, qty: 1 }] });
+  const t = await tickets();
+  assert.deepEqual(t.map((k: any) => [k.ref, k.source_id, k.table_label, k.customer_name, k.items.map((i: any) => [i.name, i.qty])]), [
+    [food.bill_no, food.id, null, "Ravi", [["Dosa", 2]]],
+    [cafe.bill_no, cafe.id, null, "", [["Chai", 1]]],
+  ]);
+  assert.deepEqual(t.map((k: any) => k.kot_no), [1, 2]);
+  for (const status of ["PREPARING", "READY", "DONE"]) await call(kitchenHandler, "setKitchenTicketStatus", { id: t[0].id, status }, "kitchen");
+  assert.equal((await tickets())[0].status, "DONE");
+});
+
+test("cancelling a direct sale's bill stops its cooking; food already handed over stays Done", async () => {
+  const { ids } = await setup();
+  const one = await call(billingHandler, "createBill", { type: "FOOD", items: [{ item_id: ids.dosa, qty: 1 }] });
+  const two = await call(billingHandler, "createBill", { type: "FOOD", items: [{ item_id: ids.tikka, qty: 1 }] });
+  const second = (await tickets())[1].id;
+  for (const status of ["PREPARING", "READY", "DONE"]) await call(kitchenHandler, "setKitchenTicketStatus", { id: second, status }, "kitchen");
+  for (const b of [one, two]) {
+    const v = await call(billingHandler, "voidBill", { bill_id: b.id, reason: "Wrong order" }, "manager");
+    assert.ok(!("closed_ticket" in v));
+  }
+  assert.deepEqual((await tickets()).map((k: any) => k.status), ["CANCELLED", "DONE"]);
 });

@@ -153,6 +153,7 @@ test("a guest QR order pushed to the bill: a till save omitting its lines keeps 
   const res: any = await qrApi({ rawPath: "/api/qr/orders", requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } }, headers: {}, body: JSON.stringify({ token, customer_name: "Guest", items: [{ id: tikka, qty: 1 }] }), isBase64Encoded: false } as any);
   const ref = JSON.parse(res.body).data.public_ref;
   assert.equal((await call("qrOrdersAdmin", "pushQrOrderToBill", till, { ref })).status, 200);
+  assert.equal((await pool.query("SELECT 1 FROM audit_log WHERE action='qr_order.push' AND entity_id=$1", [ref])).rowCount, 1); // #73
   const sid = (await pool.query("SELECT table_session_id FROM qr_orders WHERE public_ref=$1", [ref])).rows[0].table_session_id;
   const r = await save(sid, await sessionVersion(sid), [{ item_kind: "food", item_id: roll, qty: 1 }]);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -175,7 +176,6 @@ test("a pushed guest order the kitchen has handed over (DONE) cannot be cancelle
   const ref = JSON.parse(res.body).data.public_ref;
   assert.equal((await call("kitchen", "acceptOrderToKitchen", till, { source: "qr", id: ref })).status, 200);
   await pool.query("UPDATE qr_orders SET kitchen_status='DONE' WHERE public_ref=$1", [ref]);
-  assert.equal((await call("qrOrdersAdmin", "pushQrOrderToBill", till, { ref })).status, 200);
   const r = await call("qrOrdersAdmin", "setQrOrderStatus", till, { ref, status: "CANCELLED", reason: "changed mind" });
   assert.equal(r.status, 409);
   const sid = (await pool.query("SELECT table_session_id FROM qr_orders WHERE public_ref=$1", [ref])).rows[0].table_session_id;

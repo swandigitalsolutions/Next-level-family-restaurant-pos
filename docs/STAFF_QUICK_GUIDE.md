@@ -21,15 +21,15 @@ Every new QR and waiter order rings on your screen first. Accept it quickly: if 
 2. Optional: add a discount (₹ or %), and the customer's name and phone.
    - You can give **up to 20%** of the bill. For more, call a **manager**.
 3. **Food bill:** check the **GST %**. It is normally 5% and stays as set.
-4. Choose **Cash**, **Card** or **UPI**.
+4. Choose **Cash**, **Card** or **UPI**. For food the owner eats or takes, call a **manager**.
    - For cash, type the cash received. A sale with less cash than the total can't be saved.
-5. Press **Save & print**. The bill prints.
+5. Press **Save & print**. The bill prints, and food goes to the **kitchen**.
    - Use **Save** only if the customer doesn't want a printed bill.
 
 **A table**
 1. Choose the table. It becomes busy.
-2. Add the items, then press **Save to table**. The dishes go to the **kitchen**, and a KOT prints there.
-3. Add more later the same way and press **Save to table** again. On the open table, each round's items are tagged with their order number.
+2. Add the items, then press **Send to kitchen**. A KOT prints there and the table stays open.
+3. Add more later the same way and press **Send to kitchen** again. (Bar items alone show **Save to table**: they don't go to the kitchen.) On the open table, each round's items are tagged with their order number.
    - On the settled bill, the same dish from several rounds prints as **one line** (for example 2 × ₹200).
    - **Taking an item off:** an item already sent to the kitchen but not served can come off only with a **reason**. The reason is recorded in the audit log. Once the kitchen has marked it **Done**, it is served, and **a served item can't be removed from the bill**, not even by a manager.
 4. When the guests ask for the bill, press **View bill**, check it, then press **Save & print**.
@@ -42,10 +42,10 @@ Every new QR and waiter order rings on your screen first. Accept it quickly: if 
 **Orders from QR codes and waiters** (the **QR orders** screen)
 - A new order **rings**.
 - Press **Accept to Kitchen** to send it to the kitchen.
-- **Waiter orders** go onto the table's bill automatically.
-- **Guest QR orders** don't. Press **Add to table bill** as a separate step, or they won't be charged. The card then says "Already on the table bill".
+- **Guest QR orders and waiter orders** then go onto the table's bill automatically, and the table shows as occupied to the cashier and the waiters.
+- A guest order accepted before the update may still show **Add to table bill**: press it, or it won't be charged.
 - **Waiter order you can't take:** press **Reject** and type a reason. The waiter sees it and can fix the order. Once accepted, a waiter order can still be **cancelled with a reason** until the kitchen marks it Done.
-- **Guest QR order you can't take:** press **Cancel** before the kitchen marks it Done.
+- **Guest QR order you can't take:** press **Cancel** before the kitchen marks it Done. Once accepted, type a reason: its items come off the bill.
 
 **Reprint a bill**
 - Open **Bill history**, find the bill by number, name or phone, and print it. It prints marked **DUPLICATE**.
@@ -117,7 +117,7 @@ You sign in as `cafe_billing`. You see **Cafe billing**.
 1. Search or tap items. Use **+ / −** for quantity.
 2. Optional: a discount in ₹.
 3. Check the **GST %**. It is normally 5% and stays as set.
-4. Choose **Cash**, **Card** or **UPI**, then press **Save & print**.
+4. Choose **Cash**, **Card** or **UPI**, then press **Save & print**. The order goes to the **kitchen**.
 5. **Today at this counter** shows your sales for today.
 
 Reprints and cancellations: ask a manager.
@@ -129,10 +129,10 @@ Reprints and cancellations: ask a manager.
 You sign in as `manager`. You can do everything a cashier does, plus the following.
 
 **Owner's account (no charge)**
-- For food the owner gives away (family, guests of the owner), settle the **table** bill with **Payment mode → Owner's account**. Add an optional note saying who it was for.
+- For food the owner gives away (family, guests of the owner), settle the table or direct sale with **Payment mode → Owner's account (free)**. Add an optional note saying who it was for.
 - **Payable is ₹0**, with no discount and no GST, and the printed bill says **OWNER'S ACCOUNT — NOT CHARGED**.
 - It's left out of sales, GST and payment totals. The owner sees every such bill, and it's recorded in the audit log.
-- Only a manager or admin, and only on a table bill. Cashiers and the cafe counter don't have this option.
+- Only a manager or admin, on a table or a direct sale. Cashiers and the cafe counter don't have this option.
 
 **Discounts above 20%**
 - Cashiers are limited to 20%. For a bigger discount, sign in on the till with your own account and give it yourself.

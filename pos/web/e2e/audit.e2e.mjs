@@ -728,7 +728,7 @@ spec("billing: mixed table T1 -> FOOD + ALCOHOL bills with discount split", asyn
   await tableBtn(p, "T1").click();
   await p.getByText("Table T1 selected. It opens when you save items to it.").waitFor();
   await addToBill(p, a.name, 2);
-  await p.getByRole("button", { name: "Save to table" }).click();
+  await p.getByRole("button", { name: "Send to kitchen" }).click();
   await toastText(p);
   await p.goto(`${BASE}/alcohol`);
   await tableBtn(p, "T1").click();
@@ -1506,7 +1506,7 @@ spec("table: add, increase, decrease and remove lines; saved lines survive a rel
   await qtyGroup(p, a.name).getByRole("button", { name: "One less" }).click(); // a: 2 -> 1
   await qtyGroup(p, c.name).getByRole("button", { name: "One less" }).click(); // c: removed
   check((await p.locator(".till-cart .till-lines li").count()) === 2, "a line taken to zero is removed");
-  await p.getByRole("button", { name: "Save to table" }).click();
+  await p.getByRole("button", { name: "Send to kitchen" }).click();
   await toastText(p);
 
   const sess = (await call("cashier", "queries", "getTableSession", { id: (await tables()).find((x) => x.table_no === t.table_no).session_id })).body;
@@ -1542,7 +1542,7 @@ spec("table: a table opened by mistake can be released while empty, not once it 
   await p.getByText(`Table ${t.table_no} selected. It opens when you save items to it.`).waitFor();
   await addToBill(p, a.name, 1);
   check((await p.getByRole("button", { name: "Release table" }).count()) === 0, "no Release once something is on the table");
-  await p.getByRole("button", { name: "Save to table" }).click();
+  await p.getByRole("button", { name: "Send to kitchen" }).click();
   await toastText(p);
   const sid = (await tables()).find((x) => x.table_no === t.table_no).session_id;
   check((await call("cashier", "billing", "releaseTable", { session_id: sid })).status === 409, "API refuses to release a table with items");
@@ -1557,7 +1557,7 @@ spec("print: a mixed table prints two receipts whose amounts match the stored bi
   await tableBtn(p, t.table_no).click();
   await p.getByText(`Table ${t.table_no} selected. It opens when you save items to it.`).waitFor();
   await addToBill(p, a.name, 1);
-  await p.getByRole("button", { name: "Save to table" }).click();
+  await p.getByRole("button", { name: "Send to kitchen" }).click();
   await toastText(p);
   await p.goto(`${BASE}/alcohol`);
   await tableBtn(p, t.table_no).click();

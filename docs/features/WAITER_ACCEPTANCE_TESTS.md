@@ -152,7 +152,7 @@ only while it is NEW (pending).
 | W-AB-05 | **Accept from two billing devices** (replicas A and B) within 100 ms | M, D | 1 ticket, 1 kitchen ring and the lines on the bill once. Both boards end on ACCEPTED live |
 | W-AB-06 | **Two waiters, same table:** waiter1 and waiter2 each submit on T08, and both orders are accepted | M, D | 2 orders, each tagged with its own waiter. Both ring billing. After both accepts, **one** `table_sessions` row for T08 holds all the lines, and the settled bill total = the sum of both orders |
 | W-AB-07 | **Several orders on one table:** waiter1 submits 3 orders on T09 over time (Chicken Tikka ×1 = ₹200; Veg Roll ×2 = ₹160; Dal Fry ×1 = ₹100), accepted one by one | D, M | 3 orders, 3 tickets and **one** open bill for T09 that grows after each accept: ₹200 → ₹360 → ₹460. The settled bill = **₹460.00** = the sum of the 3 orders, checked by hand. Re-accepting any of them adds nothing |
-| W-AB-08 | Waiter order **and QR guest order** on the same table | D | The waiter order's lines go onto the bill **on accept**. The guest order still needs billing's **manual "Add to table bill"**, and accepting it alone adds **no** lines (the QR behaviour is unchanged). After both, one session, and the settled total = the sum. The kitchen tickets show "Waiter: …" only on the waiter's ticket |
+| W-AB-08 | Waiter order **and QR guest order** on the same table | D | Both orders' lines go onto the bill **on accept** (guest orders too since 14 Dec 2026). After both, one session, and the settled total = the sum. The kitchen tickets show "Waiter: …" only on the waiter's ticket |
 | W-AB-20 | **An accepted waiter order is cancelled in the kitchen.** T05 holds waiter order A (Chicken Tikka ×2 = ₹400) and order B (Veg Roll ×1 = ₹80), both accepted. The cook cancels A with the reason "customer left" | M, D | **Exactly A's lines are removed** from the open T05 bill (matched by their order-ref tag) **in the same transaction** as closing A's KOT. The T05 total drops from ₹480 to **₹80**, and B's line is untouched. A's ticket is CANCELLED, and the waiter sees A as Cancelled live. Audited with the reason. Settling T05 gives a ₹80.00 bill |
 | W-AB-20a | Kitchen cancel **without a reason** (blank, or all spaces) | A, M | **422**. The cancel control requires a reason. The ticket, the order and the bill lines are unchanged |
 | W-AB-20b | Kitchen cancel when the **ticket is already DONE** | A | **409**. Nothing changes: the ticket stays DONE and the bill lines stay |
@@ -218,7 +218,7 @@ at V1 and V6:
 
 | # | Flow | Expected result |
 |---|---|---|
-| W-REG-01 | **QR guest flow:** guest orders ₹280 on T03 → reception rings → accept → kitchen rings → PREPARING/READY/SERVED back to the guest and the reception board | Identical to the QA-04 result: rings 6 then 7, no money in the kitchen, the guest's steps reach Served. The guest order has `origin='guest'` and no "Waiter:" line. **Accept does NOT put a guest order on the bill**: T03's open bill stays empty until billing presses "Add to table bill", and then the lines appear once |
+| W-REG-01 | **QR guest flow:** guest orders ₹280 on T03 → reception rings → accept → kitchen rings → PREPARING/READY/SERVED back to the guest and the reception board | Identical to the QA-04 result: rings 6 then 7, no money in the kitchen, the guest's steps reach Served. The guest order has `origin='guest'` and no "Waiter:" line. **Accept puts the guest order on T03's bill** (since 14 Dec 2026) and the table shows occupied; the lines appear once |
 | W-REG-02 | **Website order** (website ordering enabled in the test stack only, with a mock payment) | Create → webhook confirmed → accept → kitchen. The website board updates, and the order can't be accepted before payment (409) |
 | W-REG-03 | **Food till:** a direct sale (cash ₹480, change ₹20; card ₹100) and a mixed table (food + bar with a ₹100 discount) | Totals and bills equal the hand-calculated values and the database. Tax only on alcohol, after the discount (T-06) |
 | W-REG-04 | **Cafe till:** cash ₹130, card ₹80 | CAFE bills, tax 0, "Today at this counter" rises by the total |
@@ -286,7 +286,7 @@ Each spec should create its own table and order and advance only the ticket
    tablet. The Tables screen shows no bill money (W-HP-03).
 3. **Accept adds the lines to the table bill (changed 2 Dec)**, in the same
    transaction as the KOT. Waiter orders have no manual push; guest QR
-   orders keep the manual "Add to table bill" (W-REG-01, W-AB-08).
+   orders go on the bill at accept too, since 14 Dec 2026 (W-REG-01, W-AB-08).
    "Completed" in the waiter UI means kitchen **DONE** (W-HP-12). An accepted
    order cancelled in the kitchen has exactly its tagged lines removed from
    the open bill, in the same transaction as closing its KOT, with a reason

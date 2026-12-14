@@ -148,17 +148,24 @@ test("W-AB-22: accept is all or nothing - if the bill cannot be written, there i
   assert.equal(frames.filter((f) => f.channel === "kitchen").length, 0, "the kitchen was never told");
 });
 
-test("guest QR orders are unchanged: accept makes a KOT but no bill; push stays manual", async () => {
+test("a guest QR order goes on the table bill at accept, like a waiter order; a cancel with a reason takes it off", async () => {
   const { handler: qrApi } = await import("../src/handlers/http/qrApi");
   const token = (await pool.query("SELECT qr_token FROM restaurant_tables WHERE id=$1", [t8])).rows[0].qr_token;
   const res: any = await qrApi({ rawPath: "/api/qr/orders", requestContext: { http: { method: "POST", sourceIp: "127.0.0.1" } }, headers: {}, body: JSON.stringify({ token, customer_name: "Guest", items: [{ id: tikka, qty: 1 }] }), isBase64Encoded: false } as any);
   const ref = JSON.parse(res.body).data.public_ref;
   assert.equal((await accept(ref)).status, 200);
-  assert.equal((await openSession(t8)).length, 0);
-  assert.equal((await orderRow(ref)).pushed_to_bill, false);
+  const s = (await openSession(t8))[0];
+  assert.deepEqual([s.items.length, s.items[0].src, s.customer_name], [1, { kind: "qr", ref }, "Guest"]);
+  assert.deepEqual([(await orderRow(ref)).status, (await orderRow(ref)).pushed_to_bill], ["ACCEPTED", true]);
   assert.equal((await ticketOf(ref)).ordered_by_username, null);
-  assert.equal((await call("qrOrdersAdmin", "pushQrOrderToBill", cashier, { ref })).status, 200);
-  assert.deepEqual((await openSession(t8))[0].items[0].src, { kind: "qr", ref }, "guest lines are tagged at push (#0): a till save cannot drop them");
+  assert.equal((await call("queries", "listTables", cashier, {})).body.find((t: any) => t.id === t8).status, "open", "occupied on the till");
+  assert.equal((await call("waiter", "listTables", w1, {})).body.tables.find((t: any) => t.id === t8).state, "occupied", "and on the waiter's tablet");
+  assert.equal((await accept(ref)).status, 200);
+  assert.equal((await openSession(t8))[0].items.length, 1, "a second accept adds nothing");
+  assert.equal((await call("qrOrdersAdmin", "pushQrOrderToBill", cashier, { ref })).status, 409);
+  assert.equal((await call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref, status: "CANCELLED" })).status, 422);
+  assert.equal((await call("qrOrdersAdmin", "setQrOrderStatus", cashier, { ref, status: "CANCELLED", reason: "guest left" })).status, 200);
+  assert.equal((await openSession(t8)).length, 0);
 });
 
 /* ── security R1-R3 ──────────────────────────────────────────────────── */

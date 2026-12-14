@@ -280,3 +280,27 @@ describe("served orders", () => {
     expect(card.textContent).toMatch(/Served \d{1,2}:\d{2}\s?(am|pm)/i);
   });
 });
+
+describe("a guest order goes on the table bill at accept", () => {
+  test("a new one offers Accept, not Add to table bill; one accepted before the update still offers it", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [order()] } });
+    const { unmount } = renderScreen(<QrOrdersScreen />);
+    expect(await screen.findByRole("button", { name: /accept to kitchen/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add to table bill" })).toBeNull();
+    unmount();
+    callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [order({ status: "ACCEPTED", kitchen_ticket_id: "kt" })] } });
+    renderScreen(<QrOrdersScreen />);
+    expect(await screen.findByRole("button", { name: "Add to table bill" })).toBeInTheDocument();
+  });
+
+  test("cancelling it once on the bill asks for the reason the server needs", async () => {
+    const spy = makeCallable({ "queries.qrAdminOrders": { orders: [order({ status: "ACCEPTED", kitchen_ticket_id: "kt", pushed_to_bill: 1 })] } });
+    callable.fn = spy;
+    renderScreen(<QrOrdersScreen />);
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    const dialog = await screen.findByRole("dialog", { name: /Cancel QR-000001/ });
+    await userEvent.type(within(dialog).getByLabelText(/reason/i), "guest left");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel order" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("qrOrdersAdmin", "setQrOrderStatus", { ref: "ref1", status: "CANCELLED", reason: "guest left" }));
+  });
+});

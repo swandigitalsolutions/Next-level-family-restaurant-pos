@@ -49,8 +49,8 @@ const ACTION_LABEL: Record<TicketStatus, string> = {
   CANCELLED: "Stop — do not cook", // #30: shown for 10 minutes after a cancel
 };
 
-const where = (t: Pick<KitchenTicket, "source" | "table_label">) =>
-  t.source === "website" ? "WEBSITE PICKUP" : t.table_label ? `TABLE ${t.table_label}` : "COUNTER";
+const where = (t: Pick<KitchenTicket, "source" | "table_label" | "ref">) =>
+  t.source === "website" ? "WEBSITE PICKUP" : t.table_label ? `TABLE ${t.table_label}` : t.ref.startsWith("CAFE") ? "CAFE" : "COUNTER";
 
 /** #13: a ticket as kitchen.printKot gives it; rate, amount and total only when the owner has KOT prices on. */
 type Kot = Omit<KitchenTicket, "items"> & { reprint: boolean; lines: Array<{ name: string; qty: number; note: string; rate?: number; amount?: number }>; total?: number };

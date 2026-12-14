@@ -167,12 +167,11 @@ test("a full table service: guest orders, reception rings, kitchen rings, food i
     const tickets = await callOk<{ tickets: any[] }>(cook.token, "queries", "listKitchenTickets", { scope: "all" });
     assert.equal(tickets.tickets.find((t) => t.id === ticketId).status, "DONE");
 
-    // 6. Reception opens the table, puts the order on the bill, and settles.
+    // 6. The order is on the bill since accept: reception opens the table and settles.
     const opened = await callOk<{ session: { id: string } }>(reception.token, "billing", "openTable", {
       table_id: tableId,
       customer_name: "Ravi",
     });
-    await callOk(reception.token, "qrOrdersAdmin", "pushQrOrderToBill", { ref });
 
     const settled = await callOk<{ bills: Array<{ bill_no: string }>; grand_total: number }>(
       reception.token,

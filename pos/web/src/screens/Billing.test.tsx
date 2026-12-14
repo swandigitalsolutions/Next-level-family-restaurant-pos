@@ -620,7 +620,7 @@ describe("a table bill holding a waiter order", () => {
     await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
     await screen.findByText(/Table 6 is open/);
     await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
     await waitFor(() => expect(spy).toHaveBeenCalledWith("queries", "saveTableSession", expect.anything()));
     const body = spy.mock.calls.find((c: unknown[]) => c[1] === "saveTableSession")![2] as { items: Array<Record<string, unknown>> };
     expect(body.items).toEqual([
@@ -671,23 +671,33 @@ describe("#76 Owner's account (no charge)", () => {
     who.role = role;
     openTable();
     await toBill();
-    expect(!!screen.queryByRole("option", { name: "Owner's account" })).toBe(offered);
+    expect(!!screen.queryByRole("option", { name: "Owner's account (free)" })).toBe(offered);
   });
 
-  test("never at the counter, even for a manager", async () => {
+  test("a direct sale too: OWNER and the note go with the bill, and the next sale is Cash again", async () => {
     who.role = "manager";
+    const spy = makeCallable({ ...baseMap, "billing.createBill": { id: "b1", bill_no: "FOOD-000010" } });
+    callable.fn = spy;
     renderScreen(<BillingScreen kind="food" />);
     await directSale();
     await userEvent.click(await screen.findByText("Masala Dosa"));
     await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
-    expect(screen.queryByRole("option", { name: "Owner's account" })).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /payment mode/i }), "Owner's account (free)");
+    await userEvent.type(screen.getByLabelText(/note/i), "Parcel");
+    await userEvent.click(screen.getByRole("button", { name: "Settle ₹0.00" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("billing", "createBill", expect.objectContaining({ payment_method: "OWNER", note: "Parcel", discount: 0 })));
+    expect(await screen.findByText("Owner's account — FOOD-000010, not charged")).toBeInTheDocument();
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    expect(screen.getByRole("combobox", { name: /payment mode/i })).toHaveValue("Cash");
   });
 
   test("settling to it: ₹0 payable, no discount or GST asked, OWNER and the note sent", async () => {
     who.role = "manager";
     const spy = openTable();
     await toBill();
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: /payment mode/i }), "Owner's account");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /payment mode/i }), "Owner's account (free)");
     expect(screen.queryByLabelText(/discount in rupees/i)).toBeNull();
     expect(screen.queryByLabelText(/GST percentage/i)).toBeNull();
     expect(screen.getByText(/not charged/i)).toBeInTheDocument();
@@ -816,11 +826,11 @@ test("a stale save reloads the bill, keeps the cashier's new item, and the next 
   await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
   await screen.findByText(/Table 6 is open/);
   await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   expect(await screen.findByText(/changed on another device/i)).toBeInTheDocument();
   // The bill was re-fetched; the next save carries the waiter's line (with its tag) and the cashier's dish.
   expect(saves[0].version).toBe(0);
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   await waitFor(() => expect(saves).toHaveLength(2));
   expect(saves[1].version).toBe(3);
   expect(saves[1].items.map((l: any) => [l.item_id, l.order_ref ?? null])).toEqual([["i9", "w1"], ["i1", null]]);
@@ -858,11 +868,11 @@ test("a save to a released table says reopen it, keeps the lines, and reopening 
   await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
   await screen.findByText(/Table 6 is open/);
   await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   expect(await screen.findByText(/table 6 was released.*reopen it/i)).toBeInTheDocument();
   await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
   await screen.findByText(/Table 6 selected/); // #65: reopened by the save, not the tap
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   await waitFor(() => expect(saves).toHaveLength(2));
   expect([saves[1].id, saves[1].items.map((l: any) => l.item_id)]).toEqual(["s2", ["i1"]]);
 });
@@ -917,9 +927,9 @@ describe("unsaved items on a table", () => {
     expect(saves(spy)).toBe(0);
   });
 
-  test("Save to table saves, then leaves", async () => {
+  test("Send to kitchen saves, then leaves", async () => {
     const { spy, dialog } = await start();
-    await userEvent.click(within(dialog).getByRole("button", { name: "Save to table" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send to kitchen" }));
     await waitFor(() => expect(saves(spy)).toBe(1));
     await waitFor(() => expect(screen.queryByText(/Table 6 is open/)).toBeNull());
   });
@@ -935,7 +945,7 @@ test("a free table is opened by its first save, not by the tap", async () => {
   await screen.findByText(/Table 6 selected/);
   await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
   expect(spy.mock.calls.some((c: unknown[]) => c[1] === "openTable")).toBe(false);
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   await screen.findByText(/Table 6 is open/);
   const calls = spy.mock.calls.map((c: unknown[]) => c[1]);
   expect(calls.indexOf("openTable")).toBeLessThan(calls.indexOf("saveTableSession"));
@@ -952,10 +962,10 @@ test("a picked table already opened elsewhere loads its bill, keeps the typed li
   renderScreen(<BillingScreen kind="food" />);
   await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
   await userEvent.click(await screen.findByRole("button", { name: /Masala Dosa/ }));
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   expect(await screen.findByText(/opened on another device/i)).toBeInTheDocument();
   expect(saves).toHaveLength(0);
-  await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
   await waitFor(() => expect(saves).toHaveLength(1));
   expect([saves[0].version, saves[0].items.map((l: any) => [l.item_id, l.qty, l.order_ref ?? null])]).toEqual([3, [["i9", 2, "w1"], ["i1", 1, null]]]);
 });
@@ -1150,7 +1160,7 @@ describe("a live refresh of the open table", () => {
     renderScreen(<BillingScreen kind="food" />);
     await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
     await userEvent.click(await screen.findByText("Masala Dosa"));
-    await userEvent.click(screen.getByRole("button", { name: "Save to table" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send to kitchen" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     await refresh();
     await refresh();

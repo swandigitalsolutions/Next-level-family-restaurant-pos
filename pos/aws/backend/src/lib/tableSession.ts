@@ -2,7 +2,7 @@
  * The running bill of a restaurant table (`table_sessions`, status 'open').
  *
  * Shared by the manual "Add to table bill" of a guest QR order
- * (qrOrdersAdmin.pushQrOrderToBill) and the accept of a waiter order
+ * (qrOrdersAdmin.pushQrOrderToBill) and the accept of any QR order
  * (kitchen.acceptOrderToKitchen), which puts the lines on the bill in the same
  * transaction as the KOT. Both must open and fill a session the same way.
  *

@@ -9,8 +9,8 @@ import { ownerDashboard } from "../src/lib/ownerDashboard";
 import { today } from "../src/lib/days";
 
 /**
- * #76 Owner's account: a table bill a manager or admin settles as "not
- * charged". A normal numbered bill with its items at full price (the value),
+ * #76 Owner's account: a table or direct-sale bill a manager or admin
+ * settles as "not charged". A normal numbered bill with its items at full price (the value),
  * paid ₹0 with no GST; out of every sales figure and shown on its own line;
  * the items still count as made. Audited; the owner gets a badge and a list.
  */
@@ -39,8 +39,21 @@ const settleOwner = async (role: string, note?: string) =>
 test("only a manager or admin may settle to the owner's account; billing and cafe get 403", async () => {
   assert.equal((await settleOwner("billing")).status, 403);
   assert.equal((await call("billing", "createBill", "billing", { type: "FOOD", items: [{ item_id: dosa, qty: 1 }], payment_method: "OWNER" })).status, 403);
+  assert.equal((await (await getPool()).query("SELECT 1 FROM bills")).rowCount, 0);
   assert.equal((await call("billing", "createBill", "cafe_billing", { type: "CAFE", items: [], payment_method: "OWNER" })).status, 403);
+  assert.equal((await call("billing", "createBill", "manager", { type: "CAFE", items: [], payment_method: "OWNER" })).status, 422);
   for (const role of ["manager", "admin"]) assert.equal((await settleOwner(role)).status, 200, role);
+});
+
+test("a direct sale to the owner's account: full value, paid ₹0, audited, listed, and still cooked", async () => {
+  const pool = await getPool();
+  const r = await call("billing", "createBill", "manager", { type: "FOOD", items: [{ item_id: dosa, qty: 2 }], payment_method: "OWNER", discount: 30, gst_percent: 5, note: "Parcel for owner" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [b] = (await pool.query("SELECT * FROM bills")).rows;
+  assert.deepEqual([b.payment_method, Number(b.subtotal), Number(b.discount), Number(b.tax), Number(b.round_off), Number(b.grand_total), b.note], ["OWNER", 400, 0, 0, 0, 0, "Parcel for owner"]);
+  assert.equal((await pool.query("SELECT details FROM audit_log WHERE action='owner_account.settle'")).rows[0].details.value, 400);
+  assert.equal((await pool.query("SELECT 1 FROM kitchen_tickets WHERE source_id=$1", [b.id])).rowCount, 1);
+  assert.deepEqual((await call("reports", "ownerAccount", "owner", { month: today().slice(0, 7) })).body.total, { bills: 1, value: 400 });
 });
 
 test("a numbered bill: full item value, paid ₹0, no GST or discount; who and the note recorded; audited; stock taken", async () => {

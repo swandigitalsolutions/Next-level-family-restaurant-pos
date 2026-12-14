@@ -39,9 +39,9 @@ Legend: **[ ]** not run · **PASS** · **FAIL #bug**
 - C10 Waiter cannot reach billing, reports, menu edit or other waiters' orders.
 
 ## D. Billing counter — food and bar tills
-- D1 Table mode: choose a table first (no phantom table); add items; Save to table; reload keeps the running bill.
-- D2 Counter "Save to table" sends only newly added food to the kitchen (once); bar items never go to the kitchen.
-- D3 Direct sale: dish → Settle → Save in ≤ 4 taps.
+- D1 Table mode: choose a table first (no phantom table); add items; Send to kitchen; reload keeps the running bill.
+- D2 "Send to kitchen" on a table sends only newly added food to the kitchen (once); bar items never go to the kitchen.
+- D3 Direct sale: dish → Settle → Save in ≤ 4 taps; the food (and a cafe sale) reaches the kitchen once.
 - D4 Discount ₹ and %; GST % 0/5/12/18/28 (invalid refused); CGST/SGST shown; bar drinks at their own rate.
 - D5 Round-off to the nearest rupee shown and stored; total on screen = settle button = printed bill = stored bill.
 - D6 Payment mode dropdown (Cash / UPI / Card); Cash shows received + change and blocks short cash; Card/UPI exact.

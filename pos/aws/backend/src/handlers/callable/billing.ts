@@ -12,15 +12,15 @@ import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, mergeLines, CleanFoodLine, round2, toPaise, paymentMethodOf, isOwnerAccount, OWNER_ACCOUNT } from "../../lib/money";
-import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, mergeLines, CleanFoodLine, round2, toPaise, paymentMethodOf, isOwnerAccount, OWNER_ACCOUNT, dateKey } from "../../lib/money";
+import { peekCounter, commitCounter, nextKotNo, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
 import { auditInTx } from "../../lib/audit";
 import { getPool, withTransaction } from "../../lib/db";
 import { toSessionLine, lockSessionById, TABLE_TX, appendLinesToOpenSession, sessionTotals, assertFresh, assertFreshIfGiven, assertLive, releaseIfIdle } from "../../lib/tableSession";
 import { priceFromCatalog, Kind } from "../../lib/catalogPrices";
-import { MANAGE_ROLES, MAX_BILL_LINES, MAX_TILL_DISCOUNT_PCT } from "../../lib/config";
+import { MANAGE_ROLES, MAX_BILL_LINES, MAX_TILL_DISCOUNT_PCT, RESTAURANT_TZ } from "../../lib/config";
 import { refreshRollingSoon } from "../../lib/statsService";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { kitchenTicketRow } from "../../lib/ticketRow";
@@ -144,12 +144,11 @@ export const handler = dispatch({
     // Who first: a role with no till at all is refused before its body is
     // read, so it learns nothing about what a valid bill looks like.
     assertRole(event as any, ["cafe_billing", ...OPERATIONAL]);
-    // #76: Owner's account is a manager's or admin's settle of a TABLE bill only.
-    if (isOwnerAccount(body?.payment_method)) {
-      assertRole(event as any, MANAGE_ROLES);
-      throw new HttpError(422, "invalid-argument", "Owner's account is for table bills: settle the table");
-    }
+    // #76: only a manager or admin makes a bill free, and never at the cafe counter.
+    const owner = isOwnerAccount(body?.payment_method);
+    if (owner) assertRole(event as any, MANAGE_ROLES);
     const type = String(body?.type ?? "").toUpperCase();
+    if (owner && type === "CAFE") throw new HttpError(422, "invalid-argument", "Owner's account is not for cafe sales");
     if (type !== "FOOD" && type !== "ALCOHOL" && type !== "CAFE") {
       throw new HttpError(422, "invalid-argument", "type must be FOOD, ALCOHOL or CAFE");
     }
@@ -159,13 +158,15 @@ export const handler = dispatch({
     const rawItems = await priceFromCatalog(await getPool(), Array.isArray(body?.items) ? body.items : [], allowedKinds);
     const isAlc = type === "ALCOHOL";
     const computed = isAlc
-      ? computeAlcoholBill(rawItems, body?.discount)
+      ? computeAlcoholBill(rawItems, owner ? 0 : body?.discount)
       // Food and cafe carry GST only at a rate the cashier chose from the GST
       // slabs (README rule 2). The old free-form tax_percent stays ignored.
-      : computeFoodBill(rawItems, body?.discount, body?.gst_percent);
+      : computeFoodBill(rawItems, owner ? 0 : body?.discount, owner ? 0 : body?.gst_percent);
+    if (owner) Object.assign(computed, { tax: 0, roundOff: 0, grandTotal: 0 }); // items at full value, nothing charged
     assertDiscountAllowed(caller.role, computed.discount, computed.subtotal);
 
-    const paymentMethod = paymentMethodOf(body?.payment_method);
+    const paymentMethod = owner ? OWNER_ACCOUNT : paymentMethodOf(body?.payment_method);
+    const note = owner ? ownerNote(body?.note) : null;
     const customerName = String(body?.customer_name ?? "-").trim() || "-";
     const customerPhone = String(body?.customer_phone ?? "-").trim() || "-";
     const tableId = body?.table_id ? String(body.table_id) : null;
@@ -174,7 +175,7 @@ export const handler = dispatch({
 
     const billItems = !isAlc
       ? computed.items.map(foodBillLine)
-      : computed.items.map((l: any) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal, discount: l.discount, taxableValue: l.taxableValue, taxAmount: l.taxAmount }));
+      : computed.items.map((l: any) => ({ itemName: l.itemName, brand: l.brand, bottleSize: l.bottleSize, price: l.price, qty: l.qty, taxRate: l.taxRate, lineTotal: l.lineTotal, discount: l.discount, taxableValue: l.taxableValue, taxAmount: owner ? 0 : l.taxAmount }));
 
     // A bill POST the browser had to retry - counter wifi, a reloaded tab, a
     // second tap after the first response was lost - must not become a second
@@ -191,6 +192,7 @@ export const handler = dispatch({
     const createdAt = new Date();
 
     let billNo: string;
+    let ticket: any = null;
     try {
       billNo = await withTransaction(async (client) => {
         const stockSnaps = await readStockSnapshots(client, computed.items.map((l: any) => l.itemId));
@@ -200,7 +202,7 @@ export const handler = dispatch({
           billNo, type: type as "FOOD" | "ALCOHOL" | "CAFE", source: type === "CAFE" ? "cafe" : undefined,
           tableId, tableSessionId, customerName, customerPhone, subtotal: computed.subtotal, discount: computed.discount,
           tax: computed.tax, roundOff: computed.roundOff, grandTotal: computed.grandTotal, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
-          clientRef,
+          clientRef, note,
         });
         await insertBill(client, billId, row);
         const oversold = await applyStockWrites(client, stockSnaps, computed.items.map((l: any) => ({ itemId: l.itemId, delta: -l.qty })));
@@ -208,6 +210,19 @@ export const handler = dispatch({
           await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "stock.oversold", entityType: "catalog_item", entityId: o.itemId, details: { bill_no: billNo, had: o.had, sold: o.sold } });
         }
         await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "bill.create", entityType: type === "FOOD" ? "food_bill" : type === "CAFE" ? "cafe_bill" : "alcohol_bill", entityId: billId, details: { bill_no: billNo, grand_total: computed.grandTotal } });
+        if (owner) await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "owner_account.settle", entityType: "bill", entityId: billId, details: { bill_nos: [billNo], value: computed.subtotal, note } });
+        // A direct or cafe sale is cooked too: its KOT commits with the bill, so a
+        // retry never sends it twice. A table's dishes went when they were saved.
+        if (!isAlc && !tableSessionId) {
+          const day = dateKey(createdAt, RESTAURANT_TZ);
+          ticket = (await client.query(
+            `INSERT INTO kitchen_tickets (id, source, source_id, ref, customer_name, items, accepted_by_uid, accepted_by_username, date_key, kot_no)
+             VALUES ($1,'counter',$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+            ["kt_" + randomUUID(), billId, billNo, customerName === "-" ? "" : customerName,
+              JSON.stringify(computed.items.map((l: any) => ({ name: l.itemName, item_id: l.itemId, kind: "food", qty: l.qty, note: "", rate: l.price }))),
+              caller.uid, caller.username || null, day, await nextKotNo(client, day)],
+          )).rows[0];
+        }
         return billNo;
       }, BILL_TX);
     } catch (e: any) {
@@ -223,6 +238,7 @@ export const handler = dispatch({
     // Best-effort dashboard refresh — never let a stats failure roll back or
     // fail a bill that has already committed.
     refreshRollingSoon();
+    if (ticket) await broadcast("kitchen", { type: "ticket.created", ticket: kitchenTicketRow(ticket) }).catch((e) => console.error("broadcast failed (non-fatal)", e));
 
     return { id: billId, type, bill_no: billNo };
   },
@@ -579,7 +595,12 @@ export const handler = dispatch({
         details: { bill_no: bill.bill_no, grand_total: Number(bill.grand_total), type: bill.type, reason },
       });
 
+      // A cancelled direct or cafe sale still cooking: the kitchen stops.
+      const closed_ticket = (await client.query(
+        "UPDATE kitchen_tickets SET status='CANCELLED', updated_at=now() WHERE source='counter' AND source_id=$1 AND status IN ('QUEUED','PREPARING','READY') RETURNING id", [bill.id])).rows[0]?.id;
+
       return {
+        closed_ticket,
         bill_id: bill.id,
         bill_no: bill.bill_no,
         grand_total: Number(bill.grand_total),
@@ -590,7 +611,9 @@ export const handler = dispatch({
 
     // The day's takings just changed, so the dashboard has to be rebuilt.
     refreshRollingSoon();
-    return result;
+    const { closed_ticket, ...out } = result;
+    if (closed_ticket) await broadcast("kitchen", { type: "ticket.updated", ticket: { id: closed_ticket, status: "CANCELLED" } }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    return out;
   },
 });
 

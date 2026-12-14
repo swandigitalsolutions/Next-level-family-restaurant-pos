@@ -608,7 +608,7 @@ handshake. A client cannot subscribe to more.
 - **Tools.** `npm audit` production: 0 in backend, web and db. semgrep (7
   packs): no new result since section 12.
 - **#76 Owner's account.** Only a manager or admin can settle to it, on table
-  bills only; cashier and cafe get 403. Each settle is audited with its value
+  and direct-sale bills; cashier and cafe get 403. Each settle is audited with its value
   and note. A cancelled one stays in the owner's list.
 - **Migrations 021 and 022.** Additive, with rollbacks.
 

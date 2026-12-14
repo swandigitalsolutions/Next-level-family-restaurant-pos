@@ -289,11 +289,10 @@ test("ACT 2 — dine-in: QR order rings reception, kitchen rings on accept, more
     await call(cook.token, "kitchen", "setKitchenTicketStatus", { id: ticket.id, status: "PREPARING" });
     await call(cook.token, "kitchen", "setKitchenTicketStatus", { id: ticket.id, status: "READY" });
 
-    /* 5. Reception opens her table and puts the order on the bill. */
+    /* 5. Accept already put the order on her table's bill; reception opens it. */
     const opened = await call<{ session: { id: string } }>(reception.token, "billing", "openTable", {
       table_id: tableId, customer_name: "Priya", customer_phone: "9000000001",
     });
-    await call(reception.token, "qrOrdersAdmin", "pushQrOrderToBill", { ref: placed.public_ref });
 
     let session = await call<any>(reception.token, "queries", "getTableSession", { id: opened.session.id });
     assert.equal(session.grand_total, 310, "her food is on the table bill");

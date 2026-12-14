@@ -286,11 +286,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   );
   /* The food GST rate: only a GST slab counts. Anything else shows an error
      and blocks Settle, rather than silently billing at a different rate. */
-  /* #76: a manager or admin may settle a TABLE to the owner's account: items at
-     full value, nothing charged, so no discount and no GST. The server enforces it. */
-  const mayOwner = mode === "table" && !!sessionId && (role === "manager" || role === "admin");
-  const payMethod = method === "OWNER" && !mayOwner ? "Cash" : method;
-  const owner = payMethod === "OWNER";
+  /* #76: settled to the owner's account: items at full value, nothing charged,
+     so no discount and no GST. A manager or admin only; the server enforces it. */
+  const mayOwner = role === "manager" || role === "admin";
+  const owner = mayOwner && method === "OWNER";
   const showGst = !owner && (!isBar || lines.some((l) => l.item_kind !== "alcohol"));
   const gstValid = !showGst || (gst.trim() !== "" && GST_SLABS.includes(Number(gst)));
   const gstNum = showGst && gstValid ? Number(gst) : 0;
@@ -317,7 +316,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   /* T-05: cash handed over that does not cover the bill must be resolved
      before saving. Blank means "exact" (the field's own hint); Card and UPI
      are always exact, so only Cash is checked. */
-  const cashShort = payMethod === "Cash" && tenderedNum > 0 && toPaise(tenderedNum) < toPaise(grandTotal);
+  const cashShort = method === "Cash" && tenderedNum > 0 && toPaise(tenderedNum) < toPaise(grandTotal);
 
   /* Round the total up to the notes an Indian till actually sees, skipping any
      that are below the bill. Saves typing the common cases. */
@@ -530,10 +529,12 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     tables.reload();
   }
 
-  /** The "Save to table" button: push, then say so. */
+  // New food goes to the kitchen when the table is saved, so the button says so.
+  const toKitchen = mode === "table" && unsaved(lines, baseline.current).some((l) => l.item_kind !== "alcohol");
+  const saveLabel = toKitchen ? "Send to kitchen" : "Save to table";
   async function saveSession() {
     if (await pushSession()) {
-      flash("Saved to the table");
+      flash(toKitchen ? "Sent to the kitchen. Settle when the guests finish." : "Saved to the table");
       tables.reload();
     }
   }
@@ -554,7 +555,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       type: g.type,
       customer_name: customerName,
       customer_phone: customerPhone,
-      payment_method: payMethod,
+      payment_method: method,
       items: merged
         .filter((l) => (g.type === "ALCOHOL" ? l.item_kind === "alcohol" : l.item_kind !== "alcohol"))
         .map((l) => ({ item_name: l.item_name, qty: l.qty, price: l.price, line_total: lineTotal(l) })),
@@ -616,7 +617,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         callable<{ bills: Array<{ id: string; bill_no: string }> }>("billing", "settleTable", {
           session_id: id,
           version: loadedVersion.current,
-          payment_method: payMethod,
+          payment_method: method,
           discount: discountNum,
           gst_percent: gstNum,
           ...(owner ? { note: ownerNote.trim() } : {}),
@@ -659,7 +660,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           })),
           discount: discountNum,
           ...(isBar ? {} : { gst_percent: gstNum }),
-          payment_method: payMethod,
+          payment_method: method,
+          ...(owner ? { note: ownerNote.trim() } : {}),
           customer_name: customerName || "-",
           customer_phone: customerPhone || "-",
           // Stable across retries and reloads — see `pending` above.
@@ -673,8 +675,10 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         // `deduplicated` means this exact cart had already been billed and the
         // server returned the original rather than charging twice. Say so, so
         // nobody takes the money a second time.
-        flash(out.deduplicated ? `Already billed as ${out.bill_no} — not charged again` : `Bill ${out.bill_no} created`);
+        flash(out.deduplicated ? `Already billed as ${out.bill_no} — not charged again` : owner ? `Owner's account — ${out.bill_no}, not charged` : `Bill ${out.bill_no} created`);
         setLines([]);
+        setOwnerNote("");
+        if (owner) setMethod("Cash");
         setDiscount("0");
         setDiscountMode("amount");
         setTendered("");
@@ -804,11 +808,11 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             </Field>
           )}
           <Field label="Payment mode">
-            <Select value={payMethod} onChange={(e) => setMethod(e.target.value)}>
+            <Select value={method} onChange={(e) => setMethod(e.target.value)}>
               <option value="Cash">Cash</option>
               <option value="UPI">UPI</option>
               <option value="Card">Card</option>
-              {mayOwner && <option value="OWNER">Owner&apos;s account</option>}
+              {mayOwner && <option value="OWNER">Owner&apos;s account (free)</option>}
             </Select>
           </Field>
           {owner && (
@@ -854,6 +858,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           </dl>
   );
   const billBody = <>{billLines}{billAdjust}{billTotals}</>;
+  const saveButton = mode === "table" && (
+    <Button large={docked} onClick={saveSession} disabled={action.busy || needsTable || !dirty}>{saveLabel}</Button>
+  );
 
   return (
     <div className={`till${isBar ? " is-bar" : ""}`}>
@@ -880,9 +887,9 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           {mode === "table" && picked && (
             <p className="till-session-note">
               Table {picked.table_no} selected. It opens when you save items to it.{" "}
-              {lines.length > 0 && (
+              {!docked && !billOpen && lines.length > 0 && (
                 <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
-                  Save to table
+                  {saveLabel}
                 </button>
               )}
             </p>
@@ -890,12 +897,16 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           {mode === "table" && sessionId && (
             <p className="till-session-note">
               Table {activeTable?.table_no ?? session.data?.table_no} is open.{" "}
-              <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
-                Save to table
-              </button>
+              {!docked && !billOpen && (
+                <>
+                  <button type="button" className="till-link" onClick={saveSession} disabled={action.busy}>
+                    {saveLabel}
+                  </button>
+                  {" · "}
+                </>
+              )}
               {lines.length > 0 && (
                 <>
-                  {" · "}
                   <button type="button" className="till-link" onClick={openMove} disabled={action.busy}>
                     Move
                   </button>
@@ -905,7 +916,6 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
                   nothing is on it — anything with a line is a sale and settles. */}
               {lines.length === 0 && (sessionLines?.length ?? 0) === 0 && (
                 <>
-                  {" · "}
                   <button type="button" className="till-link" onClick={releaseTable} disabled={action.busy}>
                     Release table
                   </button>
@@ -1040,9 +1050,12 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           <footer className="till-cart-foot">
             {billAdjust}
             {billTotals}
-            <Button variant="primary" large block onClick={() => setSettleOpen(true)} disabled={!canSettle}>
-              Settle {money(grandTotal)}
-            </Button>
+            <div className="till-cart-actions">
+              {saveButton}
+              <Button variant="primary" large onClick={() => setSettleOpen(true)} disabled={!canSettle}>
+                Settle {money(grandTotal)}
+              </Button>
+            </div>
           </footer>
         </aside>
       ) : (
@@ -1054,6 +1067,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           footer={
             <>
               <Button onClick={() => setBillOpen(false)}>Keep adding</Button>
+              {saveButton}
               <Button variant="primary" onClick={() => setSettleOpen(true)} disabled={!canSettle}>
                 Settle {money(grandTotal)}
               </Button>
@@ -1074,7 +1088,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             <Button onClick={() => setLeaving(null)}>Cancel</Button>
             <Button variant="danger" onClick={() => { leaving?.(); setLeaving(null); }}>Discard</Button>
             <Button variant="primary" disabled={action.busy} onClick={async () => { if (await pushSession()) { leaving?.(); setLeaving(null); } }}>
-              Save to table
+              {saveLabel}
             </Button>
           </>
         }
@@ -1203,7 +1217,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             Doing this arithmetic in your head at a busy counter is where short
             change comes from. Card and UPI are always exact, so the fields
             would only be noise. */}
-        {payMethod === "Cash" && (
+        {method === "Cash" && (
           <div className="till-cash">
             <Field label="Cash received (₹)" hint="Leave blank if it is exact">
               <Input

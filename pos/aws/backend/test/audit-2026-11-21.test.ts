@@ -69,7 +69,7 @@ test("F-1: cancelling an accepted QR order takes its ticket off the kitchen scre
   const ticket = await acceptToKitchen(ref);
   assert.deepEqual(await openTickets(), [ticket]);
 
-  const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED" });
+  const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED", reason: "guest left" });
   assert.equal(c.status, 200, JSON.stringify(c.body));
 
   // #30 (R1-23): it stays on the kitchen screen, marked CANCELLED, so the cook stops; not as a live ticket.
@@ -88,7 +88,7 @@ test("F-1: cancelling an accepted QR order takes its ticket off the kitchen scre
 test("F-1: the kitchen cannot move a cancelled ticket on", async () => {
   const ref = await seedQrOrder();
   const ticket = await acceptToKitchen(ref);
-  await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED" });
+  await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED", reason: "guest left" });
   for (const to of ["PREPARING", "READY", "DONE"]) {
     const r = await as(kitchenHandler, "kitchen", "setKitchenTicketStatus", { id: ticket, status: to });
     assert.equal(r.status, 409, `${to}: ${JSON.stringify(r.body)}`);
@@ -108,7 +108,7 @@ test("F-1: a cooking or ready order can still be cancelled (the guest left)", as
     const ref = await seedQrOrder();
     const ticket = await acceptToKitchen(ref);
     await as(kitchenHandler, "kitchen", "setKitchenTicketStatus", { id: ticket, status: reached });
-    const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED" });
+    const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED", reason: "guest left" });
     assert.equal(c.status, 200, `${reached}: ${JSON.stringify(c.body)}`);
     assert.equal(await shownAs(ticket), "CANCELLED", "on the screen as Stop, not as live (#30)");
   }
@@ -116,26 +116,23 @@ test("F-1: a cooking or ready order can still be cancelled (the guest left)", as
 
 /* ── F-2 ──────────────────────────────────────────────────────────────── */
 
-test("F-2: an order the kitchen has handed over cannot be cancelled, and can still be billed", async () => {
+test("F-2: an order the kitchen has handed over cannot be cancelled, and stays billed", async () => {
   const ref = await seedQrOrder();
   const ticket = await acceptToKitchen(ref);
   await as(kitchenHandler, "kitchen", "setKitchenTicketStatus", { id: ticket, status: "DONE" });
 
-  const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED" });
+  const c = await as(qrAdmin, "billing", "setQrOrderStatus", { ref, status: "CANCELLED", reason: "guest left" });
   assert.equal(c.status, 409);
   assert.match(c.body.error.message, /handed this order over/);
 
-  const push = await as(qrAdmin, "billing", "pushQrOrderToBill", { ref });
-  assert.equal(push.status, 200, "the served food still reaches a bill: " + JSON.stringify(push.body));
-  // #73: putting a guest order on the bill is audited.
-  const a = (await (await getPool()).query("SELECT actor_role, details FROM audit_log WHERE action='qr_order.push' AND entity_id=$1", [ref])).rows;
-  assert.deepEqual(a, [{ actor_role: "billing", details: { order_no: "QR-000009", table_no: a[0]?.details.table_no, grand_total: 260 } }]);
+  const o = (await (await getPool()).query("SELECT pushed_to_bill, table_session_id FROM qr_orders WHERE public_ref=$1", [ref])).rows[0];
+  assert.ok(o.pushed_to_bill && o.table_session_id, "the served food is on the table's bill since accept");
 });
 
 test("F-2: a QR cancel is written to the audit log with who, what and how much", async () => {
   const ref = await seedQrOrder();
   await acceptToKitchen(ref);
-  await as(qrAdmin, "manager", "setQrOrderStatus", { ref, status: "CANCELLED" });
+  await as(qrAdmin, "manager", "setQrOrderStatus", { ref, status: "CANCELLED", reason: "guest left" });
   const pool = await getPool();
   const a = (await pool.query("SELECT actor_role, actor_username, entity_id, details FROM audit_log WHERE action='qr_order.cancel'")).rows;
   assert.equal(a.length, 1);

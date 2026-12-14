@@ -6,8 +6,7 @@
  * self-sufficient, including its own takings summary, since they have no
  * dashboard.
  *
- * Deliberately the lightest till in the system: no tables, no kitchen ticket,
- * and GST only as one rate the counter chooses (5% by default). A cafe sale
+ * Deliberately the lightest till in the system: no tables, and GST only as one rate the counter chooses (5% by default). A cafe sale
  * is often a single ₹20 chai and the flow should feel that cheap — tap the
  * item, tap settle, choose cash.
  */

@@ -80,17 +80,17 @@ export const handler = dispatch({
          VALUES ($1,$2,$3,$4,$5,$6,$7,'QUEUED',$8,$9,$10,$11,$11,$12,$13)`,
         [ticketId, source, id, ref, tableLabel, customerName, JSON.stringify(items), order.note ?? "", caller.uid, caller.username || null, now, dayKey, isWaiter ? order.waiter_username ?? null : null],
       );
-      /* A waiter order goes on the table's running bill with its KOT, in this
+      /* The order goes on the table's running bill with its KOT, in this
          transaction: both or neither (FEAT-W change 2). Each line is tagged
          with the order it came from, so a later cancel can take exactly these
-         lines back off. A guest order still waits for a manual push. */
+         lines back off. */
       let sessionId: string | null = null;
-      if (isWaiter) {
+      if (source === "qr" && !order.pushed_to_bill) {
         const tagged = (order.items || []).map((l: any) => ({ ...l, src: { kind: "qr", ref: id } }));
-        // The guest is a walk-in: the waiter's name is on the order (and the
-        // KOT), never on the bill a session prints (security L5).
+        // A waiter order's guest is a walk-in: the waiter's name is on the order
+        // (and the KOT), never on the bill a session prints (security L5).
         sessionId = (await appendLinesToOpenSession(client,
-          { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: "Walk-in", openedByUid: caller.uid },
+          { tableId: order.table_id, tableNo: order.table_no ?? "", customerName: (!isWaiter && order.customer_name) || "Walk-in", openedByUid: caller.uid },
           tagged)).sessionId;
         await client.query("UPDATE qr_orders SET pushed_to_bill=true, table_session_id=$2 WHERE public_ref=$1", [id, sessionId]);
       }
