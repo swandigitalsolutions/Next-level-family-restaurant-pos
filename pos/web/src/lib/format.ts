@@ -84,6 +84,8 @@ export function todayKey(now = new Date()): string {
 export function titleCase(s: string): string {
   return s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
+/** How a bill was settled, for history and reports (#76). */
+export const payLabel = (m: string) => (m === "OWNER" ? "Owner's account — not charged" : `Paid by ${titleCase(m)}`);
 
 const naturalCollator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 /** Table numbers in floor order: T1, T2 ... T10, not T1, T10, T2 (N4). The

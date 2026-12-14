@@ -31,7 +31,8 @@ export type IconName =
   | "moon"
   | "eye"
   | "eye-off"
-  | "more";
+  | "more"
+  | "wallet";
 
 /* Paths only — every shared attribute lives on the <svg> below. */
 const PATHS: Record<IconName, ReactElement> = {
@@ -98,6 +99,14 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M5 3.5 6.75 5l1.75-1.5L10.25 5 12 3.5 13.75 5l1.75-1.5L17.25 5 19 3.5v17L17.25 19l-1.75 1.5L13.75 19 12 20.5 10.25 19 8.5 20.5 6.75 19 5 20.5z" />
       <path d="M8.5 9h7M8.5 13h4" />
+    </>
+  ),
+  // #76: Owner's account — a wallet.
+  wallet: (
+    <>
+      <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" />
+      <path d="M4 7.5v10A2.5 2.5 0 0 0 6.5 20H20V8H6.5A2.5 2.5 0 0 1 4 5.5" />
+      <path d="M16 14h.01" />
     </>
   ),
   menu: (

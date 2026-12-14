@@ -485,3 +485,12 @@ test("V16 tableOrders: what is on the table, by KOT and status, for any waiter",
 
   assert.equal((await call("waiter", "tableOrders", cashier, { tableId: t5 })).status, 403); // waiters' screen only
 });
+
+// B12: a dish whose category was deleted is listed under one "Uncategorised" group (last),
+// not under the deleted category's old name.
+test("B12 getMenu puts items of a deleted category under Uncategorised", async () => {
+  await pool.query("UPDATE categories SET status = 'inactive' WHERE name = 'Beer'");
+  const r = await call("waiter", "getMenu", w1);
+  assert.deepEqual(r.body.categories.map((c: any) => [c.category, c.items.map((i: any) => i.name)]),
+    [["Starters", ["Chicken Tikka", "Veg Roll"]], ["Uncategorised", ["Kingfisher Premium"]]]);
+});

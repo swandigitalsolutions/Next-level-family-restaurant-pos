@@ -48,6 +48,14 @@ describe("receipt", () => {
     expect(screen.getByText("Thank you, visit again!")).toBeInTheDocument();
   });
 
+  test("#76 an Owner's account bill prints its value but says it is not charged", () => {
+    render(<Receipt data={{ ...bill, subtotal: 240, discount: 0, tax: 0, grand_total: 0, payment_method: "OWNER" }} />);
+    expect(screen.getAllByText("OWNER'S ACCOUNT — NOT CHARGED")).toHaveLength(2); // the heading and the box
+    expect(screen.queryByText("TAX INVOICE")).toBeNull(); // a ₹0 bill is not a tax invoice
+    expect(screen.getAllByText("240.00").length).toBeGreaterThan(0); // the value is on the bill
+    expect(screen.queryByText("Paid by")).toBeNull();
+  });
+
   test("a counter bill has no table line, and a whole-rupee bill no round-off line", () => {
     render(<Receipt data={bill} />);
     expect(screen.queryByText(/^Table:/)).toBeNull();

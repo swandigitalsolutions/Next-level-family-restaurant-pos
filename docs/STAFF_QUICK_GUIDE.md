@@ -14,7 +14,7 @@ One page per job. Find your role and read only that page.
 
 You sign in as `billing`. Open **Food billing**. (The bar menu is empty; bar items aren't used.)
 
-New QR and waiter orders ring on your screen. If you hear nothing, check **Order sounds** at the top isn't muted.
+Every new QR and waiter order rings on your screen first. Accept it quickly: if it waits 5 minutes, the manager is alerted too. The alarm is called **Table orders** (from a waiter or a guest's QR scan). If you hear nothing, open **Order sounds** at the top and check **Table orders** isn't muted.
 
 **A quick counter sale (no table)**
 1. Search or tap items to add them. Use **+ / −** to change the quantity.
@@ -29,7 +29,8 @@ New QR and waiter orders ring on your screen. If you hear nothing, check **Order
 **A table**
 1. Choose the table. It becomes busy.
 2. Add the items, then press **Save to table**. The dishes go to the **kitchen**, and a KOT prints there.
-3. Add more later the same way and press **Save to table** again.
+3. Add more later the same way and press **Save to table** again. On the open table, each round's items are tagged with their order number.
+   - On the settled bill, the same dish from several rounds prints as **one line** (for example 2 × ₹200).
    - **Taking an item off:** an item already sent to the kitchen but not served can come off only with a **reason**. The reason is recorded in the audit log. Once the kitchen has marked it **Done**, it is served, and **a served item can't be removed from the bill**, not even by a manager.
 4. When the guests ask for the bill, press **View bill**, check it, then press **Save & print**.
 5. **Opened the wrong table** and nothing is on it yet? Press **Release table**. If you forget, an empty table frees itself after 10 minutes. Tap it to open it again; anything you had added on the till is kept.
@@ -127,6 +128,12 @@ Reprints and cancellations: ask a manager.
 
 You sign in as `manager`. You can do everything a cashier does, plus the following.
 
+**Owner's account (no charge)**
+- For food the owner gives away (family, guests of the owner), settle the **table** bill with **Payment mode → Owner's account**. Add an optional note saying who it was for.
+- **Payable is ₹0**, with no discount and no GST, and the printed bill says **OWNER'S ACCOUNT — NOT CHARGED**.
+- It's left out of sales, GST and payment totals. The owner sees every such bill, and it's recorded in the audit log.
+- Only a manager or admin, and only on a table bill. Cashiers and the cafe counter don't have this option.
+
 **Discounts above 20%**
 - Cashiers are limited to 20%. For a bigger discount, sign in on the till with your own account and give it yourself.
 
@@ -147,7 +154,7 @@ You sign in as `manager`. You can do everything a cashier does, plus the followi
 - A table with past bills can't be deleted. It is archived instead, and its history stays.
 
 **Reports**
-- **Dashboard:** today's sales, bills, average bill, payment mix, busiest hours, top items and the last 7 days.
+- **Dashboard:** today only: sales, bills, average bill, discounts, cancelled bills, sales by hour, Food and Cafe split, how they paid and tables by sales.
 - **Reports → Day-end (Z):** print at closing and check the cash against it.
 - **Reports → GST report:** GST totals for up to 92 days at a time.
 - **Bill history → Export CSV:** sales for any period, for the accountant.
@@ -155,6 +162,8 @@ You sign in as `manager`. You can do everything a cashier does, plus the followi
 
 **Kitchen screen and waiter support**
 - You can open the **Kitchen** screen and the **QR orders** board.
+- **Escalation:** QR and waiter orders go to the billing counter first. You're alerted (with a sound) only when one has waited **5 minutes** without being accepted. It then shows on your **QR orders** board, so accept or reject it there.
+- The kitchen board doesn't ring for you.
 
 **Not your role:** adding staff and reading the audit log are admin-only.
 
@@ -164,9 +173,11 @@ You sign in as `manager`. You can do everything a cashier does, plus the followi
 
 You sign in as `owner`. **You can see everything, but you can't change anything**, so nothing you tap can alter a bill.
 
-- **Dashboard:** today's sales, bills, payment mix, top items and the last 7 days.
+- **Owner's account:** a badge shows when a manager has settled new bills to your account. The **Owner's account** tab lists them by month (pick the month): bill number, items, value, date, who settled it and their note. Opening it clears the badge. A cancelled one stays in the list marked **Cancelled**, with who cancelled it and the reason, and isn't counted in the totals.
+- **Dashboard:** choose **Today**, **7 days**, **30 days** or **This month** at the top. You see sales, bills, average bill, discounts, cancelled bills, sales by hour, Food and Cafe split, how they paid, tables by sales, a **Last 30 days** trend, the **Top 10 items** and **Slow movers** (not on Today). **Tables by sales** includes a **Counter (direct sale)** row for sales with no table. There is also an **Owner's account** tile (value given, not charged). Only the owner gets the range tabs; managers and admins see today only.
+- **No order sounds.** Your screens never ring.
 - **Bill history:** any bill. Search by number, name or phone.
-- **Reports:** the Day-end (Z) report, the GST report and **Month**: any month's totals, GST, daily sales, top items and every bill, with **Download PDF**. Each closed month is saved as a PDF automatically and listed under **Saved month reports** by name (for example "November 2026"), each with its own **Download PDF** button. Saved reports are never deleted. Report dates read like "15 Nov 2026".
+- **Reports:** the Day-end (Z) report, the GST report and **Month**: any month's totals, GST, daily sales, top items and every bill, with **Download PDF**. The month view and its PDF also show **cancelled bills** (how many, their value, not in sales) and list the **Owner's account** bills separately, as not charged and not in sales. Each closed month is saved as a PDF automatically and listed under **Saved month reports** by name (for example "November 2026"), each with its own **Download PDF** button. Saved reports are never deleted. Report dates read like "15 Nov 2026".
 - **A closed month's bills can't be cancelled.** Once its PDF is saved, **Bill history** shows "Month closed — this bill can't be cancelled." on its bills instead of the cancel button.
 - **Staff:** who works here and their roles (view only).
 - **Audit log:** who did what and when, including cancelled bills with the reasons given, items taken off a table with the reason, and every KOT reprint.

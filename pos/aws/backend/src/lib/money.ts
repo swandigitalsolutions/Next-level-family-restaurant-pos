@@ -48,6 +48,10 @@ export function paymentMethodOf(raw: unknown): PaymentMethod {
   return found;
 }
 
+/** #76: the no-charge "Owner's account" settle mode, kept apart from the tills' methods. */
+export const OWNER_ACCOUNT = "OWNER";
+export const isOwnerAccount = (raw: unknown) => typeof raw === "string" && raw.trim().toUpperCase() === OWNER_ACCOUNT;
+
 export function round2(x: number): number {
   return Math.round((Number(x) || 0) * 100) / 100;
 }
@@ -386,6 +390,17 @@ const sumLineTotal = (rows: SessionLine[]) =>
 /** Tax before any discount, per line: an upper bound, used only for the size check. */
 const sumLineTax = (rows: SessionLine[]) =>
   rows.reduce((s, r) => s + lineTaxPaise(toPaise(r.lineTotal), Number(r.taxRate || 0)), 0) / 100;
+
+/** One bill line per item and price: a table's separate rounds of a dish print as one (2 x 200.00). */
+export function mergeLines(lines: SessionLine[]): SessionLine[] {
+  const out = new Map<string, SessionLine>();
+  for (const l of lines) {
+    const k = JSON.stringify([l.itemKind, l.itemId, l.itemName, l.brand, l.bottleSize, l.price, l.taxRate]);
+    const m = out.get(k);
+    out.set(k, m ? { ...m, qty: m.qty + l.qty, lineTotal: round2(m.lineTotal + l.lineTotal) } : { ...l });
+  }
+  return [...out.values()];
+}
 
 /**
  * backend/app.py settle_table_session: split into food/alcohol bills, spread the

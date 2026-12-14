@@ -55,7 +55,9 @@ test("today's KPIs, compared, and every chart from the same sums as the reports"
   assert.deepEqual(r.top_items.map((i) => i.name), ["Biryani", "Thali", "Coffee"]);
   assert.deepEqual(r.slow_items[0], { name: "Lassi", qty: 0 });
   assert.equal(r.slow_items.filter((i) => i.name === "Lassi").length, 1);
-  assert.deepEqual(r.tables, [{ table_no: "4", bills: 1, net: 100 }]);
+  // B14: the counter (and cafe, website) sit beside the tables, so the panel adds up to net sales.
+  assert.deepEqual(r.tables, [{ table_no: null, source: "counter", bills: 1, net: 250 }, { table_no: null, source: "cafe", bills: 1, net: 50 }, { table_no: "4", source: null, bills: 1, net: 100 }]);
+  assert.equal(r.tables.reduce((s, t) => s + t.net, 0), r.kpis.now.net);
   assert.equal(r.trend.length, 30);
   assert.deepEqual(r.trend.at(-1), { date: DAY, net: 400 });
   assert.deepEqual(r.trend.at(-2), { date: "2026-12-09", net: 80 });

@@ -1,5 +1,6 @@
 /** #80: the owner dashboard (owner: every range; admin/manager: today) and billing's till summary. */
 import { describe, test, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderScreen, makeCallable, sessionUser } from "../test/render";
@@ -24,7 +25,7 @@ const dash = {
   by_hour: [{ hour: 13, net: 50000 }, { hour: 20, net: 73456 }],
   by_type: [{ key: "FOOD", bills: 30, net: 100000 }, { key: "ALCOHOL", bills: 4, net: 20000 }, { key: "CAFE", bills: 6, net: 3456 }],
   by_payment: [{ key: "UPI", bills: 25, net: 80000 }, { key: "Cash", bills: 15, net: 43456 }],
-  tables: [{ table_no: "4", bills: 6, net: 9000 }],
+  tables: [{ table_no: null, source: "counter", bills: 3, net: 1500 }, { table_no: null, source: "cafe", bills: 2, net: 300 }, { table_no: "4", source: null, bills: 6, net: 9000 }],
   trend,
   top_items: [{ name: "Chicken Biryani", qty: 24, amount: 7200 }],
   slow_items: [{ name: "Lassi", qty: 0 }],
@@ -42,6 +43,14 @@ describe("owner dashboard", () => {
     expect(within(net).getByText(/\+25% vs yesterday/)).toBeInTheDocument(); // 123456 / 98765
     expect(within(net).getByText(/0% vs last Thu/)).toBeInTheDocument(); // 10 Dec 2026 is a Thursday
     expect(screen.getByText("Cancelled bills")).toBeInTheDocument();
+  });
+
+  test("#76 the owner's account is its own tile, outside net sales", async () => {
+    callable.fn = makeCallable({ "reports.ownerDashboard": { ...dash, owner_account: { bills: 2, value: 960 } } });
+    renderScreen(<DashboardScreen />);
+    const tile = (await screen.findByText("Owner's account")).closest("div") as HTMLElement;
+    expect(within(tile).getByText("₹960")).toBeInTheDocument();
+    expect(within(tile).getByText(/2 bills · not charged/)).toBeInTheDocument();
   });
 
   test("the owner picks a range; the server is asked for exactly that range", async () => {
@@ -193,4 +202,22 @@ describe("billing's till summary (the pre-#80 view)", () => {
     expect(await screen.findByText(/nothing sold yet today/i)).toBeInTheDocument();
     expect(screen.getByText(/no payments yet today/i)).toBeInTheDocument();
   });
+});
+
+// B14: the panel names the counter (and cafe/website) so its rows add up to net sales.
+test("B14 Tables by sales has rows for the counter and the cafe beside the tables", async () => {
+  who.role = "owner";
+  callable.fn = makeCallable({ "reports.ownerDashboard": dash });
+  renderScreen(<DashboardScreen />);
+  const panel = (await screen.findByRole("heading", { name: "Tables by sales" })).closest("section") as HTMLElement;
+  for (const label of ["Counter (direct sale)", "Cafe", "Table 4"]) expect(within(panel).getByText(label)).toBeInTheDocument();
+});
+
+// B15: on a 360-390px phone the four range tabs share the row evenly, labels centred, a tighter gap.
+test("B15 the range tabs fit a phone: equal columns, centred labels, 4px gap", () => {
+  const css = readFileSync("src/screens/Dashboard.css", "utf8");
+  const phone = css.match(/@media \(max-width: 479px\) \{([\s\S]*?)\}\s*\}/)?.[1] ?? "";
+  expect(phone).toMatch(/\.dash-head \.ui-seg \{[^}]*gap:\s*4px/);
+  expect(phone).toMatch(/\.dash-head \.ui-seg button \{[^}]*justify-content:\s*center/);
+  expect(phone).toMatch(/\.dash-head \.ui-seg button \{[^}]*min-width:\s*0/);
 });

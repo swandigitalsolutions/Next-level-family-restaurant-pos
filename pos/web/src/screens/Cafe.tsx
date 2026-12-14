@@ -16,6 +16,7 @@ import { useQuery, useAction } from "../lib/useQuery";
 import { callable } from "../lib/api";
 import { usePendingSale } from "../lib/usePendingSale";
 import { PendingSaleBanner } from "../components/PendingSaleBanner";
+import { menuChips, inChip } from "../lib/menuChips";
 import { MenuFilter } from "../components/MenuFilter";
 import { invoiceDate, money, todayKey, plural } from "../lib/format";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Select, Sheet, Spinner, Toast } from "../components/ui";
@@ -82,10 +83,10 @@ export function CafeScreen() {
     const all = items.data ?? [];
     const q = search.trim().toLowerCase();
     return all.filter((it) => {
-      if (categoryId !== "all" && it.category_id !== categoryId) return false;
+      if (!inChip(it, categoryId, categories.data ?? [])) return false;
       return !q || it.name.toLowerCase().includes(q);
     });
-  }, [items.data, search, categoryId]);
+  }, [items.data, search, categoryId, categories.data]);
 
   const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
   const discountNum = Math.max(0, Number(discount) || 0);
@@ -330,7 +331,7 @@ export function CafeScreen() {
           label="Search the cafe menu"
           value={categoryId}
           onChange={setCategoryId}
-          categories={[{ value: "all" as const, label: "All" }, ...(categories.data ?? []).map((c) => ({ value: c.id, label: c.name }))]}
+          categories={menuChips(categories.data ?? [], items.data ?? [])}
         />
 
         {items.error && <ErrorNote message={items.error} onRetry={items.reload} />}

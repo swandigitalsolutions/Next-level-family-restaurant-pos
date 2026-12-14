@@ -179,3 +179,5 @@
     print-color-adjust: exact;
   }
 }
+/* #76: printed on an Owner's account bill in place of "Paid by". */
+.receipt-nc { margin-top: 6px; padding: 4px 0; border: 1px dashed currentColor; text-align: center; font-weight: 700; letter-spacing: .04em; }

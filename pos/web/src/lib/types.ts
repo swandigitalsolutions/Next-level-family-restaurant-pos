@@ -83,6 +83,7 @@ export interface TableSession {
   version?: number;
   /** #71: per item id, how many the kitchen has served - locked on the bill. */
   served?: Record<string, number>;
+  order_nos?: Record<string, string>; // order ref -> its number, to label a table's rounds
 }
 
 export interface BillLine {
@@ -369,6 +370,23 @@ export interface MonthReport {
   bills: Array<{ bill_no: string; created_at: string; grand_total: number; payment_method: string | null; source: string; table_no: string | null }>;
   /** #70-b: more bills than the server's cap; `bills` is the first part. */
   bills_capped?: boolean;
+  /** #76: bills settled to the owner's account — not in sales; their value. */
+  cancelled?: { bills: number; value: number }; // B17
+  owner_account?: { bills: number; value: number };
+  owner_bills?: OwnerAccountBill[];
+}
+
+/** #76: one bill settled to the owner's account (reports.ownerAccount). */
+export interface OwnerAccountBill {
+  id: string;
+  bill_no: string;
+  date: string;
+  created_at: string;
+  items: Array<{ itemName: string; qty: number; lineTotal: number }>;
+  value: number;
+  settled_by: string;
+  note: string | null;
+  cancelled: { reason: string; by: string; at: string } | null; // L1: still listed, not counted
 }
 
 /** reports.monthlyArchives (owner): the closed months saved as PDFs, and the database size. */
@@ -386,10 +404,12 @@ export interface OwnerDash {
   from: string;
   to: string;
   kpis: { now: DashKpis; prev: DashKpis; week_ago: DashKpis | null };
+  /** #76: not charged, not in sales. */
+  owner_account?: { bills: number; value: number };
   by_hour: Array<{ hour: number; net: number }>;
   by_type: Array<{ key: string; bills: number; net: number }>;
   by_payment: Array<{ key: string; bills: number; net: number }>;
-  tables: Array<{ table_no: string; bills: number; net: number }>;
+  tables: Array<{ table_no: string | null; source?: string | null; bills: number; net: number }>; // B14: no table = counter/cafe/website
   /** Owner only: the server leaves these out for admin and manager. */
   trend?: Array<{ date: string; net: number }>;
   top_items?: Array<{ name: string; qty: number; amount: number }>;

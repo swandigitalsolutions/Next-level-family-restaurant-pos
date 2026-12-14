@@ -11,6 +11,48 @@ import { dateKey, toPaise, taxAfterDiscount } from "./money";
 export type Pool = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }> };
 
 export const NOT_VOIDED = "NOT EXISTS (SELECT 1 FROM bill_voids v WHERE v.bill_id = b.id)";
+/** #76: a sale — not cancelled and not on the owner's account. Items made still count (NOT_VOIDED). */
+export const IS_SALE = `${NOT_VOIDED} AND b.payment_method <> 'OWNER'`;
+
+/** B17: bills cancelled over from..to - how many and their value. The dashboard uses the same sums. */
+export async function cancelledFor(pool: Pool, from: string, to: string) {
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n, coalesce(sum(round(v.grand_total * 100)), 0)::bigint AS p
+       FROM bill_voids v JOIN bills b ON b.id = v.bill_id WHERE b.date_key BETWEEN $1 AND $2`, [from, to]);
+  return { bills: rows[0].n as number, value: rupees(rows[0].p) };
+}
+
+/** #76: Owner's account bills over from..to: how many and the value given (their items at full price). */
+export async function ownerAccountFor(pool: Pool, from: string, to: string) {
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n, coalesce(sum(round(b.subtotal * 100)), 0)::bigint AS p
+       FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND b.payment_method = 'OWNER' AND ${NOT_VOIDED}`, [from, to]);
+  return { bills: rows[0].n as number, value: rupees(rows[0].p) };
+}
+
+/** #76: the Owner's account bills themselves, newest first: who settled each (their name), and
+ *  a cancelled one stays listed with the reason and who cancelled it (L1). `newest` is the latest
+ *  listed bill's exact time, for the owner's "seen" mark (I1). */
+export async function ownerAccountBills(pool: Pool, from: string, to: string) {
+  const { rows } = await pool.query(
+    `SELECT b.id, b.bill_no, b.date_key, b.created_at, b.created_at::text AS at, b.items, b.note, round(b.subtotal * 100)::bigint AS p,
+            coalesce(nullif(u.full_name, ''), u.username, '-') AS settled_by,
+            v.reason, v.voided_at, coalesce(nullif(vu.full_name, ''), v.voided_by_username) AS voided_by
+       FROM bills b LEFT JOIN users u ON u.uid = b.created_by_uid
+       LEFT JOIN bill_voids v ON v.bill_id = b.id LEFT JOIN users vu ON vu.uid = v.voided_by_uid
+      WHERE b.date_key BETWEEN $1 AND $2 AND b.payment_method = 'OWNER'
+      ORDER BY b.created_at DESC LIMIT 1000`, [from, to]);
+  return {
+    newest: (rows[0]?.at as string | undefined) ?? null,
+    bills: rows.map((r) => ({
+      id: r.id as string, bill_no: r.bill_no as string, date: r.date_key as string, created_at: new Date(r.created_at).toISOString(),
+      items: (r.items ?? []).map((i: any) => ({ itemName: i.itemName, qty: Number(i.qty), lineTotal: Number(i.lineTotal) })),
+      value: rupees(r.p), settled_by: r.settled_by as string, note: (r.note as string | null) ?? null,
+      cancelled: r.voided_at ? { reason: r.reason as string, by: (r.voided_by as string | null) ?? "-", at: new Date(r.voided_at).toISOString() } : null,
+    })),
+  };
+}
+
 export const rupees = (p: unknown) => Number(p) / 100;
 
 /** A bill's lines as taxed: what the bill stored per line (GST food/cafe and
@@ -28,7 +70,7 @@ function taxedLines(bill: { type?: string; discount: unknown; items: any[] }) {
  * SGST (CGST takes each bill's odd paisa, as its receipt does), the bar as one
  * tax figure. Cancelled bills are left out. */
 export async function gstFor(pool: Pool, from: string, to: string) {
-  const bills = (await pool.query(`SELECT b.type, b.discount, b.items FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${NOT_VOIDED}`, [from, to])).rows;
+  const bills = (await pool.query(`SELECT b.type, b.discount, b.items FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${IS_SALE}`, [from, to])).rows;
   const acc = new Map<string, { group: string; rate: number; taxableP: number; cgstP: number; taxP: number }>();
   for (const bill of bills) {
     const group = bill.type === "ALCOHOL" ? "ALCOHOL" : "FOOD_CAFE";
@@ -60,7 +102,7 @@ export async function salesFor(pool: Pool, from: string, to: string) {
             sum(round(b.subtotal * 100))::bigint AS gross, sum(round(b.discount * 100))::bigint AS discount,
             sum(round(b.tax * 100))::bigint AS tax, sum(round(b.round_off * 100))::bigint AS round_off,
             sum(round(b.grand_total * 100))::bigint AS net
-       FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${NOT_VOIDED}
+       FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${IS_SALE}
       GROUP BY GROUPING SETS ((), (b.type), (b.payment_method))`,
     [from, to],
   );
@@ -93,8 +135,8 @@ export const BILLS_CAP = 10_000;
 
 export async function monthReport(pool: Pool, month: string, cap = BILLS_CAP) {
   const { from, to } = monthDays(month);
-  const range = `b.date_key BETWEEN $1 AND $2 AND ${NOT_VOIDED}`;
-  const [sales, gst, days, items, bills] = await Promise.all([
+  const range = `b.date_key BETWEEN $1 AND $2 AND ${IS_SALE}`;
+  const [sales, gst, days, items, bills, owner, cancelled] = await Promise.all([
     salesFor(pool, from, to),
     gstFor(pool, from, to),
     pool.query(
@@ -102,12 +144,15 @@ export async function monthReport(pool: Pool, month: string, cap = BILLS_CAP) {
          FROM bills b WHERE ${range} GROUP BY b.date_key ORDER BY b.date_key`, [from, to]),
     pool.query(
       `SELECT i->>'itemName' AS name, sum((i->>'qty')::numeric) AS qty, sum(round((i->>'lineTotal')::numeric * 100))::bigint AS amount
-         FROM bills b, jsonb_array_elements(b.items) i WHERE ${range}
-        GROUP BY 1 ORDER BY amount DESC, name LIMIT 20`, [from, to]),
+         FROM bills b, jsonb_array_elements(b.items) i WHERE b.date_key BETWEEN $1 AND $2 AND ${NOT_VOIDED}
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT 20`, [from, to]), // items made, Owner's account included
     pool.query(
       `SELECT b.bill_no, b.created_at, b.grand_total, b.payment_method, b.source, t.table_no
          FROM bills b LEFT JOIN restaurant_tables t ON t.id = b.table_id WHERE ${range} ORDER BY b.created_at LIMIT ${cap + 1}`, [from, to]),
+    ownerAccountFor(pool, from, to),
+    cancelledFor(pool, from, to),
   ]);
+  const ownerBills = (await ownerAccountBills(pool, from, to)).bills;
   return {
     month,
     totals: { ...sales.totals, cgst: gst.totals.cgst, sgst: gst.totals.sgst },
@@ -115,6 +160,9 @@ export async function monthReport(pool: Pool, month: string, cap = BILLS_CAP) {
     gst: gst.rows,
     by_day: days.rows.map((d) => ({ date: d.date_key, bills: d.bills, net: rupees(d.net), tax: rupees(d.tax) })),
     top_items: items.rows.map((r) => ({ name: r.name, qty: Number(r.qty), amount: rupees(r.amount) })),
+    owner_account: owner,
+    cancelled,
+    owner_bills: ownerBills,
     bills_capped: bills.rows.length > cap,
     bills: bills.rows.slice(0, cap).map((b) => ({
       bill_no: b.bill_no, created_at: new Date(b.created_at).toISOString(), grand_total: Number(b.grand_total),
@@ -124,6 +172,9 @@ export async function monthReport(pool: Pool, month: string, cap = BILLS_CAP) {
 }
 
 const rs = (n: number) => `Rs ${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** A "N bills, Rs X" line of the month PDF (#76 owner's account, B17 cancelled). */
+export const billsTotal = (o: { bills: number; value: number }) => `${o.bills} bill${o.bills === 1 ? "" : "s"}, ${rs(o.value)}`;
 
 /** The month report as an A4 PDF (the built-in Helvetica has no ₹, so "Rs"). */
 export function monthPdf(r: Awaited<ReturnType<typeof monthReport>>, now = new Date()): Promise<Buffer> {
@@ -151,12 +202,16 @@ export function monthPdf(r: Awaited<ReturnType<typeof monthReport>>, now = new D
     ["Bills", String(t.bills)], ["Gross sales", rs(t.gross)], ["Discounts", rs(t.discount)], ["Tax", rs(t.tax)],
     ["CGST", rs(t.cgst)], ["SGST", rs(t.sgst)], ["Round off", rs(t.round_off)], ["Net sales", rs(t.net)],
     ...r.by_payment.map((p) => [`Paid by ${p.key} (${p.bills})`, rs(p.net)]),
+    ["Owner's account, not charged (not in sales)", billsTotal(r.owner_account)],
+    ["Cancelled bills (not in sales)", billsTotal(r.cancelled)],
   ]);
   const na = (n: number | null) => (n === null ? "-" : rs(n));
   table("GST by rate", ["Bills", "Rate", "Taxable", "CGST", "SGST", "Tax"],
     r.gst.map((g) => [g.group === "ALCOHOL" ? "Bar" : "Food & cafe", `${g.rate}%`, rs(g.taxable), na(g.cgst), na(g.sgst), rs(g.tax)]));
   table("Day by day", ["Day", "Bills", "Tax", "Net sales"], r.by_day.map((d) => [d.date, String(d.bills), rs(d.tax), rs(d.net)]));
   table("Top items", ["Item", "Qty", "Amount"], r.top_items.map((i) => [i.name, String(i.qty), rs(i.amount)]));
+  if (r.owner_bills.length) table("Owner's account (not charged)", ["Day", "Bill", "Value", "Settled by"],
+    r.owner_bills.map((b) => [b.date, b.bill_no, b.cancelled ? `Cancelled (${rs(b.value)})` : rs(b.value), b.settled_by]));
   if (r.bills_capped) doc.moveDown().font("Helvetica-Bold").fontSize(10).text(`All bills: the first ${r.bills.length.toLocaleString("en-IN")} only.`, 40);
   table("All bills", ["Bill", "Time", "Where", "Paid by", "Amount"], r.bills.map((b) => [
     b.bill_no,

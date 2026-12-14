@@ -1,5 +1,7 @@
 import "./_env";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, beforeEach, afterEach } from "node:test";
 import { getPool } from "../src/lib/db";
 import { resetDb, seedCategory, seedItem, seedTable, seedUser, fakeEvent } from "./_helpers";
@@ -73,13 +75,39 @@ test("the sweep escalates an order once, when its 5 minutes are up, and never an
   await age(late, 5.2); await age(accepted, 5.2); await age(fresh, 1);
   await pool.query("UPDATE qr_orders SET status = 'ACCEPTED' WHERE public_ref = $1", [accepted]);
   captured = [];
-  const t0 = new Date(Date.now() - 30_000), t1 = new Date();
-  await escalateDue(pool, t0, t1);
+  await escalateDue(pool);
   const sent = captured.filter((c) => c.channel === "escalation");
   assert.deepEqual(sent.map((c) => [c.payload.type, c.payload.ref]), [["qr_order.escalated", late]]);
   captured = [];
-  await escalateDue(pool, t1, new Date(t1.getTime() + 30_000)); // the next sweep: already escalated
+  await escalateDue(pool); // the next sweep: already escalated
   assert.equal(captured.length, 0);
+});
+
+// Self-healing: the sweep keeps no window in memory, so an order that came due
+// while the server was down (or a sweep failed) is still escalated, once.
+test("an order that came due while the server was down is escalated on the next sweep, once", async () => {
+  const pool = await getPool();
+  const missed = await placeOrder();
+  await age(missed, 40);
+  captured = [];
+  await Promise.all([escalateDue(pool), escalateDue(pool)]); // two servers sweeping at once
+  assert.deepEqual(captured.filter((c) => c.channel === "escalation").map((c) => c.payload.ref), [missed]);
+  assert.ok((await pool.query("SELECT escalated_at FROM qr_orders WHERE public_ref = $1", [missed])).rows[0].escalated_at);
+});
+
+// An update must not ring for orders left NEW before it: the old server already called the manager for them.
+test("migration 022: orders already overdue at the update do not alert in a burst; a later one still does", async () => {
+  const pool = await getPool();
+  const [old, recent] = [await placeOrder(), await placeOrder()];
+  await age(old, 24 * 60); await age(recent, 1);
+  await pool.query("ALTER TABLE qr_orders DROP COLUMN escalated_at"); // as before the update
+  await pool.query(readFileSync(join(__dirname, "../../db/migrations/022_qr_escalated_at.sql"), "utf8"));
+  captured = [];
+  await escalateDue(pool);
+  assert.equal(captured.length, 0);
+  await age(recent, 5.2);
+  await escalateDue(pool);
+  assert.deepEqual(captured.map((c) => c.payload.ref), [recent]);
 });
 
 test("hub: the manager hears status changes (to quiet the alarm) but never a fresh order", () => {

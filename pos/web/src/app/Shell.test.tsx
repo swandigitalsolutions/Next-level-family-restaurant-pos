@@ -11,6 +11,14 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { sessionUser } from "../test/render";
 import type { Role } from "../lib/types";
 
+const unread = vi.hoisted(() => ({ n: 0, calls: 0 }));
+vi.mock("../lib/api", async () => ({
+  ...(await vi.importActual<typeof import("../lib/api")>("../lib/api")),
+  callable: async (m: string, a: string) => {
+    if (m === "reports" && a === "ownerAccountUnread") { unread.calls += 1; return { unread: unread.n }; }
+    throw new Error(`unexpected call ${m}.${a}`);
+  },
+}));
 const who = vi.hoisted(() => ({ role: "waiter" as string, channels: [] as string[], alarms: undefined as string[] | undefined, signOut: vi.fn() }));
 vi.mock("../lib/session", async () => {
   const actual = await vi.importActual<typeof import("../lib/session")>("../lib/session");
@@ -96,4 +104,14 @@ test.each([
   expect(who.signOut).toHaveBeenCalledTimes(1);
   expect(hasDraft(id)).toBe(kept);
   localStorage.clear();
+});
+
+// #76: the owner is told about bills settled to their account: a badge on "Owner's account".
+test("#76 the owner's badge counts unread Owner's account bills; nobody else asks", async () => {
+  unread.n = 2; unread.calls = 0;
+  renderAt("owner", "/dashboard");
+  const links = await screen.findAllByRole("link", { name: /Owner.s account\W*2\s*unread/ });
+  expect(links.length).toBeGreaterThan(0);
+  renderAt("manager", "/dashboard");
+  expect(unread.calls).toBe(1); // the manager's shell never asked
 });

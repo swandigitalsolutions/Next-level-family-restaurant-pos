@@ -465,3 +465,16 @@ test("#10: a waiter cancel racing Start cooking (10 rounds): exactly one wins, n
     }
   }
 });
+
+// #76 fix 1: separate rounds of a dish stay apart on the open table (each order can be
+// cancelled), but the settled bill prints them as one line, as a real POS does.
+test("two waiter rounds of Veg Roll settle as one bill line x2 at 160, totals unchanged", async () => {
+  for (let i = 0; i < 2; i++) assert.equal((await accept(await place(w1, t8, [{ id: roll, qty: 1 }]))).status, 200);
+  const [s] = await openSession(t8);
+  assert.equal(s.items.length, 2);
+  const r = await call("billing", "settleTable", cashier, { session_id: s.id, payment_method: "Cash", gst_percent: 0 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [bill] = (await pool.query("SELECT items, subtotal, grand_total FROM bills")).rows;
+  assert.deepEqual(bill.items.map((l: any) => [l.itemName, Number(l.qty), Number(l.lineTotal)]), [["Veg Roll", 2, 160]]);
+  assert.deepEqual([Number(bill.subtotal), Number(bill.grand_total)], [160, 160]);
+});

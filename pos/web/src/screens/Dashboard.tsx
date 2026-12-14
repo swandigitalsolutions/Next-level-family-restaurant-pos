@@ -22,6 +22,9 @@ const TILL_COLORS: Record<string, string> = {
   Cafe: "var(--warn)",
 };
 
+/** B14: where a bill without a table was sold. */
+const PLACE: Record<string, string> = { counter: "Counter (direct sale)", cafe: "Cafe", website: "Website" };
+
 export function DashboardScreen() {
   return useSession().role === "billing" ? <TillSummary /> : <OwnerDashboard />;
 }
@@ -230,6 +233,9 @@ function OwnerDashboard() {
         <Kpi label="Average bill" value={rs(now.avg)} now={now.avg} cmp={cmp((k) => k.avg)} />
         <Kpi label="Discounts" value={rs(now.discount)} now={now.discount} cmp={cmp((k) => k.discount, false)} />
         <Kpi label="Cancelled bills" value={String(now.voids)} sub={rs(now.voided)} now={now.voids} cmp={cmp((k) => k.voids, false)} />
+        {data.owner_account && ( // #76: given, not sold — never part of net sales
+          <Kpi label="Owner's account" value={rs(data.owner_account.value)} sub={`${plural(data.owner_account.bills, "bill")} · not charged`} now={0} cmp={[]} />
+        )}
       </div>
 
       <div className="dash-grid">
@@ -244,7 +250,7 @@ function OwnerDashboard() {
           <Bars rows={data.by_payment.map((p) => ({ key: p.key, label: p.key, value: p.net, note: plural(p.bills, "bill") }))} />
         </Panel>
         <Panel title="Tables by sales">
-          <Bars rows={data.tables.map((t) => ({ key: t.table_no, label: `Table ${t.table_no}`, value: t.net, note: plural(t.bills, "bill") }))} />
+          <Bars rows={data.tables.map((t) => ({ key: t.table_no ?? `~${t.source}`, label: t.table_no ? `Table ${t.table_no}` : PLACE[t.source ?? ""] ?? "Counter (direct sale)", value: t.net, note: plural(t.bills, "bill") }))} />
         </Panel>
         {owner && data.top_items && (
           <Panel title="Top 10 items">

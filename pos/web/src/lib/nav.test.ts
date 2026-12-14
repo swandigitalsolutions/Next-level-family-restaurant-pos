@@ -24,8 +24,8 @@ describe("role normalisation", () => {
 
 describe("the role matrix", () => {
   test("admin reaches every screen", () => {
-    // Every section except the waiter tablet, which is the waiter's alone (FEAT-W).
-    expect(navFor("admin")).toHaveLength(NAV.length - 1);
+    // Every section except the waiter tablet (FEAT-W) and the owner's own account (#76).
+    expect(navFor("admin")).toHaveLength(NAV.length - 2);
     expect(navFor("admin").map((n) => n.path)).not.toContain("/waiter");
   });
 
@@ -48,7 +48,10 @@ describe("the role matrix", () => {
 
   test("owner gets exactly Dashboard, Staff (view-only), Bill history, Audit log and Reports — and is read-only", () => {
     const labels = navFor("owner").map((n) => n.label);
-    expect([...labels].sort()).toEqual(["Audit log", "Bill history", "Dashboard", "Reports", "Staff"]);
+    expect([...labels].sort()).toEqual(["Audit log", "Bill history", "Dashboard", "Owner's account", "Reports", "Staff"]);
+    // #76: the owner's own list, and only theirs; it sits in the phone's tab bar, not under More.
+    for (const r of ["admin", "manager", "billing"] as const) expect(canAccess(r, "/owner-account")).toBe(false);
+    expect(tabsFor(navFor("owner"), "/").primary.map((n) => n.path)).toContain("/owner-account");
     expect(canAccess("owner", "/waiter-activity")).toBe(false);
     expect(isReadOnly("owner")).toBe(true);
     for (const r of ROLES.filter((r) => r !== "owner")) expect(isReadOnly(r)).toBe(false);
@@ -132,7 +135,7 @@ describe("landing screens", () => {
    sections and a "More" that opens the rest. */
 describe("T-09 phone tab bar", () => {
   test("a role with five sections or fewer gets them all, and no More", () => {
-    for (const role of ["kitchen", "cafe_billing", "owner"] as const) {
+    for (const role of ["kitchen", "cafe_billing"] as const) { // the owner has six since #76 (see above)
       const all = navFor(role);
       const t = tabsFor(all, all[0].path);
       expect(all.length).toBeLessThanOrEqual(5);

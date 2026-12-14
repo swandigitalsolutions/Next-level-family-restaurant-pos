@@ -22,7 +22,7 @@ import { REPORT_ROLES } from "../../lib/config";
 import { getPool } from "../../lib/db";
 import { toPaise } from "../../lib/money";
 import { dayRange, realDay, today } from "../../lib/days";
-import { gstFor, monthPdfFor, monthReport, rupees, salesFor } from "../../lib/monthReport";
+import { gstFor, monthDays, monthPdfFor, monthReport, openMonth, ownerAccountBills, ownerAccountFor, rupees, salesFor } from "../../lib/monthReport";
 import { ownerDashboard, RANGES, type Range } from "../../lib/ownerDashboard";
 
 const MAX_REPORT_DAYS = 92;
@@ -61,6 +61,28 @@ export const handler = dispatch({
         bills: voids.rows.map((v) => ({ bill_no: v.bill_no, type: v.type, grand_total: Number(v.grand_total), reason: v.reason, voided_by: v.voided_by_username ?? null, voided_at: new Date(v.voided_at).toISOString() })),
       },
     };
+  },
+
+  /** #76: the Owner's account bills of one month (default this one). The owner reading it marks them seen. */
+  async ownerAccount(body, event) {
+    const caller = assertRole(event as any, REPORT_ROLES);
+    const month = body?.month ? realMonth(body.month) : openMonth();
+    const pool = await getPool();
+    const { from, to } = monthDays(month);
+    const [list, total] = await Promise.all([ownerAccountBills(pool, from, to), ownerAccountFor(pool, from, to)]);
+    // I1: seen up to the newest bill shown, never past it: one settling right now stays unread.
+    if (caller.role === "owner" && list.newest) await pool.query("UPDATE users SET owner_account_seen_at = GREATEST(owner_account_seen_at, $2::timestamptz) WHERE uid = $1", [caller.uid, list.newest]);
+    return { month, bills: list.bills, total }; // I2: counted in SQL, not from the capped list
+  },
+
+  /** #76: the owner's badge — Owner's account bills settled since they last looked. */
+  async ownerAccountUnread(_body, event) {
+    const caller = assertRole(event as any, ["owner"]);
+    const { rows } = await (await getPool()).query(
+      `SELECT count(*)::int AS n FROM bills b WHERE b.payment_method = 'OWNER'
+          AND b.created_at > coalesce((SELECT owner_account_seen_at FROM users WHERE uid = $1), '-infinity')
+          AND NOT EXISTS (SELECT 1 FROM bill_voids v WHERE v.bill_id = b.id)`, [caller.uid]);
+    return { unread: rows[0].n };
   },
 
   async ownerDashboard(body, event) {

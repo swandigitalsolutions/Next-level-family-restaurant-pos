@@ -115,7 +115,7 @@ async function aggregateDays(keys: string[]): Promise<Map<string, DayAgg>> {
     const group = (col: string) =>
       client.query(
         `SELECT date_key, ${col} AS k, count(*)::int AS n, coalesce(sum(round(grand_total * 100)), 0)::bigint AS paise
-         FROM bills WHERE date_key = ANY($1::text[]) AND ${NOT_VOIDED} GROUP BY date_key, ${col}`,
+         FROM bills WHERE date_key = ANY($1::text[]) AND ${NOT_VOIDED} AND payment_method <> 'OWNER' GROUP BY date_key, ${col}`, // #76: not a sale
         [keys],
       );
     const byType = await group("type");

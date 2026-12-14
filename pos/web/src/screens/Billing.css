@@ -371,11 +371,12 @@
 /* M4: the adjusters are a fieldset so one `disabled` turns them all off. */
 fieldset.till-adjust { margin: 0; padding: 0; border: 0; min-width: 0; }
 fieldset.till-adjust:disabled { opacity: .5; }
+.till-adjust .till-note { grid-column: 1 / -1; } /* #76: the note gets its own row */
 fieldset.till-adjust:disabled * { cursor: not-allowed; }
 .till-pick-first { margin: 8px 0; color: var(--text-soft); font-size: .9rem; text-align: center; }
 
 /* #71: the served part of a line is locked; removing sent items asks why. */
-.till-line-served { display: block; color: var(--text-soft); font-size: 0.75rem; }
+.till-line-served, .till-line-round { display: block; color: var(--text-soft); font-size: 0.75rem; }
 .till-void-list { margin: 0 0 12px; padding-left: 18px; }
 .till-void-reasons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 
@@ -418,3 +419,6 @@ fieldset.till-adjust:disabled * { cursor: not-allowed; }
 @media (min-width: 1280px) {
   .till { grid-template-columns: minmax(0, 1fr) 380px; }
 }
+/* #76: an Owner's account settle — said plainly above the ₹0 payable. */
+.till-totals .till-owner { grid-column: 1 / -1; margin-top: 4px; padding: 6px 10px; border-radius: var(--r-sm, 8px);
+  background: var(--accent-soft); color: var(--text); font-weight: 700; text-align: center; }

@@ -98,6 +98,23 @@ const monthRep = {
 };
 const archives = { months: [{ month: "2026-11", created_at: "2026-12-01T00:00:00.000Z" }], storage: { used_mb: 410, limit_mb: 500, warn: true } };
 
+test("#76 the month shows the owner's account on its own line, not in sales, with its bills", async () => {
+  who.role = "owner";
+  const owner_bills = [{ id: "b9", bill_no: "FD-000009", date: "2026-12-06", created_at: "2026-12-06T15:00:00.000Z", items: [{ itemName: "Thali", qty: 2, lineTotal: 494 }], value: 494, settled_by: "Manager Demo", note: null, cancelled: null },
+    { id: "b8", bill_no: "FD-000008", date: "2026-12-05", created_at: "2026-12-05T15:00:00.000Z", items: [], value: 100, settled_by: "Manager Demo", note: null, cancelled: { reason: "Wrong table", by: "Admin Demo", at: "2026-12-05T16:00:00.000Z" } }];
+  api.callable = makeCallable({ "reports.gstReport": gst, "reports.monthlyArchives": archives,
+    "reports.monthReport": { ...monthRep, owner_account: { bills: 1, value: 494 }, owner_bills, cancelled: { bills: 2, value: 600 } } });
+  renderScreen(<ReportsScreen />);
+  await userEvent.click(await screen.findByRole("tab", { name: "Month" }));
+  const totals = within(await screen.findByRole("table", { name: /Month totals/ }));
+  expect(totals.getByText(/Owner's account/).closest("tr")!.textContent).toContain("1 bill, ₹494.00");
+  expect(totals.getByText(/Cancelled bills/).closest("tr")!.textContent).toContain("2 bills, ₹600.00"); // B17, as on the dashboard
+  expect(screen.getByRole("heading", { name: "Owner's account (not charged): 1 bill, ₹494.00" })).toBeInTheDocument();
+  const list = within(screen.getByRole("table", { name: /Owner's account bills/ }));
+  expect(list.getByText("FD-000009").closest("tr")!.textContent).toMatch(/6 Dec 2026.*Manager Demo/);
+  expect(list.getByText("FD-000008").closest("tr")!.textContent).toContain("Cancelled (₹100.00)"); // L1: listed, marked
+});
+
 test("only the owner gets the Month tab", async () => {
   who.role = "manager";
   api.callable = makeCallable({ "reports.gstReport": gst });

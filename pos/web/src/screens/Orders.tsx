@@ -17,7 +17,7 @@ import { useState } from "react";
 import { useQuery, useAction } from "../lib/useQuery";
 import { callable, downloadReport } from "../lib/api";
 import { useSession } from "../lib/session";
-import { money, dateTime, titleCase, todayKey, TYPE_LABEL, plural } from "../lib/format";
+import { money, dateTime, todayKey, TYPE_LABEL, plural, payLabel } from "../lib/format";
 import { Card, EmptyState, ErrorNote, Input, Pill, Segmented, Sheet, Spinner, Button, Field } from "../components/ui";
 import { PrintArea, type ReceiptData } from "../components/Receipt";
 import type { Bill, OrderSummary } from "../lib/types";
@@ -256,7 +256,7 @@ export function OrdersScreen() {
               />
             ) : (
               <p className="orders-meta">
-                Paid by {titleCase(detail.data.payment_method)} · this bill is final and cannot be changed.
+                {payLabel(detail.data.payment_method)} · this bill is final and cannot be changed.
               </p>
             )}
           </>

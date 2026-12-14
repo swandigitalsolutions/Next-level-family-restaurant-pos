@@ -131,7 +131,8 @@ The admin does these steps once, before the first real service.
 6. **Kitchen screen.**
    - Sign in on the kitchen device with a `kitchen` account.
    - **Tap the screen once** to switch on the sound. Browsers stay silent until someone taps.
-   - **Order sounds** only ring for the roles that receive orders: `billing` (reception), `manager` and `kitchen`. Waiter, cafe and owner screens are silent.
+   - The order alarm is called **Table orders** (a waiter's or a guest's QR order) in **Order sounds**.
+   - **Order sounds** ring for `billing` (reception: every new QR and waiter order) and `kitchen` (tickets). `manager` hears only **escalations**: an order still not accepted after 5 minutes (`ORDER_ESCALATE_MIN`). Admin, owner, cafe and waiter screens never ring.
    - Check **Auto-print KOT: On** (see §2, Kitchen KOT printer).
    - Turn screen sleep off and keep the device plugged in.
 7. **Server settings.** Your installer sets these. Tell them if you want anything other than the default:
@@ -141,6 +142,7 @@ The admin does these steps once, before the first real service.
    | `MAX_TILL_DISCOUNT_PCT` | 20 | The biggest discount a cashier can give, as a % of the bill before tax. A bigger discount needs a manager or admin signed in on the till |
    | `DAY_CLOSE_HOUR` | 4 (4 am) | When the business day ends. After it, the previous day's leftover kitchen tickets close and unaccepted QR orders expire, so the screens start clean. Anything less than 6 hours old is never closed |
    | `KOT_SHOW_PRICES` | true | Prints rates and the total on the KOT. Set to `false` to hide them |
+   | `ORDER_ESCALATE_MIN` | 5 | Minutes a QR or waiter order can wait unaccepted at reception before the manager is alerted (1–120) |
 
    **Empty tables free themselves.** A table opened by mistake, with nothing on it, frees itself after **10 minutes** without changes.
 8. **Rehearse first.** Bills can **never be deleted**, so run a practice service on a **test copy** of the system that your installer sets up, never on the live one. Practise:
@@ -169,8 +171,9 @@ The admin does these steps once, before the first real service.
   - the cashier at the till;
   - customers scanning the table QR code;
   - waiters' tablets.
-- **QR and waiter orders** ring at **reception** first. Reception accepts them, which sends them to the kitchen, or rejects them with a reason.
+- **QR and waiter orders** ring at **reception** (`billing`) first. Reception accepts them, which sends them to the kitchen, or rejects them with a reason. If one waits **5 minutes** unaccepted, the **manager** is alerted too.
 - **Every order sent to the kitchen prints a KOT** on the kitchen printer.
+- **Owner's account (no charge).** When the owner gives a table's food away, a **manager or admin** settles that table with **Payment mode → Owner's account** and an optional note. Payable is ₹0 and the bill prints **OWNER'S ACCOUNT — NOT CHARGED**. It's left out of sales, GST and payment totals, so it never upsets the cash count. If such a bill is cancelled, it stays in the owner's list marked **Cancelled** with the reason, and drops out of the totals. The owner sees each one in their **Owner's account** tab, on the dashboard and in the month report and PDF, and it's recorded in the audit log. Cashiers and the cafe counter can't use it.
 - **The kitchen** marks each order **Start cooking → Ready → Done**. The waiter's tablet and the customer's phone update by themselves.
 
 ### Closing: day-end (Z) report
@@ -185,7 +188,7 @@ The admin does these steps once, before the first real service.
    - **Card / UPI:** compare with your card machine's and UPI app's settlement for the day.
 4. **Sign out.** Each person signs out.
 5. **For your accountant:** a manager can download any period from **Bill history → Export CSV**. **Reports → GST report** gives GST totals for up to 92 days at a time.
-6. **Month reports (owner).** The owner's **Reports → Month** tab shows any month's totals, GST, day-by-day sales, top items and every bill, with **Download PDF**. When a month closes, its PDF is saved on the server automatically and listed under **Saved month reports** by name (for example "November 2026"), each with a **Download PDF** button. Saved reports are never deleted. Report dates read like "15 Nov 2026". **Once a month's report is saved, its bills can't be cancelled:** Bill history shows "Month closed — this bill can't be cancelled." So cancel any wrong bill before the month ends.
+6. **Month reports (owner).** The owner's **Reports → Month** tab shows any month's totals, GST, day-by-day sales, top items, cancelled bills (count and value, not in sales) and every bill, with **Download PDF**. When a month closes, its PDF is saved on the server automatically and listed under **Saved month reports** by name (for example "November 2026"), each with a **Download PDF** button. Saved reports are never deleted. Report dates read like "15 Nov 2026". **Once a month's report is saved, its bills can't be cancelled:** Bill history shows "Month closed — this bill can't be cancelled." So cancel any wrong bill before the month ends.
 
 ---
 
@@ -226,7 +229,7 @@ The connection dropped while saving. **Don't ring it up again.** When the till c
 
 ### No alarm sound
 
-Tap the screen once, which is needed after every reload. Check the device volume, and that **Order sounds** isn't muted. Only `billing`, `manager` and `kitchen` sign-ins have order sounds.
+Tap the screen once, which is needed after every reload. Check the device volume, and that **Order sounds** isn't muted. Only `billing` and `kitchen` sign-ins ring for orders; a `manager` rings only for orders waiting over 5 minutes.
 
 ### The POS server is down, or a till shows a "Reconnecting…" banner for a long time
 
@@ -246,7 +249,16 @@ A **manager or admin** cancels it in **Bill history** and gives a reason. The bi
 
 ---
 
-## 6. Coming later (not built yet)
+## 6. Updating the POS (for your installer)
+
+1. **Back up the database first** (`scripts/backup_db.ps1`, or the server's backup job).
+2. **Apply every new database migration, in number order**, before starting the new version. This release needs **021_owner_account.sql** and **022_qr_escalated_at.sql** on top of 001–020. The server won't work properly without them.
+3. Install the new server and web app, then restart the server.
+4. Sign in on one till and check a test bill, the kitchen screen and the owner's **Owner's account** tab.
+
+Each migration has a matching undo script in `migrations/rollback/`. Roll the server code back first, then the database.
+
+## 7. Coming later (not built yet)
 
 - **Split payment** (part cash, part card) on one bill.
 - **Online pre-orders** from the website with Razorpay. This is built but switched off.

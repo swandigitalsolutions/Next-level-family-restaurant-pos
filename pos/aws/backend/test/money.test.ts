@@ -1,7 +1,7 @@
 import "./_env";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, round2 } from "../src/lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, round2, mergeLines } from "../src/lib/money";
 
 // Spot-checks mirroring firebase/functions/test/money.test.ts — money.ts here
 // is a byte-identical copy, so these exist to catch a future accidental edit
@@ -41,4 +41,11 @@ test("splitSettlement: pro-rata discount, remainder on last group, groups sum ba
 
 test("computeFoodBill rejects discount exceeding subtotal", () => {
   assert.throws(() => computeFoodBill([{ name: "X", price: 10, qty: 1 }], 20, 0));
+});
+
+// A table's rounds (two waiter orders of the same dish) print as one line, as a real POS does.
+test("mergeLines: same item at the same price becomes one line; a different price stays apart", () => {
+  const l = (itemId: string, price: number, qty: number) => ({ itemKind: "food" as const, itemId, itemName: itemId, brand: "", bottleSize: "", price, qty, taxRate: 0, lineTotal: round2(price * qty) });
+  assert.deepEqual(mergeLines([l("tikka", 200, 1), l("chatpata", 420, 1), l("tikka", 200, 2), l("tikka", 180, 1)]),
+    [l("tikka", 200, 3), l("chatpata", 420, 1), l("tikka", 180, 1)]);
 });

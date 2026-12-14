@@ -31,20 +31,22 @@ const inStock = (r: any) => r.stock_qty === null || r.stock_qty === undefined ||
  * on a table menu. */
 /** #78: `guest` (the table QR menu) never lists bar items; the waiter's does. */
 export async function buildQrMenu(db: Db, opts: { guest?: boolean } = {}): Promise<QrMenuCategory[]> {
-  const [foodItems, alcItems] = await Promise.all([
-    db.query("SELECT * FROM catalog WHERE kind='food' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
-    opts.guest ? { rows: [] } : db.query("SELECT * FROM catalog WHERE kind='alcohol' AND status='active' ORDER BY category_sort, name_lower LIMIT 3000"),
-  ]);
+  const menu = (kind: string) => db.query(
+    `SELECT i.*, c.name AS live_category FROM catalog i LEFT JOIN categories c ON c.id = i.category_id AND c.status = 'active'
+      WHERE i.kind = $1 AND i.status = 'active' ORDER BY i.category_sort, i.name_lower LIMIT 3000`, [kind]);
+  const [foodItems, alcItems] = await Promise.all([menu("food"), opts.guest ? { rows: [] } : menu("alcohol")]);
   const groups = new Map<string, { category: string; sort: [number, number]; items: QrMenuItem[] }>();
-  const bucket = (name: string, sort: [number, number]) => {
+  // B12: a deleted category's items go under one "Uncategorised" group, last.
+  const bucket = (r: any, kind: number) => {
+    const [name, sort]: [string, [number, number]] = r.live_category === null ? ["Uncategorised", [2, 0]] : [r.live_category, [kind, r.category_sort ?? 0]];
     if (!groups.has(name)) groups.set(name, { category: name, sort, items: [] });
     return groups.get(name)!;
   };
   for (const r of foodItems.rows) {
-    bucket(r.category_name, [0, r.category_sort ?? 0]).items.push({ id: r.id, kind: "food", name: r.name, price: round2(Number(r.price)), tax_rate: 0, brand: null, bottle_size: null, image_url: posImageUrl(r.image_path), available: r.status === "active" && inStock(r) });
+    bucket(r, 0).items.push({ id: r.id, kind: "food", name: r.name, price: round2(Number(r.price)), tax_rate: 0, brand: null, bottle_size: null, image_url: posImageUrl(r.image_path), available: r.status === "active" && inStock(r) });
   }
   for (const r of alcItems.rows) {
-    bucket(r.category_name, [1, r.category_sort ?? 0]).items.push({ id: r.id, kind: "alcohol", name: r.name, price: round2(Number(r.price)), tax_rate: Number(r.tax_rate) || 0, brand: r.brand ?? null, bottle_size: r.bottle_size ?? null, image_url: posImageUrl(r.image_path), available: r.status === "active" && inStock(r) });
+    bucket(r, 1).items.push({ id: r.id, kind: "alcohol", name: r.name, price: round2(Number(r.price)), tax_rate: Number(r.tax_rate) || 0, brand: r.brand ?? null, bottle_size: r.bottle_size ?? null, image_url: posImageUrl(r.image_path), available: r.status === "active" && inStock(r) });
   }
   return [...groups.values()].sort((a, b) => a.sort[0] - b.sort[0] || a.sort[1] - b.sort[1])
     .map((g) => ({ category: g.category, items: g.items.sort((a, b) => String(a.name).localeCompare(b.name)) }));

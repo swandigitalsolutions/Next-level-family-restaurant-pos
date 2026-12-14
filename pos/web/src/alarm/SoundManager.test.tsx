@@ -39,7 +39,7 @@ test("a kitchen-only device gets only the Kitchen tab", () => {
 test("offers only the order kinds the restaurant takes", () => {
   open();
   expect(screen.queryByRole("tab", { name: /website/i })).toBeNull();
-  expect(screen.getByRole("tab", { name: /QR table orders/i })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /^Table orders/i })).toBeInTheDocument();
 });
 
 describe("the tone library", () => {
@@ -79,9 +79,9 @@ describe("the tone library", () => {
 describe("per-channel settings", () => {
   test("offers the channels and explains each one", async () => {
     open();
-    expect(screen.getByRole("tab", { name: /qr table orders/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Table orders/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /kitchen/i })).toBeInTheDocument();
-    expect(screen.getByText(/a guest at a table scanned the code/i)).toBeInTheDocument();
+    expect(screen.getByText(/a waiter, or a guest scanning the table.s QR code/i)).toBeInTheDocument();
   });
 
   test("each channel keeps its own tone, so staff can tell them apart by ear", async () => {
@@ -180,7 +180,7 @@ describe("the ringing bar", () => {
     alarmEngine.ring("qr");
     render(<AlarmBar />);
     const bar = await screen.findByRole("button", { name: /tap to silence/i });
-    expect(within(bar).getByText(/qr table orders — waiting/i)).toBeInTheDocument();
+    expect(within(bar).getByText("Table orders — waiting") /* B13: waiter or guest QR, not just QR */).toBeInTheDocument();
 
     await userEvent.click(bar);
     expect(alarmEngine.getPending()).toEqual([]);

@@ -12,7 +12,7 @@ import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, CleanFoodLine, round2, toPaise, paymentMethodOf } from "../../lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, mergeLines, CleanFoodLine, round2, toPaise, paymentMethodOf, isOwnerAccount, OWNER_ACCOUNT } from "../../lib/money";
 import { peekCounter, commitCounter, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
@@ -20,12 +20,19 @@ import { auditInTx } from "../../lib/audit";
 import { getPool, withTransaction } from "../../lib/db";
 import { toSessionLine, lockSessionById, TABLE_TX, appendLinesToOpenSession, sessionTotals, assertFresh, assertFreshIfGiven, assertLive, releaseIfIdle } from "../../lib/tableSession";
 import { priceFromCatalog, Kind } from "../../lib/catalogPrices";
-import { MAX_BILL_LINES, MAX_TILL_DISCOUNT_PCT } from "../../lib/config";
+import { MANAGE_ROLES, MAX_BILL_LINES, MAX_TILL_DISCOUNT_PCT } from "../../lib/config";
 import { refreshRollingSoon } from "../../lib/statsService";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { kitchenTicketRow } from "../../lib/ticketRow";
 
 const OPERATIONAL = ["billing", "manager", "admin"] as const;
+
+/** #76: the optional note on an Owner's account bill — trimmed, at most 200 characters, never cut. */
+function ownerNote(raw: unknown): string | null {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (s.length > 200) throw new HttpError(422, "invalid-argument", "The note can be at most 200 characters");
+  return s || null;
+}
 
 /** Shape of a caller-supplied retry key. Deliberately the same alphabet and
  * length window as the website channel's Idempotency-Key, so there is one rule
@@ -137,6 +144,11 @@ export const handler = dispatch({
     // Who first: a role with no till at all is refused before its body is
     // read, so it learns nothing about what a valid bill looks like.
     assertRole(event as any, ["cafe_billing", ...OPERATIONAL]);
+    // #76: Owner's account is a manager's or admin's settle of a TABLE bill only.
+    if (isOwnerAccount(body?.payment_method)) {
+      assertRole(event as any, MANAGE_ROLES);
+      throw new HttpError(422, "invalid-argument", "Owner's account is for table bills: settle the table");
+    }
     const type = String(body?.type ?? "").toUpperCase();
     if (type !== "FOOD" && type !== "ALCOHOL" && type !== "CAFE") {
       throw new HttpError(422, "invalid-argument", "type must be FOOD, ALCOHOL or CAFE");
@@ -273,7 +285,12 @@ export const handler = dispatch({
     const caller = assertRole(event as any, [...OPERATIONAL]);
     const sessionId = String(body?.session_id ?? "");
     if (!sessionId) throw new HttpError(422, "invalid-argument", "session_id is required");
-    const paymentMethod = paymentMethodOf(body?.payment_method);
+    // #76: settled to the owner's account — a manager or admin only. Items at full
+    // price (the value given), paid ₹0: no discount, no GST.
+    const owner = isOwnerAccount(body?.payment_method);
+    if (owner) assertRole(event as any, MANAGE_ROLES);
+    const paymentMethod = owner ? OWNER_ACCOUNT : paymentMethodOf(body?.payment_method);
+    const note = owner ? ownerNote(body?.note) : null;
 
     const result = await withTransaction(async (client) => {
       // The one lock order (lib/tableSession): the table, then the session.
@@ -292,8 +309,8 @@ export const handler = dispatch({
       assertFreshIfGiven(sess, body?.version);
       const rawItems: any[] = Array.isArray(sess.items) ? sess.items : [];
       if (rawItems.length === 0) throw new HttpError(409, "failed-precondition", "Add at least one item before settling the table");
-      const lines = rawItems.map(toSessionLine);
-      const settlement = splitSettlement(lines, body?.discount, body?.gst_percent);
+      const lines = mergeLines(rawItems.map(toSessionLine));
+      const settlement = owner ? splitSettlement(lines, 0, 0) : splitSettlement(lines, body?.discount, body?.gst_percent);
       assertDiscountAllowed(caller.role, settlement.discount, settlement.subtotal);
 
       const stockSnaps = await readStockSnapshots(client, lines.map((l) => l.itemId));
@@ -314,7 +331,8 @@ export const handler = dispatch({
         const row = buildBillRow({
           billNo, type: g.kind === "food" ? "FOOD" : "ALCOHOL", tableId: sess.table_id, tableSessionId: sessionId,
           customerName: sess.customer_name, customerPhone: sess.customer_phone, subtotal: g.subtotal, discount: g.discount,
-          tax: g.tax, roundOff: g.roundOff, grandTotal: g.total, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
+          tax: owner ? 0 : g.tax, roundOff: owner ? 0 : g.roundOff, grandTotal: owner ? 0 : g.total, paymentMethod, createdByUid: caller.uid, createdAt,
+          items: (owner ? billItems.map((l: any) => ({ ...l, taxAmount: 0 })) : billItems) as never, note,
         });
         await insertBill(client, billId, row);
         billIds.push(billId);
@@ -327,9 +345,11 @@ export const handler = dispatch({
       }
       await client.query("UPDATE table_sessions SET status='settled', settled_at=$2, settled_bill_ids=$3 WHERE id=$1", [sessionId, createdAt, billIds]);
       await client.query("UPDATE restaurant_tables SET status='available', open_session_id=NULL, updated_at=$2 WHERE id=$1", [sess.table_id, createdAt]);
-      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.settle", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no, grand_total: settlement.grandTotal, discount: settlement.discount } });
+      const grandTotal = owner ? 0 : settlement.grandTotal;
+      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.settle", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no, grand_total: grandTotal, discount: settlement.discount } });
+      if (owner) await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "owner_account.settle", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no, bill_nos: bills.map((x) => x.bill_no), value: settlement.subtotal, note } });
 
-      return { table_no: sess.table_no, session_id: sessionId, bills, subtotal: settlement.subtotal, tax: settlement.tax, discount: settlement.discount, grand_total: settlement.grandTotal, payment_method: paymentMethod };
+      return { table_no: sess.table_no, session_id: sessionId, bills, subtotal: settlement.subtotal, tax: owner ? 0 : settlement.tax, discount: settlement.discount, grand_total: grandTotal, payment_method: paymentMethod };
     }, BILL_TX);
     refreshRollingSoon();
     return result;

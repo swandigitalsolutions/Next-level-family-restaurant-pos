@@ -20,7 +20,7 @@ export type AlarmChannel = "qr" | "website" | "kitchen";
 export const ALARM_CHANNELS: AlarmChannel[] = ["qr", "website", "kitchen"];
 
 export const CHANNEL_LABELS: Record<AlarmChannel, { title: string; hint: string }> = {
-  qr: { title: "QR table orders", hint: "A guest at a table scanned the code and ordered" },
+  qr: { title: "Table orders", hint: "A waiter, or a guest scanning the table's QR code, placed an order" }, // B13: both, not just QR
   website: { title: "Website orders", hint: "A pre-order was paid for online" },
   kitchen: { title: "Kitchen — new ticket", hint: "Reception accepted an order and the cooks need to start it" },
 };

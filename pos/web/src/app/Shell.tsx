@@ -9,7 +9,8 @@
  * The kitchen screen opts out of all of this — it is wall-mounted, dark, and
  * read from across a room, so it renders full-bleed with its own chrome.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { callable } from "../lib/api";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { alarmChannels } from "../lib/realtime";
@@ -21,6 +22,21 @@ import { ThemeToggle } from "../components/ThemeToggle";
 import { SoundManager, AlarmBar } from "../alarm/SoundManager";
 import { useAlarm, useAudioUnlockOnFirstGesture } from "../alarm/useAlarm";
 import "./Shell.css";
+
+/** #76: the owner's unread Owner's account bills — asked on each navigation and
+ *  every minute. Their list marks them seen, so it shows none while open. */
+function useOwnerUnread(on: boolean, path: string): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const ask = () => void callable<{ unread: number }>("reports", "ownerAccountUnread").then((r) => live && setN(r.unread)).catch(() => {});
+    ask();
+    const t = setInterval(ask, 60_000);
+    return () => { live = false; clearInterval(t); };
+  }, [on, path]);
+  return on && path !== "/owner-account" ? n : 0;
+}
 
 const CONNECTION_LABEL = {
   connected: "Live",
@@ -37,6 +53,7 @@ export function Shell() {
   const [keepAsk, setKeepAsk] = useState(false); // A6-b
   const [moreOpen, setMoreOpen] = useState(false);
   const location = useLocation();
+  const unread = useOwnerUnread(role === "owner", location.pathname);
   useAudioUnlockOnFirstGesture();
 
   if (!role || !user) return null;
@@ -46,6 +63,9 @@ export function Shell() {
   const items = navFor(role, user?.has_bar !== false);
   const current = items.find((i) => location.pathname.startsWith(i.path));
   const tabs = tabsFor(items, location.pathname);
+  const badge = (path: string) => path === "/owner-account" && unread > 0 && (
+    <em className="shell-badge num"><span className="sr-only">, </span>{unread}<span className="sr-only"> unread</span></em>
+  );
   // One section (the waiter): no tab bar to cover the bottom of the screen (#8).
   const single = items.length <= 1;
 
@@ -138,6 +158,7 @@ export function Shell() {
             <NavLink key={item.path} to={item.path} className={({ isActive }) => (isActive ? "is-active" : "")}>
               <Icon name={item.icon} />
               {item.label}
+              {badge(item.path)}
             </NavLink>
           ))}
         </nav>
@@ -154,6 +175,7 @@ export function Shell() {
           <NavLink key={item.path} to={item.path} className={({ isActive }) => (isActive ? "is-active" : "")}>
             <Icon name={item.icon} size={22} />
             {item.short}
+            {badge(item.path)}
           </NavLink>
         ))}
         {/* T-09: on a phone the bar holds five tabs; the rest are one tap away. */}
@@ -182,6 +204,7 @@ export function Shell() {
             >
               <Icon name={item.icon} />
               {item.label}
+              {badge(item.path)}
             </NavLink>
           ))}
         </nav>

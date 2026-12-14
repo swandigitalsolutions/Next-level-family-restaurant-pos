@@ -146,12 +146,7 @@ export function buildServer(opts: ServerOptions = {}): { app: FastifyInstance; h
   const archiveTimer = setInterval(archive, 3_600_000);
   archiveTimer.unref?.();
   // #75: every 30 s, call the manager for QR orders left unaccepted too long.
-  let escalatedTo = new Date();
-  const escalate = () => {
-    const now = new Date(), since = escalatedTo;
-    escalatedTo = now;
-    void getPool().then((pool) => escalateDue(pool, since, now)).catch((e) => console.error("escalation sweep failed (non-fatal)", e));
-  };
+  const escalate = () => void getPool().then(escalateDue).catch((e) => console.error("escalation sweep failed (non-fatal)", e));
   const escalateTimer = setInterval(escalate, 30_000);
   escalateTimer.unref?.();
   app.addHook("onClose", async () => {

@@ -12,6 +12,7 @@ import { resetDb, seedCategory, seedItem, seedUser, fakeEvent } from "./_helpers
 import { handler as reports } from "../src/handlers/callable/reports";
 import { handler as billing } from "../src/handlers/callable/billing";
 import { handler as queries } from "../src/handlers/callable/queries";
+import { ownerDashboard } from "../src/lib/ownerDashboard";
 import { archiveClosedMonths, monthPdfFor, monthReport } from "../src/lib/monthReport";
 
 before(async () => { await getPool(); });
@@ -53,6 +54,10 @@ test("the owner's month report agrees with the day-end and GST reports to the pa
   assert.deepEqual(r.body.by_day, [{ date: today, bills: day.totals.bills, net: day.totals.net, tax: day.totals.tax }]);
   assert.deepEqual(r.body.top_items, [{ name: "Thali", qty: 3, amount: 741 }, { name: "Lager", qty: 2, amount: 400 }]);
   assert.equal(r.body.bills.length, 3, "every paying bill of the month, no cancelled one");
+  // B17: the cancelled bills on their own line, the same figures as the owner dashboard.
+  const dash = (await ownerDashboard(await getPool(), "today", today)).kpis.now;
+  assert.deepEqual(r.body.cancelled, { bills: 1, value: 236 });
+  assert.deepEqual([r.body.cancelled.bills, r.body.cancelled.value], [dash.voids, dash.voided]);
   assert.deepEqual(Object.keys(r.body.bills[0]).sort(), ["bill_no", "created_at", "grand_total", "payment_method", "source", "table_no"]);
 });
 

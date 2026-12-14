@@ -287,7 +287,7 @@ function MonthTab() {
       {pdf.error && <ErrorNote message={pdf.error} />}
       {!valid || error ? null : initial || (loading && !data) || !data ? (
         <Spinner label="Loading the month" />
-      ) : data.totals.bills === 0 ? (
+      ) : data.totals.bills === 0 && !data.owner_account?.bills ? (
         <EmptyState title="No bills in this month" hint="Settled bills show up here." />
       ) : (
         <>
@@ -299,11 +299,19 @@ function MonthTab() {
               ["CGST", money(data.totals.cgst)],
               ["SGST", money(data.totals.sgst)],
               ...data.by_payment.map((r) => [`Paid by ${r.key} (${r.bills})`, money(r.net)]),
+              // #76: given on the owner's account — a value, not a sale.
+              ...(data.owner_account?.bills ? [["Owner's account, not charged (not in sales)", `${plural(data.owner_account.bills, "bill")}, ${money(data.owner_account.value)}`]] : []),
+              ...(data.cancelled?.bills ? [["Cancelled bills (not in sales)", `${plural(data.cancelled.bills, "bill")}, ${money(data.cancelled.value)}`]] : []),
             ]}
           />
           <GstTable caption={`GST by rate, ${data.month}`} rows={data.gst} />
           <Table caption="Day by day" head={["Day", "Bills", "Tax", "Net sales"]} rows={data.by_day.map((d) => [dayLabel(d.date), String(d.bills), money(d.tax), money(d.net)])} />
           <Table caption="Top items" head={["Item", "Qty", "Amount"]} rows={data.top_items.map((t) => [t.name, String(t.qty), money(t.amount)])} />
+          {!!data.owner_bills?.length && (<>
+            <h2 className="rep-saved-title">Owner&apos;s account (not charged): {plural(data.owner_account?.bills ?? 0, "bill")}, {money(data.owner_account?.value ?? 0)}</h2>
+            <Table caption="Owner's account bills (not charged)" head={["Day", "Bill", "Value", "Settled by"]}
+              rows={data.owner_bills.map((b) => [dayLabel(b.date), b.bill_no, b.cancelled ? `Cancelled (${money(b.value)})` : money(b.value), b.settled_by])} />
+          </>)}
           {allBills ? (
             <Table
               caption={data.bills_capped ? `All bills (the first ${data.bills.length.toLocaleString("en-IN")} only)` : "All bills"}

@@ -163,7 +163,9 @@ export const handler = dispatch({
     const res = await pool.query("SELECT * FROM table_sessions WHERE id=$1", [String(body?.id ?? "")]);
     if (!res.rowCount) throw new HttpError(404, "not-found", "Table session not found");
     // #71: per item id, how many are served - the till locks that part of the line.
-    return { ...sessionRow(res.rows[0]), served: res.rows[0].served ?? {} };
+    // order_nos: each order's number, so the till can label a line's round (WTR-000002).
+    const nos = await pool.query("SELECT public_ref, order_no FROM qr_orders WHERE table_session_id=$1", [res.rows[0].id]);
+    return { ...sessionRow(res.rows[0]), served: res.rows[0].served ?? {}, order_nos: Object.fromEntries(nos.rows.map((r: any) => [r.public_ref, r.order_no])) };
   },
 
   async saveTableSession(body, event) {

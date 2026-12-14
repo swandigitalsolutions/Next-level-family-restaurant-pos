@@ -78,7 +78,7 @@ export function Receipt({ data, gstin = GSTIN }: { data: ReceiptData; gstin?: st
         <strong className="receipt-name">NEXT LEVEL FAMILY RESTAURANT</strong>
         {gstin && <span className="receipt-small">GSTIN: {gstin}</span>}
         <span className="receipt-small">FSSAI Lic. No: {FSSAI}</span>
-        <span className="receipt-kind">TAX INVOICE</span>
+        <span className="receipt-kind">{data.payment_method === "OWNER" ? "OWNER'S ACCOUNT — NOT CHARGED" : "TAX INVOICE"}</span>
         {data.reprint && !data.cancelled && <span className="receipt-mark">DUPLICATE</span>}
       </header>
 
@@ -152,7 +152,10 @@ export function Receipt({ data, gstin = GSTIN }: { data: ReceiptData; gstin?: st
           <span>GRAND TOTAL</span>
           <span className="num">{money(data.grand_total)}</span>
         </div>
-        {data.payment_method && (
+        {/* #76: given on the owner's account — the value is on the bill, nothing was charged. */}
+        {data.payment_method === "OWNER" ? (
+          <div className="receipt-nc">OWNER&apos;S ACCOUNT — NOT CHARGED</div>
+        ) : data.payment_method && (
           <div className="receipt-row">
             <span>Paid by</span>
             <span>{data.payment_method}</span>

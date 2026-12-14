@@ -1,0 +1,9 @@
+.oacc { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+.oacc-total { margin: 0; font-weight: 700; }
+.oacc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.oacc-bill { display: flex; flex-direction: column; gap: 4px; }
+.oacc-top { display: flex; justify-content: space-between; gap: 12px; }
+.oacc-items { margin: 0; overflow-wrap: anywhere; }
+.oacc-meta { margin: 0; font-size: .82rem; color: var(--text-soft); }
+.oacc-note { margin: 0; font-size: .86rem; font-style: italic; color: var(--text); }
+.oacc-cancelled { margin: 0; font-size: .86rem; font-weight: 600; color: var(--danger); }

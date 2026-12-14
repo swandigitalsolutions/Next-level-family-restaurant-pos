@@ -436,3 +436,7 @@
 @media (max-width: 379px) {
   .shell-logo { display: none; }
 }
+/* #76: unread Owner's account bills. */
+.shell-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px;
+  border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-size: .72rem; font-style: normal; font-weight: 700; }
+.shell-tabs .shell-badge { position: absolute; top: 4px; margin-left: 22px; }

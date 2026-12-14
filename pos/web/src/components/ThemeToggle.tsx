@@ -11,6 +11,7 @@
  * almost always what someone means when they reach for this control mid-shift,
  * and the long-press below puts auto back for the rare case where it isn't.
  */
+import { useRef } from "react";
 import { useTheme } from "../lib/theme";
 import { Icon } from "./Icon";
 import "./ThemeToggle.css";
@@ -21,11 +22,12 @@ export function ThemeToggle() {
 
   /* Long-press (or right-click on a desktop till) hands control back to the
      device. Undiscoverable on its own, hence the title text. */
-  let holdTimer: number | undefined;
+  // A ref, not a local: a re-render mid-tap must not lose the timer, or the tap is undone at 600ms (B16).
+  const holdTimer = useRef<number | undefined>(undefined);
   const startHold = () => {
-    holdTimer = window.setTimeout(() => setChoice("auto"), 600);
+    holdTimer.current = window.setTimeout(() => setChoice("auto"), 600);
   };
-  const cancelHold = () => window.clearTimeout(holdTimer);
+  const cancelHold = () => window.clearTimeout(holdTimer.current);
 
   return (
     <button

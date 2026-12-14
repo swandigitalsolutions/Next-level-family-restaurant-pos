@@ -33,6 +33,9 @@ const ALL_OPS: Role[] = ["admin", "manager", "billing"];
    filtered out below rather than deleted, so phase 2 is a flag flip. */
 const ALL_NAV: NavItem[] = [
   { path: "/dashboard", label: "Dashboard", short: "Home", icon: "dashboard", roles: ["admin", "manager", "owner", "billing"] },
+  // #76: bills a manager settled to the owner's account (not charged). Second, so
+  // it stays in the owner's phone tab bar where its unread badge is seen.
+  { path: "/owner-account", label: "Owner's account", short: "Account", icon: "wallet", roles: ["owner"] },
   { path: "/billing", label: "Food billing", short: "Food", icon: "food", roles: ALL_OPS },
   { path: "/alcohol", label: "Bar billing", short: "Bar", icon: "bar", roles: ALL_OPS },
   { path: "/cafe", label: "Cafe billing", short: "Cafe", icon: "cafe", roles: ["admin", "manager", "cafe_billing"] },

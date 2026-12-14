@@ -266,7 +266,7 @@ const LANDING = { admin: "/dashboard", manager: "/dashboard", owner: "/dashboard
 const NAV_EXPECTED = {
   admin: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Staff", "Audit log", "Reports", "Waiter activity"],
   manager: ["Dashboard", "Food billing", "Bar billing", "Cafe billing", "QR orders", "Kitchen", "Bill history", "Menu", "Tables & QR", "Reports", "Waiter activity"],
-  owner: ["Dashboard", "Bill history", "Staff", "Audit log", "Reports"],
+  owner: ["Dashboard", "Owner's account", "Bill history", "Staff", "Audit log", "Reports"],
   cashier: ["Dashboard", "Food billing", "Bar billing", "QR orders", "Bill history"],
   cafe: ["Cafe billing"],
   waiter1: ["My tables"],
@@ -895,12 +895,12 @@ spec("qr: guest orders, reception accepts, kitchen advances, guest sees status",
   await g.locator(".guest-fab").click();
   const cart = g.getByRole("dialog", { name: "Your order" });
   await cart.getByLabel("Your name").fill("E2E Guest");
-  const before = (await call("admin", "queries", "qrAdminOrders", { scope: "all" })).body.orders.length;
+  const before = (await call("cashier", "queries", "qrAdminOrders", { scope: "all" })).body.orders.length; // #75: admin no longer sees NEW orders
   await cart.getByRole("button", { name: /Place order/ }).dblclick();
   await g.getByRole("heading", { name: "Order placed" }).waitFor();
   const orderNo = await g.locator(".guest-placed-no").innerText();
   await g.waitForTimeout(800);
-  const after = (await call("admin", "queries", "qrAdminOrders", { scope: "all" })).body.orders.length;
+  const after = (await call("cashier", "queries", "qrAdminOrders", { scope: "all" })).body.orders.length;
   check(after === before + 1, `double-tap placed one order (${before} -> ${after})`);
 
   const r = await page({ user: "cashier" });
@@ -1123,7 +1123,7 @@ spec("dashboard: numbers match the bills", async ({ page }) => {
   await p.goto(`${BASE}/dashboard`);
   await p.locator(".dash-tile.is-lead strong").waitFor();
   const shown = await p.locator(".dash-tile.is-lead strong").innerText();
-  check(shown === "₹" + d.total_sales_today.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), `UI ${shown} = API ${d.total_sales_today}`);
+  check(Number(shown.replace(/[₹,]/g, "")) === Math.round(d.total_sales_today), `UI ${shown} = API ${d.total_sales_today}`); // #80: the dashboard shows whole rupees
   check((await p.getByRole("button", { name: /settle|save/i }).count()) === 0, "owner dashboard has no write controls");
 });
 

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { money, paise, elapsed, minutesSince, todayKey, titleCase, dateTime, time, plural } from "./format";
+import { money, paise, elapsed, minutesSince, todayKey, titleCase, dateTime, time, plural, payLabel } from "./format";
 
 describe("money", () => {
   test("renders rupees to 2dp", () => {
@@ -107,4 +107,11 @@ test("plural says one or many", () => {
   expect(plural(0, "bill")).toBe("0 bills");
   expect(plural(3, "order")).toBe("3 orders");
   expect(plural(2, "dish", "dishes")).toBe("2 dishes");
+});
+
+// #76: an owner's-account bill was not paid by anyone; history says so.
+test("#76 payLabel names the owner's account and title-cases the rest", () => {
+  expect(payLabel("OWNER")).toBe("Owner's account — not charged");
+  expect(payLabel("UPI")).toBe("Paid by UPI");
+  expect(payLabel("cash")).toBe("Paid by Cash");
 });

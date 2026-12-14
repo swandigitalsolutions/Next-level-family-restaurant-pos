@@ -81,11 +81,15 @@
 .dash-trend-axis strong { color: var(--text); font-weight: 600; text-align: center; }
 @media (min-width: 640px) { .dash-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 1024px) {
-  .dash-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .dash-kpis .is-lead { grid-column: auto; }
+  .dash-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .dash-kpis .is-lead { grid-column: span 2; }
   .dash-grid { grid-template-columns: 1fr 1fr; }
   .dash-panel.is-wide { grid-column: 1 / -1; }
 }
 /* Four ranges on one row, even on a 360px phone. */
 .dash-head .ui-seg { display: grid; grid-template-columns: repeat(4, auto); }
-@media (max-width: 479px) { .dash-head .ui-seg { width: 100%; grid-template-columns: repeat(4, 1fr); } .dash-head .ui-seg button { padding-inline: 4px; white-space: nowrap; font-size: .82rem; } }
+/* B15: equal columns, centred labels, so "This month" fits a 360px phone. */
+@media (max-width: 479px) {
+  .dash-head .ui-seg { width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .dash-head .ui-seg button { min-width: 0; justify-content: center; padding-inline: 2px; white-space: nowrap; font-size: .8rem; }
+}

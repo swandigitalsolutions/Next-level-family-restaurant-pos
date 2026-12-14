@@ -2,6 +2,11 @@
 .menu-filter { display: flex; flex-direction: column; gap: 8px; }
 @media (min-width: 768px) {
   .menu-filter { flex-direction: row; align-items: center; gap: 12px; }
-  .menu-filter > .ui-input { flex: 0 0 15rem; min-height: 40px; height: 40px; padding-block: 0; }
+  .menu-filter > .ui-input { flex: 0 0 15rem; }
   .menu-filter > .ui-seg { flex: 1; min-width: 0; }
+}
+/* B11: a tablet is touched (44px tap target); a laptop with a mouse gets the slim 40px. The waiter's
+   tablet is always touched, however wide. */
+@media (min-width: 1280px) {
+  .menu-filter:not(.wtr *) > .ui-input { min-height: 40px; height: 40px; padding-block: 0; }
 }
