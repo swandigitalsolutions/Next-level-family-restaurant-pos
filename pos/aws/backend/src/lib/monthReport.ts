@@ -58,19 +58,23 @@ export const rupees = (p: unknown) => Number(p) / 100;
 /** A bill's lines as taxed: what the bill stored per line (GST food/cafe and
  * bar bills since T-06), else re-derived from its lines and discount (a bill
  * with no GST, a website bill). */
-function taxedLines(bill: { type?: string; discount: unknown; items: any[] }) {
+function taxedLines(bill: { type?: string; discount: unknown; items: any[]; ac_charge?: unknown; packing_charge?: unknown; charges_tax?: unknown }) {
   const items = bill.items || [];
   const lines = items.some((i) => i.taxableValue !== undefined)
     ? items.map((i) => ({ taxableValue: i.taxableValue ?? i.lineTotal, taxAmount: i.taxAmount ?? 0 }))
     : taxAfterDiscount(items, bill.discount, bill.type !== "ALCOHOL").perLine;
-  return lines.map((l, k) => ({ rate: Number(items[k].taxRate) || 0, taxableP: toPaise(l.taxableValue), taxP: toPaise(l.taxAmount) }));
+  const out = lines.map((l, k) => ({ rate: Number(items[k].taxRate) || 0, taxableP: toPaise(l.taxableValue), taxP: toPaise(l.taxAmount) }));
+  // Migration 023: AC Hall and Packing charges are taxable at the bill's food rate.
+  const chargesP = toPaise(bill.ac_charge) + toPaise(bill.packing_charge);
+  if (chargesP > 0) out.push({ rate: Number(items[0]?.taxRate) || 0, taxableP: chargesP, taxP: toPaise(bill.charges_tax) });
+  return out;
 }
 
 /** GST per group and rate over date_key from..to: food and cafe as CGST +
  * SGST (CGST takes each bill's odd paisa, as its receipt does), the bar as one
  * tax figure. Cancelled bills are left out. */
 export async function gstFor(pool: Pool, from: string, to: string) {
-  const bills = (await pool.query(`SELECT b.type, b.discount, b.items FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${IS_SALE}`, [from, to])).rows;
+  const bills = (await pool.query(`SELECT b.type, b.discount, b.items, b.ac_charge, b.packing_charge, b.charges_tax FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${IS_SALE}`, [from, to])).rows;
   const acc = new Map<string, { group: string; rate: number; taxableP: number; cgstP: number; taxP: number }>();
   for (const bill of bills) {
     const group = bill.type === "ALCOHOL" ? "ALCOHOL" : "FOOD_CAFE";
@@ -101,6 +105,7 @@ export async function salesFor(pool: Pool, from: string, to: string) {
     `SELECT b.type, b.payment_method, GROUPING(b.type, b.payment_method) AS g, count(*)::int AS bills,
             sum(round(b.subtotal * 100))::bigint AS gross, sum(round(b.discount * 100))::bigint AS discount,
             sum(round(b.tax * 100))::bigint AS tax, sum(round(b.round_off * 100))::bigint AS round_off,
+            sum(round(b.ac_charge * 100))::bigint AS ac_charge, sum(round(b.packing_charge * 100))::bigint AS packing_charge,
             sum(round(b.grand_total * 100))::bigint AS net
        FROM bills b WHERE b.date_key BETWEEN $1 AND $2 AND ${IS_SALE}
       GROUP BY GROUPING SETS ((), (b.type), (b.payment_method))`,
@@ -115,6 +120,7 @@ export async function salesFor(pool: Pool, from: string, to: string) {
     totals: {
       bills: t?.bills ?? 0, gross: rupees(t?.gross ?? 0), discount: rupees(t?.discount ?? 0),
       tax: rupees(t?.tax ?? 0), round_off: rupees(t?.round_off ?? 0), net: rupees(t?.net ?? 0),
+      ac_charge: rupees(t?.ac_charge ?? 0), packing_charge: rupees(t?.packing_charge ?? 0),
     },
     by_payment: split(2, "payment_method"),
     by_type: split(1, "type"),
@@ -199,7 +205,9 @@ export function monthPdf(r: Awaited<ReturnType<typeof monthReport>>, now = new D
   doc.font("Helvetica").fontSize(11).text(`Month report ${r.month}. Cancelled bills are not counted as sales.`).fontSize(9).text(stamp);
   const t = r.totals;
   table("Totals", ["", "Amount"], [
-    ["Bills", String(t.bills)], ["Gross sales", rs(t.gross)], ["Discounts", rs(t.discount)], ["Tax", rs(t.tax)],
+    ["Bills", String(t.bills)], ["Gross sales", rs(t.gross)], ["Discounts", rs(t.discount)],
+    ...(t.ac_charge ? [["AC Hall Charges", rs(t.ac_charge)]] : []), ...(t.packing_charge ? [["Packing Charges", rs(t.packing_charge)]] : []),
+    ["Tax", rs(t.tax)],
     ["CGST", rs(t.cgst)], ["SGST", rs(t.sgst)], ["Round off", rs(t.round_off)], ["Net sales", rs(t.net)],
     ...r.by_payment.map((p) => [`Paid by ${p.key} (${p.bills})`, rs(p.net)]),
     ["Owner's account, not charged (not in sales)", billsTotal(r.owner_account)],

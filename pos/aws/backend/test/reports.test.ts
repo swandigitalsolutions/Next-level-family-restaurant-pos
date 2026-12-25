@@ -81,7 +81,7 @@ test("day-end report: totals, payment and type splits, voids listed, and net equ
   const r = await callAs(reports, "dayEnd", { date: today }, "admin");
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const d = r.body;
-  assert.deepEqual(d.totals, { bills: 4, gross: 915, discount: 7, tax: 97.42, round_off: -0.42, net: 1005 });
+  assert.deepEqual(d.totals, { bills: 4, gross: 915, discount: 7, tax: 97.42, round_off: -0.42, net: 1005, ac_charge: 0, packing_charge: 0 });
   assert.deepEqual(d.by_payment, [
     { key: "Card", bills: 1, net: 22 },
     { key: "Cash", bills: 2, net: 731 },
@@ -103,7 +103,7 @@ test("day-end report: totals, payment and type splits, voids listed, and net equ
 test("day-end report: a day with no sales is all zeros; an impossible date is 422", async () => {
   const r = await callAs(reports, "dayEnd", { date: "2026-01-01" }, "owner");
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.totals, { bills: 0, gross: 0, discount: 0, tax: 0, round_off: 0, net: 0 });
+  assert.deepEqual(r.body.totals, { bills: 0, gross: 0, discount: 0, tax: 0, round_off: 0, net: 0, ac_charge: 0, packing_charge: 0 });
   assert.deepEqual([r.body.by_payment, r.body.by_type, r.body.voided.count], [[], [], 0]);
   assert.equal((await callAs(reports, "dayEnd", { date: "2026-02-29" }, "owner")).status, 422);
 });

@@ -302,3 +302,59 @@ describe("printed KOT", () => {
     expect(k.printed[0]).not.toMatch(/Website/);
   });
 });
+
+/* 25 Dec 2026: billing approved a waiter's edit. The ticket says so until a
+   cook taps Seen, and a revised KOT prints once per edit. */
+describe("an edited order", () => {
+  const changes = { added: [{ itemId: "i9", name: "Dal Fry", qty: 1, note: "no garlic" }], removed: [{ itemId: "i2", name: "Veg Roll", qty: 1 }] };
+  const edited = (at: string, over: Partial<KitchenTicket> = {}) => ticket({ kot_no: "K-0001", edited_at: at, edit_seen: false, edit_changes: changes, ...over });
+
+  test("the ticket shows ORDER EDITED – PLEASE CHECK with + added and struck-through removed lines, until Seen", async () => {
+    const spy = makeCallable({ "queries.listKitchenTickets": { tickets: [edited("2026-12-25T10:00:00.000Z")] }, "kitchen.markEditSeen": { id: "kt_1" } });
+    callable.fn = spy;
+    localStorage.setItem("kds.autoPrint", "0");
+    renderScreen(<KitchenScreen />);
+    expect(await screen.findByText("ORDER EDITED – PLEASE CHECK")).toBeInTheDocument();
+    expect(screen.getByText("+ 1 Dal Fry — no garlic")).toBeInTheDocument();
+    expect(screen.getByText("− 1 Veg Roll").closest("s")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Seen" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("kitchen", "markEditSeen", { id: "kt_1" }));
+  });
+
+  test("once seen, the banner is gone", async () => {
+    callable.fn = makeCallable({ "queries.listKitchenTickets": { tickets: [edited("2026-12-25T10:00:00.000Z", { edit_seen: true })] } });
+    localStorage.setItem("kds.autoPrint", "0");
+    renderScreen(<KitchenScreen />);
+    await screen.findByText("Masala Dosa");
+    expect(screen.queryByText("ORDER EDITED – PLEASE CHECK")).toBeNull();
+  });
+
+  test("an edit auto-prints an EDITED KOT once; a later edit prints again", async () => {
+    const board = { tickets: [ticket({ kot_no: "K-0001" })] };
+    const spy = makeCallable({
+      "queries.listKitchenTickets": () => ({ tickets: board.tickets }),
+      "kitchen.printKot": (b: { id: string; edit?: boolean }) => b.edit
+        ? { ...board.tickets[0], items: undefined, edited: true, reprint: false, lines: [{ name: "Dal Fry", qty: 1, note: "no garlic", sign: "+" }, { name: "Veg Roll", qty: 1, note: "", sign: "−" }] }
+        : { ...board.tickets[0], items: undefined, reprint: false, lines: [] },
+    });
+    callable.fn = spy;
+    const printed: string[] = [];
+    vi.spyOn(window, "print").mockImplementation(() => { printed.push(document.querySelector(".print-area .kot-slip")?.textContent ?? ""); });
+    renderScreen(<KitchenScreen />);
+    await screen.findByText("K-0001");
+    board.tickets = [edited("2026-12-25T10:00:00.000Z")];
+    realtime.cb({ type: "ticket.edited" });
+    await waitFor(() => expect(printed).toHaveLength(1));
+    expect(spy).toHaveBeenCalledWith("kitchen", "printKot", { id: "kt_1", edit: true });
+    expect(printed[0]).toMatch(/EDITED KOT/);
+    expect(printed[0]).toMatch(/K-0001/);
+    expect(printed[0]).toMatch(/\+ 1 × Dal Fry/);
+    expect(printed[0]).toMatch(/− 1 × Veg Roll/);
+    realtime.cb({ type: "ticket.updated" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(printed).toHaveLength(1);
+    board.tickets = [edited("2026-12-25T10:05:00.000Z")];
+    realtime.cb({ type: "ticket.edited" });
+    await waitFor(() => expect(printed).toHaveLength(2));
+  });
+});

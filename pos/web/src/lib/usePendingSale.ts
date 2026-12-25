@@ -26,6 +26,8 @@ export interface SaleDraft {
   lines: PendingLine[];
   discount: string;
   discountMode?: string;
+  acHall?: boolean;
+  packing?: string;
 }
 
 export type LookupState = "checking" | "unbilled" | "unknown";

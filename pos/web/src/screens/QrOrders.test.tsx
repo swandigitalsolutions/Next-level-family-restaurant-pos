@@ -304,3 +304,59 @@ describe("a guest order goes on the table bill at accept", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith("qrOrdersAdmin", "setQrOrderStatus", { ref: "ref1", status: "CANCELLED", reason: "guest left" }));
   });
 });
+
+/* 25 Dec 2026: a waiter asks to edit or delete an accepted order; billing decides. */
+describe("waiters' edit and delete requests", () => {
+  const editReq = {
+    id: "ocr_1", kind: "edit" as const, order_ref: "w1", order_no: "WTR-000012", table_no: "7", waiter: "ravi", reason: null,
+    requested_at: new Date().toISOString(),
+    added: [{ name: "Paneer Tikka", qty: 1, note: "no onion" }], removed: [{ name: "Butter Naan", qty: 2 }], new_total: 540,
+  };
+  const deleteReq = { ...editReq, id: "ocr_2", kind: "delete" as const, order_no: "WTR-000013", reason: "Guest left", added: [], removed: [], new_total: null };
+  const board = (over: Record<string, unknown> = {}) => makeCallable({ "queries.qrAdminOrders": { orders: [order()], change_requests: [editReq, deleteReq] }, ...over });
+
+  test("each request is a card at the top: what it adds and removes and the new total, or the delete reason", async () => {
+    callable.fn = board();
+    renderScreen(<QrOrdersScreen />);
+    const card = (await screen.findByText("WTR-000012 · Table 7 · EDIT REQUEST by ravi")).closest(".board-req") as HTMLElement;
+    expect(within(card).getByText("+ 1 Paneer Tikka — no onion")).toBeInTheDocument();
+    const removed = within(card).getByText("− 2 Butter Naan");
+    expect(removed.closest("s")).not.toBeNull();
+    expect(within(card).getByText("New total ₹540.00")).toBeInTheDocument();
+    const del = screen.getByText("WTR-000013 · Table 7 · DELETE REQUEST by ravi").closest(".board-req") as HTMLElement;
+    expect(within(del).getByText("Reason: Guest left")).toBeInTheDocument();
+    // Above the orders.
+    expect(card.compareDocumentPosition(screen.getByText("QR-000001")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("Approve calls approveChangeRequest", async () => {
+    const spy = board({ "qrOrdersAdmin.approveChangeRequest": { id: "ocr_1", status: "APPROVED", order_ref: "w1", kind: "edit" } });
+    callable.fn = spy;
+    renderScreen(<QrOrdersScreen />);
+    const card = (await screen.findByText("WTR-000012 · Table 7 · EDIT REQUEST by ravi")).closest(".board-req") as HTMLElement;
+    await userEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("qrOrdersAdmin", "approveChangeRequest", { id: "ocr_1" }));
+    expect(await screen.findByText("WTR-000012: edit approved. The kitchen has been told.")).toBeInTheDocument();
+  });
+
+  test("Reject needs a reason, then calls rejectChangeRequest with it", async () => {
+    const spy = board({ "qrOrdersAdmin.rejectChangeRequest": { id: "ocr_2", status: "REJECTED" } });
+    callable.fn = spy;
+    renderScreen(<QrOrdersScreen />);
+    const card = (await screen.findByText("WTR-000013 · Table 7 · DELETE REQUEST by ravi")).closest(".board-req") as HTMLElement;
+    await userEvent.click(within(card).getByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog", { name: /Reject the delete request for WTR-000013/ });
+    const go = within(dialog).getByRole("button", { name: "Reject request" });
+    expect(go).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/Reason/), "Food is ready");
+    await userEvent.click(go);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("qrOrdersAdmin", "rejectChangeRequest", { id: "ocr_2", reason: "Food is ready" }));
+  });
+
+  test("an order edited while pending shows an Edited pill", async () => {
+    callable.fn = makeCallable({ "queries.qrAdminOrders": { orders: [order({ edited_at: new Date().toISOString() } as Partial<QrOrder>)] } });
+    renderScreen(<QrOrdersScreen />);
+    const ref = await screen.findByText("QR-000001");
+    expect(within(ref.closest(".board-card") as HTMLElement).getByText("Edited")).toBeInTheDocument();
+  });
+});

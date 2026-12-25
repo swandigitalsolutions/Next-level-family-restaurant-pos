@@ -153,6 +153,9 @@ function summaryRows(d: Pick<DayEndReport, "totals">): Array<[string, string]> {
     ["Bills", String(d.totals.bills)],
     ["Gross sales", money(d.totals.gross)],
     ["Discounts", `−${money(d.totals.discount)}`],
+    // Shown only on days that had them, so a normal day's report reads as before.
+    ...(d.totals.ac_charge ? [["AC Hall Charges", money(d.totals.ac_charge)] as [string, string]] : []),
+    ...(d.totals.packing_charge ? [["Packing Charges", money(d.totals.packing_charge)] as [string, string]] : []),
     ["Tax", money(d.totals.tax)],
     ["Round off", signed(d.totals.round_off)],
     ["Net sales", money(d.totals.net)],

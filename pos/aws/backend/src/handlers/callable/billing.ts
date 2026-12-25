@@ -12,7 +12,7 @@ import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { dispatch } from "../../lib/callable";
 import { HttpError, assertRole } from "../../lib/authz";
-import { computeFoodBill, computeAlcoholBill, splitSettlement, mergeLines, CleanFoodLine, round2, toPaise, paymentMethodOf, isOwnerAccount, OWNER_ACCOUNT, dateKey } from "../../lib/money";
+import { computeFoodBill, computeAlcoholBill, splitSettlement, mergeLines, CleanFoodLine, round2, toPaise, paymentMethodOf, isOwnerAccount, OWNER_ACCOUNT, dateKey, billChargesOf, NO_CHARGES, type BillCharges } from "../../lib/money";
 import { peekCounter, commitCounter, nextKotNo, CounterName } from "../../lib/counters";
 import { readStockSnapshots, applyStockWrites } from "../../lib/stock";
 import { buildBillRow, insertBill } from "../../lib/billDoc";
@@ -91,6 +91,23 @@ async function settledResult(client: { query: (q: string, p: unknown[]) => Promi
   };
 }
 
+/** 25 Dec 2026: the AC Hall / Packing charges a till asked for (migration 023).
+ * Food bills only: any other bill that asks for a real charge is refused, so a
+ * bar or cafe till can never add one by mistake; an explicit off / 0 is fine. */
+function chargesFor(body: any, isFood: boolean): BillCharges {
+  if (isFood) return billChargesOf(body?.ac_hall, body?.packing_charge);
+  const p = body?.packing_charge;
+  const asksPacking = p != null && p !== "" && Number(p) !== 0;
+  if (body?.ac_hall === true || asksPacking) {
+    throw new HttpError(422, "invalid-argument", "AC Hall and Packing charges are for food bills only.");
+  }
+  return NO_CHARGES;
+}
+
+/** Audit detail for the charges, only when a bill carries any. */
+const chargeDetails = (c: { acCharge?: number; packingCharge?: number }) =>
+  (c.acCharge || c.packingCharge) ? { ac_charge: c.acCharge ?? 0, packing_charge: c.packingCharge ?? 0 } : {};
+
 /** A food or cafe line as stored on a bill; the GST fields only when the bill carries GST. */
 /** #36/#50: a till may take at most MAX_TILL_DISCOUNT_PCT of the bill before
  * tax, compared in paise; more needs a manager or admin. */
@@ -157,11 +174,16 @@ export const handler = dispatch({
     const allowedKinds: Kind[] = type === "FOOD" ? ["food"] : type === "CAFE" ? ["cafe"] : ["alcohol"];
     const rawItems = await priceFromCatalog(await getPool(), Array.isArray(body?.items) ? body.items : [], allowedKinds);
     const isAlc = type === "ALCOHOL";
+    // Owner's account: nothing is charged, so no AC Hall or Packing either.
+    const charges = owner ? NO_CHARGES : chargesFor(body, type === "FOOD");
     const computed = isAlc
       ? computeAlcoholBill(rawItems, owner ? 0 : body?.discount)
       // Food and cafe carry GST only at a rate the cashier chose from the GST
       // slabs (README rule 2). The old free-form tax_percent stays ignored.
-      : computeFoodBill(rawItems, owner ? 0 : body?.discount, owner ? 0 : body?.gst_percent);
+      : computeFoodBill(rawItems, owner ? 0 : body?.discount, owner ? 0 : body?.gst_percent, charges);
+    const billCharges = "acCharge" in computed
+      ? { acCharge: computed.acCharge, packingCharge: computed.packingCharge, chargesTax: computed.chargesTax }
+      : {};
     if (owner) Object.assign(computed, { tax: 0, roundOff: 0, grandTotal: 0 }); // items at full value, nothing charged
     assertDiscountAllowed(caller.role, computed.discount, computed.subtotal);
 
@@ -202,14 +224,14 @@ export const handler = dispatch({
           billNo, type: type as "FOOD" | "ALCOHOL" | "CAFE", source: type === "CAFE" ? "cafe" : undefined,
           tableId, tableSessionId, customerName, customerPhone, subtotal: computed.subtotal, discount: computed.discount,
           tax: computed.tax, roundOff: computed.roundOff, grandTotal: computed.grandTotal, paymentMethod, createdByUid: caller.uid, createdAt, items: billItems as never,
-          clientRef, note,
+          clientRef, note, ...billCharges,
         });
         await insertBill(client, billId, row);
         const oversold = await applyStockWrites(client, stockSnaps, computed.items.map((l: any) => ({ itemId: l.itemId, delta: -l.qty })));
         for (const o of oversold) {
           await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "stock.oversold", entityType: "catalog_item", entityId: o.itemId, details: { bill_no: billNo, had: o.had, sold: o.sold } });
         }
-        await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "bill.create", entityType: type === "FOOD" ? "food_bill" : type === "CAFE" ? "cafe_bill" : "alcohol_bill", entityId: billId, details: { bill_no: billNo, grand_total: computed.grandTotal } });
+        await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "bill.create", entityType: type === "FOOD" ? "food_bill" : type === "CAFE" ? "cafe_bill" : "alcohol_bill", entityId: billId, details: { bill_no: billNo, grand_total: computed.grandTotal, ...chargeDetails(billCharges) } });
         if (owner) await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "owner_account.settle", entityType: "bill", entityId: billId, details: { bill_nos: [billNo], value: computed.subtotal, note } });
         // A direct or cafe sale is cooked too: its KOT commits with the bill, so a
         // retry never sends it twice. A table's dishes went when they were saved.
@@ -326,7 +348,7 @@ export const handler = dispatch({
       const rawItems: any[] = Array.isArray(sess.items) ? sess.items : [];
       if (rawItems.length === 0) throw new HttpError(409, "failed-precondition", "Add at least one item before settling the table");
       const lines = mergeLines(rawItems.map(toSessionLine));
-      const settlement = owner ? splitSettlement(lines, 0, 0) : splitSettlement(lines, body?.discount, body?.gst_percent);
+      const settlement = owner ? splitSettlement(lines, 0, 0) : splitSettlement(lines, body?.discount, body?.gst_percent, chargesFor(body, true));
       assertDiscountAllowed(caller.role, settlement.discount, settlement.subtotal);
 
       const stockSnaps = await readStockSnapshots(client, lines.map((l) => l.itemId));
@@ -348,6 +370,7 @@ export const handler = dispatch({
           billNo, type: g.kind === "food" ? "FOOD" : "ALCOHOL", tableId: sess.table_id, tableSessionId: sessionId,
           customerName: sess.customer_name, customerPhone: sess.customer_phone, subtotal: g.subtotal, discount: g.discount,
           tax: owner ? 0 : g.tax, roundOff: owner ? 0 : g.roundOff, grandTotal: owner ? 0 : g.total, paymentMethod, createdByUid: caller.uid, createdAt,
+          acCharge: g.acCharge, packingCharge: g.packingCharge, chargesTax: g.chargesTax,
           items: (owner ? billItems.map((l: any) => ({ ...l, taxAmount: 0 })) : billItems) as never, note,
         });
         await insertBill(client, billId, row);
@@ -362,7 +385,7 @@ export const handler = dispatch({
       await client.query("UPDATE table_sessions SET status='settled', settled_at=$2, settled_bill_ids=$3 WHERE id=$1", [sessionId, createdAt, billIds]);
       await client.query("UPDATE restaurant_tables SET status='available', open_session_id=NULL, updated_at=$2 WHERE id=$1", [sess.table_id, createdAt]);
       const grandTotal = owner ? 0 : settlement.grandTotal;
-      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.settle", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no, grand_total: grandTotal, discount: settlement.discount } });
+      await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "table.settle", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no, grand_total: grandTotal, discount: settlement.discount, ...chargeDetails(settlement) } });
       if (owner) await auditInTx(client, { actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "owner_account.settle", entityType: "table_session", entityId: sessionId, details: { table_no: sess.table_no, bill_nos: bills.map((x) => x.bill_no), value: settlement.subtotal, note } });
 
       return { table_no: sess.table_no, session_id: sessionId, bills, subtotal: settlement.subtotal, tax: owner ? 0 : settlement.tax, discount: settlement.discount, grand_total: grandTotal, payment_method: paymentMethod };

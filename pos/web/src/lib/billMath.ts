@@ -50,6 +50,26 @@ export interface PreviewBill {
   discount: number;
   roundOff: number;
   total: number;
+  /** AC Hall and Packing charges (FOOD bill only; 0 on the bar bill). */
+  acCharge: number;
+  packingCharge: number;
+}
+
+/** Mirrors the server's AC_HALL_CHARGE / MAX_PACKING_CHARGE (lib/config.ts). */
+export const AC_HALL_CHARGE = 15;
+export const MAX_PACKING_CHARGE = 2000;
+
+/** Charges on the food bill, in rupees. */
+export interface PreviewCharges { ac: number; packing: number }
+
+/** What is wrong with a typed packing charge, said inline, or undefined. Blank means none. */
+export function packingError(raw: string): string | undefined {
+  const t = String(raw ?? "").trim();
+  if (t === "") return undefined;
+  const n = Number(t);
+  if (!Number.isFinite(n)) return "Packing charges must be a number.";
+  if (n < 0) return "Packing charges can't be negative.";
+  if (toPaise(n) > MAX_PACKING_CHARGE * 100) return `Packing charges can't exceed ₹${MAX_PACKING_CHARGE.toLocaleString("en-IN")}.`;
 }
 
 /** Tax before any discount, per line — what a percentage discount is worked out against. */
@@ -94,7 +114,9 @@ export function splitGst(tax: number): { cgst: number; sgst: number } {
  * discounted value. `foodGst` is the GST rate chosen for the food (or cafe)
  * bill; bar lines keep their own rates.
  */
-export function previewBills(lines: PreviewLine[], discount: number, foodGst = 0): PreviewBill[] {
+export function previewBills(lines: PreviewLine[], discount: number, foodGst = 0, charges: PreviewCharges = { ac: 0, packing: 0 }): PreviewBill[] {
+  const acP = toPaise(charges.ac);
+  const packingP = toPaise(charges.packing);
   const groups = [
     { type: "FOOD" as const, lines: lines.filter((l) => l.kind !== "alcohol") },
     { type: "ALCOHOL" as const, lines: lines.filter((l) => l.kind === "alcohol") },
@@ -109,9 +131,13 @@ export function previewBills(lines: PreviewLine[], discount: number, foodGst = 0
     const discP = isLast ? leftP : subtotalP ? Math.round((discountP * subP) / subtotalP) : 0;
     leftP -= discP;
     const shares = allocatePaise(discP, totals);
-    const taxP = g.lines.reduce((s, l, k) => s + (g.type === "ALCOHOL" ? lineTaxPaise(totals[k] - shares[k], l.taxRate) : lineTaxPaise(totals[k] - shares[k], foodGst, true)), 0);
-    const payableP = Math.max(0, subP + taxP - discP);
+    const itemsTaxP = g.lines.reduce((s, l, k) => s + (g.type === "ALCOHOL" ? lineTaxPaise(totals[k] - shares[k], l.taxRate) : lineTaxPaise(totals[k] - shares[k], foodGst, true)), 0);
+    // The charges sit on the FOOD bill, each taxed at the food rate like a line (server chargesTaxPaise).
+    const [gAc, gPack] = g.type === "FOOD" ? [acP, packingP] : [0, 0];
+    const chargesTaxP = foodGst > 0 ? lineTaxPaise(gAc, foodGst, true) + lineTaxPaise(gPack, foodGst, true) : 0;
+    const taxP = itemsTaxP + chargesTaxP;
+    const payableP = Math.max(0, subP - discP + gAc + gPack + taxP);
     const roundP = roundOffPaise(payableP);
-    return { type: g.type, subtotal: subP / 100, tax: taxP / 100, discount: discP / 100, roundOff: roundP / 100, total: (payableP + roundP) / 100 };
+    return { type: g.type, subtotal: subP / 100, tax: taxP / 100, discount: discP / 100, roundOff: roundP / 100, total: (payableP + roundP) / 100, acCharge: gAc / 100, packingCharge: gPack / 100 };
   });
 }

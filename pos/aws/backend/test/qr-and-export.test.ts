@@ -324,7 +324,7 @@ test("CSV export: walk-in, one status column, CGST/SGST and round off", async ()
 
   await withFakeVerifier({ "custom:role": "manager", sub: "u_m" }, async (exportReport) => {
     const [head, ...rows] = ((await exportReport(exportEvent({ type: "all" }))).body as string).split("\r\n");
-    assert.equal(head, "Type,Bill No,Date,Customer,Phone,Subtotal,Discount,CGST,SGST,Tax,Round Off,Grand Total,Payment Method,Status,Cancelled By,Cancel Reason");
+    assert.equal(head, "Type,Bill No,Date,Customer,Phone,Subtotal,Discount,CGST,SGST,Tax,Round Off,Grand Total,Payment Method,Status,Cancelled By,Cancel Reason,AC Hall Charges,Packing Charges");
     const cells = (no: string) => rows.find((r) => r.includes(no))!.split(",");
     const food = cells("FOOD-000001");
     assert.deepEqual([food[3], food[4]], ["Walk-in", ""]);
@@ -332,6 +332,7 @@ test("CSV export: walk-in, one status column, CGST/SGST and round off", async ()
     assert.equal(food[13], "confirmed");
     const bar = cells("ALC-000001");
     assert.deepEqual(bar.slice(7, 10), ["", "", "36.00"]);
-    assert.deepEqual(bar.slice(13), ["cancelled", "mgr", "Wrong table"]);
+    assert.deepEqual(bar.slice(13, 16), ["cancelled", "mgr", "Wrong table"]);
+    assert.deepEqual(bar.slice(16), ["0.00", "0.00"]); // AC Hall, Packing (appended 25 Dec 2026)
   });
 });

@@ -7,6 +7,9 @@
  * priced and offered by the same lib/qrLines. This module only adds what a
  * signed-in waiter needs on top: their tables, the menu, placing an order,
  * their own orders, cancelling a pending one, and resubmitting a rejected one.
+ * Since 25 Dec 2026 a waiter also edits a pending order in place, and asks
+ * billing (order_change_requests, migration 024) to edit or delete one that
+ * has been accepted, until its food is served.
  *
  * Ownership is always part of the SQL (waiter_uid = the caller), never a
  * filter after the fetch, and another waiter's order answers 404 - the same as
@@ -16,13 +19,14 @@ import { createHash, randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { dispatch } from "../../lib/callable";
 import { assertRole, HttpError, type Caller } from "../../lib/authz";
-import { WAITER_ROLES, WAITER_SUPPORT_ROLES, MAX_QR_LINES, MAX_WAITER_ORDER_NOTE, MAX_REASON, RESTAURANT_TZ } from "../../lib/config";
-import { dateKey } from "../../lib/money";
+import { WAITER_ROLES, WAITER_SUPPORT_ROLES, MAX_QR_LINES, MAX_QR_LINE_QTY, MAX_WAITER_ORDER_NOTE, MAX_REASON, RESTAURANT_TZ } from "../../lib/config";
+import { dateKey, round2 } from "../../lib/money";
 import { getPool, withTransaction } from "../../lib/db";
 import { peekCounter, commitCounter } from "../../lib/counters";
 import { broadcast, notifyWaiter } from "../../lib/broadcastClient";
 import { auditInTx } from "../../lib/audit";
-import { buildQrMenu, priceQrLines, QrLineError } from "../../lib/qrLines";
+import { buildQrMenu, cleanLineNote, priceQrLines, QrLineError, type QrLine } from "../../lib/qrLines";
+import { diffOrderLines, isNoChange, keepOriginalPrices, orderTotals, type OrderDiff, type OrderLine } from "../../lib/orderChange";
 import { waiterDisplayStatus } from "../../lib/waiterStatus";
 import { kitchenTicketRow } from "../../lib/ticketRow";
 import { cleanText } from "../../lib/cleanText";
@@ -36,9 +40,16 @@ const CLIENT_REF_RE = /^[A-Za-z0-9_-]{22,128}$/;
 const unprocessable = (message: string) => new HttpError(422, "invalid-argument", message);
 const notFound = () => new HttpError(404, "not-found", "Order not found");
 
+const iso = (t: unknown) => (t ? new Date(t as string).toISOString() : null);
+
 /** What the tablet shows for one of its orders. Money is the waiter's own
- * order total (they quote it to the table); nothing about the table bill. */
-export function waiterOrderView(r: any) {
+ * order total (they quote it to the table); nothing about the table bill.
+ * `requests` are the order's order_change_requests rows, if any. */
+export function waiterOrderView(r: any, requests: any[] = []) {
+  const pending = requests.find((q) => q.status === "PENDING");
+  const decided = requests
+    .filter((q) => q.status === "APPROVED" || q.status === "REJECTED")
+    .sort((a, b) => new Date(b.decided_at).getTime() - new Date(a.decided_at).getTime())[0];
   return {
     ref: r.public_ref, order_no: r.order_no, table_id: r.table_id, table_no: r.table_no,
     status: r.status, kitchen_status: r.kitchen_status ?? null, display_status: waiterDisplayStatus(r),
@@ -49,8 +60,37 @@ export function waiterOrderView(r: any) {
     resubmitted_from: r.resubmitted_from ?? null,
     resubmitted_from_no: r.resubmitted_from_no ?? null,
     created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
+    edited: !!r.edited_at,
+    pending_request: pending ? { id: pending.id, kind: pending.kind, requested_at: iso(pending.requested_at) } : null,
+    last_decision: decided ? { kind: decided.kind, status: decided.status, note: decided.decision_note ?? null, at: iso(decided.decided_at) } : null,
   };
 }
+
+/** The order_change_requests of these orders, by order ref: one query, not one per order. */
+async function requestsByOrder(db: { query: PoolClient["query"] }, refs: string[]): Promise<Map<string, any[]>> {
+  const out = new Map<string, any[]>();
+  if (!refs.length) return out;
+  const rows = (await db.query("SELECT * FROM order_change_requests WHERE order_ref = ANY($1::text[]) ORDER BY requested_at", [refs])).rows;
+  for (const r of rows) out.set(r.order_ref, [...(out.get(r.order_ref) ?? []), r]);
+  return out;
+}
+
+/** More than the tracked stock of a dish (a sold-out one is refused when priced). */
+async function assertInStock(db: { query: PoolClient["query"] }, wanted: Map<string, number>): Promise<void> {
+  if (!wanted.size) return;
+  const stock = (await db.query("SELECT id, name, stock_qty FROM catalog WHERE id = ANY($1::text[])", [[...wanted.keys()]])).rows;
+  for (const s of stock) {
+    if (s.stock_qty !== null && Number(s.stock_qty) < (wanted.get(s.id) ?? 0)) {
+      throw unprocessable(`Only ${Number(s.stock_qty)} ${s.name} left. Please lower the quantity.`);
+    }
+  }
+}
+
+const qtyById = (lines: Array<{ itemId: string; qty: number }>) => {
+  const m = new Map<string, number>();
+  for (const l of lines) m.set(l.itemId, (m.get(l.itemId) ?? 0) + Number(l.qty));
+  return m;
+};
 
 interface NewOrder { tableId: string; items: unknown; note: unknown; clientRef: unknown; resubmittedFrom?: string }
 
@@ -103,14 +143,7 @@ async function placeOrder(caller: Caller, input: NewOrder): Promise<Record<strin
     throw e;
   }
   // More than the tracked stock (a sold-out item is already refused above).
-  const wanted = new Map<string, number>();
-  for (const l of priced.lines) wanted.set(l.itemId, (wanted.get(l.itemId) ?? 0) + l.qty);
-  const stock = (await pool.query("SELECT id, name, stock_qty FROM catalog WHERE id = ANY($1::text[])", [[...wanted.keys()]])).rows;
-  for (const s of stock) {
-    if (s.stock_qty !== null && Number(s.stock_qty) < (wanted.get(s.id) ?? 0)) {
-      throw unprocessable(`Only ${Number(s.stock_qty)} ${s.name} left. Please lower the quantity.`);
-    }
-  }
+  await assertInStock(pool, qtyById(priced.lines));
 
   const me = (await pool.query("SELECT username, full_name FROM users WHERE uid=$1", [caller.uid])).rows[0];
   const username = me?.username || caller.username || "waiter";
@@ -172,6 +205,139 @@ async function placeOrder(caller: Caller, input: NewOrder): Promise<Record<strin
   await notifyWaiter(caller.uid, "waiter_order.created", publicRef);
   const row = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1", [publicRef])).rows[0];
   return waiterOrderView(row);
+}
+
+/* ── 25 Dec 2026: editing and deleting an order ─────────────────────── */
+
+const SERVED = "This order has been served. Ask billing to change the bill.";
+const WAITING = "An edit or delete for this order is already waiting for billing.";
+const MOVED_ON = "This order just changed. Check it and try again.";
+const conflict = (message: string) => new HttpError(409, "failed-precondition", message);
+
+/** Shared input checks for an edited item list (as placeOrder's). */
+function editedItems(raw: unknown): unknown[] {
+  if (!Array.isArray(raw)) throw unprocessable("items must be a list.");
+  if (raw.length === 0) throw unprocessable("To remove everything, delete the order instead.");
+  if (raw.length > MAX_QR_LINES) throw unprocessable(`An order can have at most ${MAX_QR_LINES} different items.`);
+  if (raw.some((r: any) => typeof r?.qty !== "number")) throw unprocessable("Each quantity must be a whole number.");
+  return raw;
+}
+
+function clientRefOf(raw: unknown): string {
+  const clientRef = String(raw ?? "").trim();
+  if (!CLIENT_REF_RE.test(clientRef)) throw unprocessable("clientRef is required (22-128 letters, digits, - or _).");
+  return clientRef;
+}
+
+/**
+ * Price an edited item list against the order it edits. A dish already on the
+ * order keeps its line (name, kind, price and tax rate as ordered) with the new
+ * quantity and note, so a dish that has since sold out or left the menu can
+ * still be lowered or removed. A new dish is priced from the menu as a new
+ * order is. Only a quantity that goes UP must be available.
+ */
+async function priceEdit(db: { query: PoolClient["query"] }, current: OrderLine[], raw: unknown[]): Promise<OrderLine[]> {
+  const first = new Map<string, OrderLine>();
+  for (const l of current) if (!first.has(l.itemId)) first.set(l.itemId, l);
+  const isKept = (r: any) => first.has(String(r?.id ?? ""));
+  const out: OrderLine[] = [];
+  try {
+    const fresh = raw.some((r) => !isKept(r)) ? (await priceQrLines(db as any, raw.filter((r) => !isKept(r)), { notes: true })).lines : [];
+    let k = 0;
+    for (const r of raw as any[]) {
+      if (!isKept(r)) { out.push(fresh[k++] as QrLine as OrderLine); continue; }
+      const qty = Number(r.qty);
+      if (!Number.isInteger(qty)) throw new QrLineError("That order contains an invalid item.");
+      if (qty <= 0 || qty > MAX_QR_LINE_QTY) throw new QrLineError(`Quantity must be between 1 and ${MAX_QR_LINE_QTY}.`);
+      const { note: _old, ...base } = first.get(String(r.id))!;
+      const note = cleanLineNote(r.note);
+      out.push({ ...base, qty, lineTotal: round2(Number(base.price) * qty), ...(note ? { note } : {}) });
+    }
+  } catch (e) {
+    if (e instanceof QrLineError) throw unprocessable(e.message);
+    throw e;
+  }
+  // A dish whose quantity goes up must still be on the menu and in stock.
+  const before = qtyById(current);
+  const up = new Map([...qtyById(out)].filter(([id, q]) => q > (before.get(id) ?? 0)));
+  const keptUp = [...up.keys()].filter((id) => first.has(id));
+  if (keptUp.length) {
+    const gone = (await db.query("SELECT name FROM catalog WHERE id = ANY($1::text[]) AND status <> 'active'", [keptUp])).rows[0];
+    if (gone) throw unprocessable(`${gone.name} is no longer on the menu. You can keep or lower its quantity.`);
+  }
+  await assertInStock(db, up);
+  return keepOriginalPrices(current, out);
+}
+
+/** Under the order's row lock: may this accepted order still be changed through billing? */
+async function assertRequestable(client: PoolClient, o: any): Promise<void> {
+  if (o.status === "NEW" && !o.kitchen_ticket_id) throw conflict("This order is still pending. Change it directly.");
+  if (o.status !== "ACCEPTED" || !o.kitchen_ticket_id) throw conflict("This order can no longer be changed.");
+  const t = (await client.query("SELECT status FROM kitchen_tickets WHERE id=$1", [o.kitchen_ticket_id])).rows[0];
+  if (!t || t.status === "DONE") throw conflict(SERVED);
+  if (t.status === "CANCELLED") throw conflict("This order has been cancelled.");
+  const s = o.table_session_id ? (await client.query("SELECT status FROM table_sessions WHERE id=$1", [o.table_session_id])).rows[0] : null;
+  if (!s || s.status !== "open") throw conflict("This table's bill has been settled. Ask billing to change it.");
+  if ((await client.query("SELECT 1 FROM order_change_requests WHERE order_ref=$1 AND status='PENDING'", [o.public_ref])).rowCount) throw conflict(WAITING);
+}
+
+/** The order as the tablet shows it, with its requests. */
+async function viewOf(db: { query: PoolClient["query"] }, ref: string) {
+  const row = (await db.query("SELECT * FROM qr_orders WHERE public_ref=$1", [ref])).rows[0];
+  return waiterOrderView(row, (await requestsByOrder(db, [ref])).get(ref) ?? []);
+}
+
+/** A resend of a request already made with this key: its result again, or a refusal. */
+async function replayRequest(retryKey: string, caller: Caller, ref: string, kind: "edit" | "delete") {
+  const pool = await getPool();
+  const prior = (await pool.query("SELECT * FROM order_change_requests WHERE retry_key=$1", [retryKey])).rows[0];
+  if (!prior) return null;
+  if (prior.order_ref !== ref || prior.requested_by_uid !== caller.uid || prior.kind !== kind) {
+    throw new HttpError(409, "already-exists", "This request was already sent with different details. Check My orders.");
+  }
+  return { mode: "requested" as const, order: await viewOf(pool, ref), deduplicated: true };
+}
+
+/** Insert one PENDING request for an accepted order, under its row lock. */
+async function fileRequest(
+  caller: Caller,
+  o: any,
+  req: { kind: "edit" | "delete"; items: OrderLine[] | null; reason: string | null; retryKey: string; audit: Record<string, unknown> },
+): Promise<string> {
+  const ref = o.public_ref as string;
+  let id: string;
+  try {
+    id = await withTransaction(async (client) => {
+      const cur = (await client.query("SELECT * FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2 FOR UPDATE", [ref, caller.uid])).rows[0];
+      if (!cur) throw notFound();
+      await assertRequestable(client, cur);
+      if (JSON.stringify(cur.items) !== JSON.stringify(o.items)) throw conflict(MOVED_ON);
+      const row = (await client.query(
+        `INSERT INTO order_change_requests (order_ref, kind, items, reason, requested_by_uid, requested_by_username, retry_key)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [ref, req.kind, req.items ? JSON.stringify(req.items) : null, req.reason, caller.uid, caller.username || null, req.retryKey],
+      )).rows[0];
+      await auditInTx(client, {
+        actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role,
+        action: req.kind === "edit" ? "waiter_order.edit_requested" : "waiter_order.delete_requested",
+        entityType: "qr_order", entityId: ref,
+        details: { order_no: cur.order_no, table_no: cur.table_no, request_id: row.id, ...req.audit },
+      });
+      return row.id as string;
+    }, TABLE_TX);
+  } catch (e: any) {
+    const c = String(e?.constraint ?? "");
+    if (e?.code === "23505" && c.includes("one_pending")) throw conflict(WAITING);
+    if (e?.code === "23505" && c.includes("retry_key")) {
+      const again = await replayRequest(req.retryKey, caller, ref, req.kind);
+      if (again) return again.order.pending_request?.id ?? "";
+    }
+    throw e;
+  }
+  // Billing's board rings with the request; the ref is the request, so each one rings once.
+  await broadcast("live_orders", { type: "qr_order.change_requested", ref: id }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+  await notifyWaiter(caller.uid, "waiter_order.change_requested", ref);
+  return id;
 }
 
 export const handler = dispatch({
@@ -260,7 +426,8 @@ export const handler = dispatch({
         WHERE o.waiter_uid=$1 AND o.date_key=$2 ORDER BY o.created_at DESC LIMIT 200`,
       [caller.uid, dateKey(new Date(), RESTAURANT_TZ)],
     )).rows;
-    return { orders: rows.map(waiterOrderView) };
+    const reqs = await requestsByOrder(pool, rows.map((r) => r.public_ref));
+    return { orders: rows.map((r) => waiterOrderView(r, reqs.get(r.public_ref) ?? [])) };
   },
 
   /** Edit & resubmit: a new order linked to the caller's REJECTED one, which
@@ -317,5 +484,115 @@ export const handler = dispatch({
     // The same waiter's other tablets update too.
     await notifyWaiter(caller.uid, "waiter_order.cancelled", ref);
     return out;
+  },
+
+  /** Edit the caller's own order. Pending (billing has not acted): the order is
+   * changed in place. Accepted, until served: a request goes to billing, and
+   * nothing changes until billing approves it (qrOrdersAdmin). */
+  async editOrder(body, event) {
+    const caller = assertRole(event as any, WAITER_ROLES);
+    const ref = String(body?.ref ?? "");
+    if (!ref) throw unprocessable("ref is required");
+    const clientRef = clientRefOf(body?.clientRef);
+    const raw = editedItems(body?.items);
+    const note = body?.note === undefined ? undefined : cleanText(body.note, MAX_WAITER_ORDER_NOTE, "The order note");
+    const retryKey = `w:${caller.uid}:${clientRef}`;
+    const pool = await getPool();
+    const o = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2", [ref, caller.uid])).rows[0];
+    if (!o) throw notFound();
+    const replayed = await replayRequest(retryKey, caller, ref, "edit");
+    if (replayed) return replayed;
+    const current: OrderLine[] = o.items || [];
+    const lines = await priceEdit(pool, current, raw);
+    const diff: OrderDiff = diffOrderLines(current, lines);
+    const totals = orderTotals(lines);
+
+    if (o.status === "NEW" && !o.kitchen_ticket_id) {
+      const sameLines = JSON.stringify(lines.map((l) => [l.itemId, l.qty, l.note ?? null])) === JSON.stringify(current.map((l) => [l.itemId, Number(l.qty), l.note ?? null]));
+      if (sameLines && (note === undefined || note === (o.note ?? null))) {
+        // A resend of an edit that already landed answers as it did.
+        const done = (await pool.query(
+          "SELECT 1 FROM audit_log WHERE action='waiter_order.edit' AND entity_id=$1 AND details->>'retry_key'=$2 AND created_at > now() - interval '2 days' LIMIT 1",
+          [ref, retryKey],
+        )).rowCount;
+        if (done) return { mode: "edited" as const, order: await viewOf(pool, ref), deduplicated: true };
+        throw unprocessable("No changes to send.");
+      }
+      const row = await withTransaction(async (client) => {
+        const cur = (await client.query("SELECT * FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2 FOR UPDATE", [ref, caller.uid])).rows[0];
+        if (!cur) throw notFound();
+        // Billing accepted it a moment ago: the edit did not land.
+        if (cur.status === "ACCEPTED" || cur.kitchen_ticket_id) throw conflict("Billing just accepted this order. Send an edit request instead.");
+        if (cur.status !== "NEW") throw conflict("This order can no longer be edited.");
+        if (JSON.stringify(cur.items) !== JSON.stringify(o.items)) throw conflict(MOVED_ON);
+        const upd = (await client.query(
+          `UPDATE qr_orders SET items=$2, subtotal=$3, tax=$4, grand_total=$5, note=$6, edited_at=now(), updated_at=now()
+            WHERE public_ref=$1 RETURNING *`,
+          [ref, JSON.stringify(lines), totals.subtotal, totals.tax, totals.grandTotal, note === undefined ? cur.note : note],
+        )).rows[0];
+        await auditInTx(client, {
+          actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role,
+          action: "waiter_order.edit", entityType: "qr_order", entityId: ref,
+          details: { order_no: cur.order_no, table_no: cur.table_no, diff, retry_key: retryKey, grand_total_before: Number(cur.grand_total), grand_total: totals.grandTotal },
+        });
+        return upd;
+      }, TABLE_TX);
+      // Billing's card updates and rings; the ref carries the edit's time so each edit rings once.
+      await broadcast("live_orders", { type: "qr_order.edited", ref: `${ref}:${new Date(row.edited_at).getTime()}` }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+      await notifyWaiter(caller.uid, "waiter_order.edited", ref);
+      return { mode: "edited" as const, order: waiterOrderView(row, (await requestsByOrder(pool, [ref])).get(ref) ?? []) };
+    }
+
+    if (isNoChange(diff)) throw unprocessable("No changes to send.");
+    await fileRequest(caller, o, {
+      kind: "edit", items: lines, reason: null, retryKey,
+      audit: { diff, grand_total_before: Number(o.grand_total), grand_total: totals.grandTotal },
+    });
+    return { mode: "requested" as const, order: await viewOf(pool, ref) };
+  },
+
+  /** Ask billing to delete the caller's own accepted order, with a reason. */
+  async requestDelete(body, event) {
+    const caller = assertRole(event as any, WAITER_ROLES);
+    const ref = String(body?.ref ?? "");
+    if (!ref) throw unprocessable("ref is required");
+    const clientRef = clientRefOf(body?.clientRef);
+    const reason = cleanText(body?.reason, MAX_REASON, "The reason");
+    const pool = await getPool();
+    const o = (await pool.query("SELECT * FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2", [ref, caller.uid])).rows[0];
+    if (!o) throw notFound();
+    if (!reason) throw unprocessable("Give a reason for deleting this order.");
+    const retryKey = `w:${caller.uid}:${clientRef}`;
+    const replayed = await replayRequest(retryKey, caller, ref, "delete");
+    if (replayed) return replayed;
+    await fileRequest(caller, o, { kind: "delete", items: null, reason, retryKey, audit: { reason, grand_total: Number(o.grand_total) } });
+    return { mode: "requested" as const, order: await viewOf(pool, ref) };
+  },
+
+  /** Take back the caller's own request while billing has not decided it. */
+  async withdrawRequest(body, event) {
+    const caller = assertRole(event as any, WAITER_ROLES);
+    const ref = String(body?.ref ?? "");
+    if (!ref) throw unprocessable("ref is required");
+    const pool = await getPool();
+    const o = (await pool.query("SELECT order_no, table_no FROM qr_orders WHERE public_ref=$1 AND waiter_uid=$2", [ref, caller.uid])).rows[0];
+    if (!o) throw notFound();
+    await withTransaction(async (client) => {
+      const r = (await client.query(
+        `UPDATE order_change_requests SET status='WITHDRAWN', decided_at=now(), decided_by_uid=$2, decided_by_username=$3
+          WHERE order_ref=$1 AND status='PENDING' AND requested_by_uid=$2 RETURNING id, kind`,
+        [ref, caller.uid, caller.username || null],
+      )).rows[0];
+      if (!r) throw conflict("Nothing is waiting for billing on this order.");
+      await auditInTx(client, {
+        actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role,
+        action: "waiter_order.change_withdrawn", entityType: "qr_order", entityId: ref,
+        details: { order_no: o.order_no, table_no: o.table_no, request_id: r.id, kind: r.kind },
+      });
+    }, TABLE_TX);
+    // Billing's request card goes away; the type does not ring.
+    await broadcast("live_orders", { type: "qr_order.status", ref }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    await notifyWaiter(caller.uid, "waiter_order.change_withdrawn", ref);
+    return { ok: true };
   },
 });

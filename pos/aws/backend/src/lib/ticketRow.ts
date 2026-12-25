@@ -8,4 +8,8 @@ export const kitchenTicketRow = (r: any) => ({
   // The waiter who took the order (FEAT-W); null for guest and website orders.
   ordered_by: r.ordered_by_username ?? null,
   created_at: r.created_at ? new Date(r.created_at).toISOString() : null, ready_at: r.ready_at ? new Date(r.ready_at).toISOString() : null, done_at: r.done_at ? new Date(r.done_at).toISOString() : null,
+  // 25 Dec 2026: the last approved waiter edit, what it changed, and whether a cook has seen it.
+  edited_at: r.edited_at ? new Date(r.edited_at).toISOString() : null,
+  edit_changes: r.edit_changes ?? null,
+  edit_seen: !!(r.edited_at && r.edit_seen_at && new Date(r.edit_seen_at).getTime() >= new Date(r.edited_at).getTime()),
 });

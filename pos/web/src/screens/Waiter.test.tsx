@@ -249,3 +249,83 @@ describe("the waiter tablet", () => {
     expect(tab.textContent).toBe("My orders0");
   });
 });
+
+/* 25 Dec 2026: a waiter edits or deletes their own order. Pending: edited in
+   place. Accepted until served: the edit or delete goes to billing as a request. */
+describe("editing and deleting my orders", () => {
+  const accepted = order({ ref: "r2", order_no: "WTR-000002", status: "ACCEPTED", kitchen_status: "QUEUED", display_status: "ACCEPTED" });
+  const waiting = order({ ref: "r3", order_no: "WTR-000003", status: "ACCEPTED", kitchen_status: "PREPARING", display_status: "PREPARING", pending_request: { id: "ocr_1", kind: "delete", requested_at: new Date().toISOString() } });
+  const turnedDown = order({ ref: "r4", order_no: "WTR-000004", status: "ACCEPTED", kitchen_status: "READY", display_status: "READY", last_decision: { kind: "edit", status: "REJECTED", note: "Already cooking", at: new Date().toISOString() } });
+  const served = order({ ref: "r5", order_no: "WTR-000005", status: "ACCEPTED", kitchen_status: "DONE", display_status: "COMPLETED" });
+  const all = [order(), accepted, waiting, turnedDown, served];
+  const card = (no: string) => screen.getByText(no).closest(".wtr-ord") as HTMLElement;
+  async function toMyOrders(map: Record<string, unknown> = {}) {
+    const spy = makeCallable({ "waiter.listTables": { tables }, "waiter.listMyOrders": { orders: all }, "waiter.getMenu": menu, "waiter.tableOrders": { kots: [], waiting: [] }, ...map });
+    callable.fn.mockImplementation(spy);
+    renderScreen(<WaiterScreen />);
+    await userEvent.click(await screen.findByRole("tab", { name: /My orders/ }));
+    await screen.findByText("WTR-000002");
+    return spy;
+  }
+
+  test("each card offers what its status allows", async () => {
+    await toMyOrders();
+    const names = (no: string) => within(card(no)).queryAllByRole("button").map((b) => b.textContent);
+    expect(names("WTR-000001")).toEqual(["Edit order", "Cancel order"]);
+    expect(names("WTR-000002")).toEqual(["Edit order", "Delete order"]);
+    expect(names("WTR-000003")).toEqual(["Withdraw request"]);
+    expect(within(card("WTR-000003")).getByText("Delete requested – waiting for billing")).toBeInTheDocument();
+    expect(names("WTR-000005")).toEqual([]);
+  });
+
+  test("a rejected request shows billing's reason on the card", async () => {
+    await toMyOrders();
+    expect(within(card("WTR-000004")).getByText("Billing rejected your edit: Already cooking")).toBeInTheDocument();
+    expect(within(card("WTR-000004")).getByRole("button", { name: "Edit order" })).toBeInTheDocument();
+  });
+
+  test("editing an accepted order sends the edited lines to billing as a request", async () => {
+    const sent: any[] = [];
+    await toMyOrders({ "waiter.editOrder": (b: any) => { sent.push(b); return { mode: "requested", order: { ...accepted, pending_request: { id: "ocr_9", kind: "edit", requested_at: "" } } }; } });
+    await userEvent.click(within(card("WTR-000002")).getByRole("button", { name: "Edit order" }));
+    expect(await screen.findByRole("heading", { name: "Table T05 · edit order" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Note for the order")).toBeNull(); // an accepted order's changes are its dishes
+    await userEvent.click(within(screen.getByRole("group", { name: "Quantity of Chicken Tikka" })).getByRole("button", { name: "One more" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send edit to billing" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ ref: "r2", items: [{ id: "tikka", qty: 3 }], clientRef: expect.stringMatching(/^[A-Za-z0-9_-]{22,128}$/) });
+    expect(await screen.findByText("Edit sent to billing")).toBeInTheDocument();
+  });
+
+  test("editing a pending order saves it straight away", async () => {
+    const sent: any[] = [];
+    await toMyOrders({ "waiter.editOrder": (b: any) => { sent.push(b); return { mode: "edited", order: order({ edited: true }) }; } });
+    await userEvent.click(within(card("WTR-000001")).getByRole("button", { name: "Edit order" }));
+    await userEvent.click(within(await screen.findByRole("group", { name: "Quantity of Chicken Tikka" })).getByRole("button", { name: "One less" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ ref: "r1", items: [{ id: "tikka", qty: 1 }] });
+    expect(await screen.findByText("WTR-000001 updated")).toBeInTheDocument();
+  });
+
+  test("Delete asks for a reason before sending the request", async () => {
+    const sent: any[] = [];
+    await toMyOrders({ "waiter.requestDelete": (b: any) => { sent.push(b); return { mode: "requested", order: accepted }; } });
+    await userEvent.click(within(card("WTR-000002")).getByRole("button", { name: "Delete order" }));
+    const dialog = await screen.findByRole("dialog", { name: /Delete WTR-000002/ });
+    const go = within(dialog).getByRole("button", { name: "Send delete request" });
+    expect(go).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/Reason/), "Guest left");
+    await userEvent.click(go);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ ref: "r2", reason: "Guest left", clientRef: expect.stringMatching(/^[A-Za-z0-9_-]{22,128}$/) });
+    expect(await screen.findByText("Delete request sent to billing")).toBeInTheDocument();
+  });
+
+  test("Withdraw takes the waiting request back", async () => {
+    const spy = await toMyOrders({ "waiter.withdrawRequest": { ok: true } });
+    await userEvent.click(within(card("WTR-000003")).getByRole("button", { name: "Withdraw request" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("waiter", "withdrawRequest", { ref: "r3" }));
+    expect(await screen.findByText("Request withdrawn")).toBeInTheDocument();
+  });
+});

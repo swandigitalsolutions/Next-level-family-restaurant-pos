@@ -26,6 +26,12 @@ Every new QR and waiter order rings on your screen first. Accept it quickly: if 
 5. Press **Save & print**. The bill prints, and food goes to the **kitchen**.
    - Use **Save** only if the customer doesn't want a printed bill.
 
+**AC Hall and packing charges** (Food bill only)
+- Guests sitting in the **AC hall**? Turn on **AC Hall (+₹15)**. The bill shows **AC Hall Charges ₹15.00**. It is **Off** for every new bill.
+- A parcel? Type the amount in **Packing charges**. It starts at **0** for every bill and can be at most ₹2,000.
+- Both charges are added after the discount, and **GST is charged on them** at the food rate.
+- Both sit just under **Discount**, for a counter sale and for a table. On a table, set them before you settle the bill.
+
 **A table**
 1. Choose the table. It becomes busy.
 2. Add the items, then press **Send to kitchen**. A KOT prints there and the table stays open.
@@ -46,6 +52,15 @@ Every new QR and waiter order rings on your screen first. Accept it quickly: if 
 - A guest order accepted before the update may still show **Add to table bill**: press it, or it won't be charged.
 - **Waiter order you can't take:** press **Reject** and type a reason. The waiter sees it and can fix the order. Once accepted, a waiter order can still be **cancelled with a reason** until the kitchen marks it Done.
 - **Guest QR order you can't take:** press **Cancel** before the kitchen marks it Done. Once accepted, type a reason: its items come off the bill.
+
+**A waiter wants to change an accepted order**
+- The request **rings** and shows at the top of **QR orders**, under **Waiting for your approval**:
+  - **EDIT REQUEST**: the dishes to add (**+**) and to take off (crossed out), and the new total.
+  - **DELETE REQUEST**: the waiter's reason.
+- Press **Approve**: the table's bill changes, and the kitchen gets an alert and an **EDITED KOT**.
+- Press **Reject** and type a reason. The waiter sees the reason.
+- If the food has already been served, or the table settled, the request can't go through. The app turns it down and tells the waiter.
+- An order the waiter changed shows an **Edited** tag.
 
 **Reprint a bill**
 - Open **Bill history**, find the bill by number, name or phone, and print it. It prints marked **DUPLICATE**.
@@ -77,6 +92,14 @@ You sign in as `waiter`. You see **Tables & orders**.
 - **Rejected:** read the reason, press **Edit & resubmit**, fix the order and send it again.
 - **Cancel order:** you can cancel your own order **only while it is still Pending**.
 
+**Change an order you've sent**
+- **Still Pending** (billing hasn't accepted it yet): press **Edit order**, change the dishes, press **Save changes**. It changes at once.
+- **Accepted, Preparing or Ready**: press **Edit order**, add or remove dishes, then press **Send edit to billing**. Billing must approve it before the kitchen sees it.
+- To take the whole order back: press **Delete order** and type a reason. Billing must approve it.
+- While billing decides, the order says **Edit requested** or **Delete requested**. Changed your mind? Press **Withdraw request**.
+- If billing says no, you see **Billing rejected your edit** (or **delete**) and the reason.
+- Once the kitchen marks the order **Done** (served), it can't be changed.
+
 **Good to know**
 - You never handle money or bills. The cashier settles the table.
 - If sending fails or the screen says **offline**, check the Wi-Fi and press **Send to billing** again. The system recognises a resend, so the order is never placed twice.
@@ -105,6 +128,14 @@ You sign in as `kitchen`. You see **Kitchen orders**.
 - The KOT shows who sent the order: the waiter's name, or **Guest QR** (the customer ordered by QR code) or **Counter** (the cashier).
 - Press **Done** only when the food has really left the kitchen. After that it counts as **served** and can't be taken off the bill.
 - The printed KOT shows prices, unless the owner has switched them off. The kitchen screen never shows prices.
+
+**An edited order**
+- When billing approves a waiter's change, the ticket **rings**, the screen flashes and a red box shows **ORDER EDITED – PLEASE CHECK**:
+  - **+** dishes to add;
+  - crossed-out dishes to stop or leave out.
+- An **EDITED KOT** prints with only the changes. **Cook only the + lines from it, not the whole order again.**
+- Read the change, then press **Seen**. The red box goes on every kitchen screen.
+- If a waiter deletes the order, the ticket shows **Cancelled**. Stop cooking it.
 
 **At 4 am** the previous day's leftover tickets close by themselves, so the screen starts the day clean.
 

@@ -53,7 +53,14 @@ const where = (t: Pick<KitchenTicket, "source" | "table_label" | "ref">) =>
   t.source === "website" ? "WEBSITE PICKUP" : t.table_label ? `TABLE ${t.table_label}` : t.ref.startsWith("CAFE") ? "CAFE" : "COUNTER";
 
 /** #13: a ticket as kitchen.printKot gives it; rate, amount and total only when the owner has KOT prices on. */
-type Kot = Omit<KitchenTicket, "items"> & { reprint: boolean; lines: Array<{ name: string; qty: number; note: string; rate?: number; amount?: number }>; total?: number };
+type Kot = Omit<KitchenTicket, "items"> & {
+  reprint: boolean;
+  /** 25 Dec 2026: the revised KOT for an approved edit: only the changed lines, each signed + or −, never priced. */
+  edited?: boolean;
+  lines: Array<{ name: string; qty: number; note: string; rate?: number; amount?: number; sign?: "+" | "−" }>;
+  total?: number;
+};
+type PrintJob = { id: string; reprint?: boolean; edit?: boolean };
 
 /** #64: on a waiter order the ticket's customer name is the waiter's full name; the screen tile and the slip both show it. */
 const waiterOf = (t: Pick<KitchenTicket, "ordered_by" | "customer_name">) => (t.ordered_by ? `Waiter: ${t.customer_name || t.ordered_by}` : null);
@@ -64,6 +71,7 @@ function KotSlip({ kot }: { kot: Kot }) {
   return (
     <div className="receipt kot-slip">
       {kot.reprint && <strong>REPRINT</strong>}
+      {kot.edited && <strong>EDITED KOT</strong>}
       <strong>KOT {kot.kot_no ?? kot.ref}</strong>
       <div>{kot.ref}</div>
       <div>{where(kot)}</div>
@@ -72,7 +80,7 @@ function KotSlip({ kot }: { kot: Kot }) {
       <hr />
       {kot.lines.map((l, i) => (
         <div key={i}>
-          {l.qty} × {l.name}
+          {l.sign ? `${l.sign} ` : ""}{l.qty} × {l.name}
           {l.rate !== undefined && <> @ {money(l.rate)} = {money(l.amount)}</>}
           {l.note && <div>  - {l.note}</div>}
         </div>
@@ -90,6 +98,16 @@ const printedIds = (): Set<string> | null => {
   const raw = localStorage.getItem(PRINTED);
   return raw ? new Set<string>(JSON.parse(raw)) : null;
 };
+/** The same for approved edits: one key per edit, so a later edit of the same ticket prints again. */
+const PRINTED_EDITS = "kds.printedEdits";
+const editKey = (t: KitchenTicket) => `${t.id}@${t.edited_at}`;
+const printedEditKeys = (): Set<string> | null => {
+  const raw = localStorage.getItem(PRINTED_EDITS);
+  return raw ? new Set<string>(JSON.parse(raw)) : null;
+};
+const markPrintedEdits = (tickets: KitchenTicket[]) =>
+  localStorage.setItem(PRINTED_EDITS, JSON.stringify(tickets.filter((t) => t.edited_at).map(editKey)));
+const unseenEdit = (t: KitchenTicket) => Boolean(t.edited_at && t.edit_changes && !t.edit_seen);
 
 /** Ageing thresholds, in minutes. Tuned to a dhaba kitchen's own sense of late. */
 function ageClass(createdAt: string | null, now: number): string {
@@ -119,7 +137,7 @@ export function KitchenScreen() {
       (event) => {
         reload();
         const missedTickets = event.type === RESYNC_EVENT && Boolean((event.missed as { kitchen?: number } | undefined)?.kitchen);
-        if (event.type === "ticket.created" || missedTickets) {
+        if (event.type === "ticket.created" || event.type === "ticket.edited" || missedTickets) {
           setFlash(true);
           setTimeout(() => setFlash(false), 2500);
         }
@@ -130,8 +148,8 @@ export function KitchenScreen() {
 
   const tickets = data?.tickets ?? [];
 
-  async function printKots(ids: string[], reprint = false) {
-    const kots = await action.run(() => Promise.all(ids.map((id) => callable<Kot>("kitchen", "printKot", reprint ? { id, reprint } : { id }))));
+  async function printKots(jobs: PrintJob[]) {
+    const kots = await action.run(() => Promise.all(jobs.map((job) => callable<Kot>("kitchen", "printKot", job))));
     if (kots) setToPrint((p) => [...p, ...kots]);
   }
   const markPrinted = (ids: string[]) => localStorage.setItem(PRINTED, JSON.stringify(ids));
@@ -141,16 +159,28 @@ export function KitchenScreen() {
   useEffect(() => {
     if (!data || !autoPrint) return;
     const done = printedIds();
+    const doneEdits = printedEditKeys();
     const fresh = done ? data.tickets.filter((t) => !done.has(t.id)).map((t) => t.id) : [];
+    /* An approved edit prints a revised KOT of the changed lines once. Not for a
+       ticket printed whole just now: its KOT already has the edited items, and a
+       second slip saying "+ 1 Dal Fry" would get it cooked twice. */
+    const edits = done && doneEdits
+      ? data.tickets.filter((t) => unseenEdit(t) && !fresh.includes(t.id) && !doneEdits.has(editKey(t))).map((t) => t.id)
+      : [];
     markPrinted(data.tickets.map((t) => t.id));
-    if (fresh.length) printKots(fresh);
+    markPrintedEdits(data.tickets);
+    const jobs: PrintJob[] = [...fresh.map((id) => ({ id })), ...edits.map((id) => ({ id, edit: true }))];
+    if (jobs.length) printKots(jobs);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- printKots only reads stable setters
   }, [data, autoPrint]);
   useEffect(() => {
     if (toPrint.length) printWhenReady().then(() => setToPrint([]));
   }, [toPrint]);
   function toggleAutoPrint() {
-    if (!autoPrint) markPrinted(tickets.map((t) => t.id)); // what is on the board now was dealt with already
+    if (!autoPrint) { // what is on the board now was dealt with already
+      markPrinted(tickets.map((t) => t.id));
+      markPrintedEdits(tickets);
+    }
     localStorage.setItem("kds.autoPrint", autoPrint ? "0" : "1");
     setAutoPrint(!autoPrint);
   }
@@ -165,6 +195,13 @@ export function KitchenScreen() {
     if (!next) return;
     alarm.acknowledgeAll(); // touching the board is acknowledgement
     await action.run(() => callable("kitchen", "setKitchenTicketStatus", { id: ticket.id, status: next }));
+    reload();
+  }
+
+  /** A cook has read the edit: the banner goes, on every kitchen screen. */
+  async function markSeen(ticket: KitchenTicket) {
+    alarm.acknowledgeAll();
+    await action.run(() => callable("kitchen", "markEditSeen", { id: ticket.id }));
     reload();
   }
 
@@ -225,7 +262,23 @@ export function KitchenScreen() {
           {tickets.map((ticket) => {
             const next = NEXT[ticket.status];
             return (
-              <div key={ticket.id} className={`kds-ticket-wrap ${ageClass(ticket.created_at, now)} is-${ticket.status.toLowerCase()}`}>
+              <div key={ticket.id} className={`kds-ticket-wrap ${ageClass(ticket.created_at, now)} is-${ticket.status.toLowerCase()}${unseenEdit(ticket) ? " is-edited" : ""}`}>
+              {unseenEdit(ticket) && (
+                <div className="kds-edit" role="alert">
+                  <strong className="kds-edit-title">ORDER EDITED – PLEASE CHECK</strong>
+                  <ul className="kds-edit-lines">
+                    {(ticket.edit_changes?.added ?? []).map((a, i) => (
+                      <li key={`a${i}`} className="is-added">{`+ ${a.qty} ${a.name}${a.note ? ` — ${a.note}` : ""}`}</li>
+                    ))}
+                    {(ticket.edit_changes?.removed ?? []).map((r, i) => (
+                      <li key={`r${i}`} className="is-removed"><s>{`− ${r.qty} ${r.name}`}</s></li>
+                    ))}
+                  </ul>
+                  <button type="button" className="kds-edit-seen" onClick={() => markSeen(ticket)} disabled={action.busy}>
+                    Seen
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 className="kds-ticket"
@@ -260,7 +313,7 @@ export function KitchenScreen() {
 
                 <span className="kds-ticket-action">{ACTION_LABEL[ticket.status]}</span>
               </button>
-              <button type="button" className="kds-reprint" aria-label={`Reprint KOT ${ticket.kot_no ?? ticket.ref}`} onClick={() => printKots([ticket.id], true)} disabled={action.busy}>
+              <button type="button" className="kds-reprint" aria-label={`Reprint KOT ${ticket.kot_no ?? ticket.ref}`} onClick={() => printKots([{ id: ticket.id, reprint: true }])} disabled={action.busy}>
                 Reprint KOT
               </button>
               </div>

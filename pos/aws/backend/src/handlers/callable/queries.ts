@@ -29,6 +29,7 @@ import { nextKotNo } from "../../lib/counters";
 import { closePreviousDay } from "../../lib/dayClose";
 import { auditInTx } from "../../lib/audit";
 import { cleanText } from "../../lib/cleanText";
+import { diffOrderLines, orderTotals } from "../../lib/orderChange";
 
 
 const channelOf = (kind: string, salesChannel: string) => salesChannel || (kind === "cafe" ? "OUTSIDE_CAFE" : "RESTAURANT");
@@ -43,6 +44,7 @@ const billRow = (r: any) => ({
   id: r.id, bill_no: r.bill_no, type: r.type, source: r.source ?? null, table_id: r.table_id ?? null, table_session_id: r.table_session_id ?? null,
   website_order_id: r.website_order_id ?? null, website_order_no: r.website_order_no ?? null, customer_name: r.customer_name, customer_phone: r.customer_phone,
   subtotal: Number(r.subtotal), discount: Number(r.discount), tax: Number(r.tax), round_off: Number(r.round_off ?? 0), grand_total: Number(r.grand_total),
+  ac_charge: Number(r.ac_charge ?? 0), packing_charge: Number(r.packing_charge ?? 0),
   payment_method: r.payment_method, status: r.status, created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
   items: (r.items || []).map((it: any) => ({ item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal) })),
 });
@@ -92,6 +94,7 @@ const qrOrderRow = (r: any) => ({
   effective_status: guestStatus(r.status, r.kitchen_status),
   subtotal: Number(r.subtotal), tax: Number(r.tax), grand_total: Number(r.grand_total), pushed_to_bill: r.pushed_to_bill ? 1 : 0,
   table_session_id: r.table_session_id ?? null, created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
+  edited_at: r.edited_at ? new Date(r.edited_at).toISOString() : null,
   updated_at: r.updated_at ? new Date(r.updated_at).toISOString() : null,
   items: (r.items || []).map((it: any) => ({ item_kind: it.kind, item_name: it.itemName, brand: it.brand ?? "", bottle_size: it.bottleSize ?? "", price: Number(it.price), qty: Number(it.qty), tax_rate: Number(it.taxRate) || 0, line_total: Number(it.lineTotal), note: it.note ?? null })),
   // FEAT-W: who placed it, and what happened to a waiter order.
@@ -526,7 +529,23 @@ export const handler = dispatch({
     // escalated_at: when a manager was (or will be) called, for their catch-up read.
     let orders = rows.map((r) => ({ ...qrOrderRow(r), escalated_at: new Date(new Date(r.created_at).getTime() + ORDER_ESCALATE_MIN * 60_000).toISOString() }));
     if (scope === "active") orders = orders.filter((o) => o.status !== "SERVED" && o.status !== "CANCELLED" && o.status !== "REJECTED");
-    return { orders, status_flow: ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] };
+    // 25 Dec 2026: waiters' edit and delete requests still waiting for billing, any day.
+    const reqRows = (await pool.query(
+      `SELECT r.*, o.order_no, o.table_no, o.items AS order_items FROM order_change_requests r
+         JOIN qr_orders o ON o.public_ref = r.order_ref
+        WHERE r.status = 'PENDING' ORDER BY r.requested_at LIMIT 100`)).rows;
+    const change_requests = reqRows.map((r) => {
+      const d = r.kind === "edit" ? diffOrderLines(r.order_items || [], r.items || []) : { added: [], removed: [] };
+      return {
+        id: r.id, kind: r.kind, order_ref: r.order_ref, order_no: r.order_no, table_no: r.table_no,
+        waiter: r.requested_by_username ?? null, reason: r.reason ?? null,
+        requested_at: r.requested_at ? new Date(r.requested_at).toISOString() : null,
+        added: d.added.map((x) => ({ name: x.name, qty: x.qty, note: x.note })),
+        removed: d.removed.map((x) => ({ name: x.name, qty: x.qty })),
+        new_total: r.kind === "edit" ? orderTotals(r.items || []).grandTotal : null,
+      };
+    });
+    return { orders, change_requests, status_flow: ["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "CANCELLED"] };
   },
 
   async qrPulse(body, event) {

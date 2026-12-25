@@ -7,6 +7,9 @@
  *
  * Newest first here (the opposite of the kitchen screen) because reception
  * works the arrival queue, not the cooking queue.
+ *
+ * 25 Dec 2026: a waiter's request to edit or delete an accepted order sits at
+ * the top as its own card; billing approves or rejects it.
  */
 import { useCallback, useMemo, useState } from "react";
 import { useQuery, useTicker, useAction } from "../lib/useQuery";
@@ -16,7 +19,7 @@ import { elapsed, minutesSince, money, time } from "../lib/format";
 import { useAlarm } from "../alarm/useAlarm";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, Pill, Segmented, Sheet, Spinner, Toast, type PillTone } from "../components/ui";
 import { reasonError, cleanNote, MAX_REASON } from "../lib/waiterCart";
-import type { QrOrder, QrStatus } from "../lib/types";
+import type { ChangeRequest, QrOrder, QrStatus } from "../lib/types";
 import "./Boards.css";
 
 type Filter = QrStatus | "ALL" | "CLOSED";
@@ -68,7 +71,8 @@ export function QrOrdersScreen() {
   const [filter, setFilter] = useState<Filter>("ALL");
   const [source, setSource] = useState<Source>("all");
   const [ask, setAsk] = useState<ReasonAsk | null>(null);
-  const { data, error, initial, reload } = useQuery<{ orders: QrOrder[] }>("queries", "qrAdminOrders", { scope: "all" });
+  const { data, error, initial, reload } = useQuery<{ orders: QrOrder[]; change_requests?: ChangeRequest[] }>("queries", "qrAdminOrders", { scope: "all" });
+  const [declining, setDeclining] = useState<ChangeRequest | null>(null);
   const now = useTicker(1000);
   const action = useAction();
   const alarm = useAlarm();
@@ -132,6 +136,26 @@ export function QrOrdersScreen() {
     return out !== null;
   }
 
+  async function approveRequest(r: ChangeRequest) {
+    alarm.acknowledge("qr");
+    const out = await action.run(() => callable("qrOrdersAdmin", "approveChangeRequest", { id: r.id }));
+    if (out) flash(r.kind === "edit" ? `${r.order_no}: edit approved. The kitchen has been told.` : `${r.order_no} deleted. The kitchen has been told.`);
+    reload();
+  }
+
+  async function rejectRequest(r: ChangeRequest, reason: string) {
+    alarm.acknowledge("qr");
+    const out = await action.run(() => callable("qrOrdersAdmin", "rejectChangeRequest", { id: r.id, reason }));
+    if (out) {
+      setDeclining(null);
+      flash(`${r.order_no}: request rejected. The waiter sees why.`);
+    }
+    reload();
+  }
+
+  // Requests are waiters' only: not on the Guest QR view.
+  const requests = source === "guest" ? [] : data?.change_requests ?? [];
+
   async function confirmReason(reason: string) {
     if (!ask) return;
     const { order, kind } = ask;
@@ -179,6 +203,31 @@ export function QrOrdersScreen() {
       {action.error && <ErrorNote message={action.error} />}
       {error && <ErrorNote message={error} onRetry={reload} />}
 
+      {requests.length > 0 && (
+        <section className="board-requests" aria-label="Waiting for your approval">
+          {requests.map((r) => (
+            <Card key={r.id} className={`board-req is-${r.kind}`}>
+              <strong className="board-req-head">{`${r.order_no} · Table ${r.table_no} · ${r.kind === "edit" ? "EDIT" : "DELETE"} REQUEST by ${r.waiter ?? "a waiter"}`}</strong>
+              {r.kind === "edit" ? (
+                <>
+                  <ul className="board-req-lines">
+                    {r.added.map((l, i) => <li key={`a${i}`} className="is-added">{`+ ${l.qty} ${l.name}${l.note ? ` — ${l.note}` : ""}`}</li>)}
+                    {r.removed.map((l, i) => <li key={`r${i}`} className="is-removed"><s>{`− ${l.qty} ${l.name}`}</s></li>)}
+                  </ul>
+                  {r.new_total !== null && <p className="board-req-total">{`New total ${money(r.new_total)}`}</p>}
+                </>
+              ) : (
+                <p className="board-req-reason">{`Reason: ${r.reason ?? ""}`}</p>
+              )}
+              <div className="board-actions-row">
+                <Button variant="primary" onClick={() => approveRequest(r)} disabled={action.busy}>Approve</Button>
+                <Button variant="danger" onClick={() => setDeclining(r)} disabled={action.busy}>Reject</Button>
+              </div>
+            </Card>
+          ))}
+        </section>
+      )}
+
       {initial ? (
         <Spinner label="Loading orders" />
       ) : visible.length === 0 ? (
@@ -199,6 +248,7 @@ export function QrOrdersScreen() {
                 <div className="board-card-top">
                   <div>
                     <strong className="board-ref">{order.order_no}</strong>
+                    {order.edited_at && <Pill tone="new">Edited</Pill>}
                     <span className="board-where">Table {order.table_label}</span>
                   </div>
                   <div className="board-card-meta">
@@ -293,8 +343,38 @@ export function QrOrdersScreen() {
       {ask && (
         <ReasonSheet key={ask.order.public_ref + ask.kind} ask={ask} busy={action.busy} onClose={() => setAsk(null)} onConfirm={confirmReason} />
       )}
+      {declining && (
+        <DeclineSheet key={declining.id} request={declining} busy={action.busy} onClose={() => setDeclining(null)} onConfirm={(reason) => rejectRequest(declining, reason)} />
+      )}
       {toast && <Toast message={toast} />}
     </div>
+  );
+}
+
+/** Turn down a waiter's edit or delete request: the reason is required, and the waiter sees it. */
+function DeclineSheet({ request, busy, onClose, onConfirm }: { request: ChangeRequest; busy: boolean; onClose: () => void; onConfirm: (reason: string) => void }) {
+  const [reason, setReason] = useState("");
+  const [touched, setTouched] = useState(false);
+  const problem = reasonError(reason);
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={`Reject the ${request.kind} request for ${request.order_no}?`}
+      subtitle={`${request.waiter ?? "The waiter"} will see your reason. The order stays as it is.`}
+      footer={
+        <>
+          <Button onClick={onClose}>Keep it waiting</Button>
+          <Button variant="danger" onClick={() => onConfirm(cleanNote(reason, MAX_REASON))} disabled={busy || problem !== null}>
+            {busy ? "Saving…" : "Reject request"}
+          </Button>
+        </>
+      }
+    >
+      <Field label="Reason" error={touched && problem ? problem : undefined} hint={`Required, up to ${MAX_REASON} characters`}>
+        <Input value={reason} maxLength={MAX_REASON} required onBlur={() => setTouched(true)} onChange={(e) => setReason(e.target.value)} placeholder="e.g. the food is already cooked" />
+      </Field>
+    </Sheet>
   );
 }
 

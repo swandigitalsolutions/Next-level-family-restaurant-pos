@@ -26,7 +26,7 @@ import type { PendingSale } from "../lib/pendingSale";
 import { byTableNo, invoiceDate, money, plural } from "../lib/format";
 import { useSession } from "../lib/session";
 import { draftKey, readDraft, writeDraft } from "../lib/draftCart";
-import { DEFAULT_GST_PERCENT, discountError, GST_ERROR, GST_SLABS, percentOff, previewBills, splitGst, toPaise } from "../lib/billMath";
+import { AC_HALL_CHARGE, DEFAULT_GST_PERCENT, discountError, GST_ERROR, GST_SLABS, packingError, percentOff, previewBills, splitGst, toPaise } from "../lib/billMath";
 import {
   Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Segmented, Select, Sheet, Spinner, Toast,
 } from "../components/ui";
@@ -112,6 +112,11 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      between sales, the way a restaurant's GST rate does; the bar till keeps
      each drink's own rate and shows no field. */
   const [gst, setGst] = useState(String(DEFAULT_GST_PERCENT));
+  /* 25 Dec 2026 (owner): seating in the AC hall adds a flat ₹15 to the food
+     bill, and a packing charge can be typed for parcels. Both sit on the FOOD
+     bill only, taxed at its GST rate, and start off / ₹0 for every sale. */
+  const [acHall, setAcHall] = useState(false);
+  const [packing, setPacking] = useState("0");
   const [method, setMethod] = useState("Cash");
   /* #76: the optional note on an Owner's account (no-charge) settle. */
   const [ownerNote, setOwnerNote] = useState("");
@@ -215,7 +220,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      but only onto the same bill (A6-a): once it is settled and a new party sits
      down (another session), the old items must not land on their bill. */
   const draftAt = draftKey(me?.user?.id, isBar ? "ALCOHOL" : "FOOD");
-  const [draft] = useState(() => readDraft<{ tableId: string | null; tableNo?: string; sessionId: string | null; lines: Line[]; discount: string; discountMode: "amount" | "percent" }>(draftAt));
+  const [draft] = useState(() => readDraft<{ tableId: string | null; tableNo?: string; sessionId: string | null; lines: Line[]; discount: string; discountMode: "amount" | "percent"; acHall?: boolean; packing?: string }>(draftAt));
   const [restored, setRestored] = useState<string | null>(null);
   const [lost, setLost] = useState<string | null>(null);
   const forTable = useRef(draft?.tableId && draft.lines?.length ? draft : null); // waits for the table list
@@ -225,6 +230,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     setLines(draft.lines);
     setDiscount(draft.discount);
     setDiscountMode(draft.discountMode);
+    setAcHall(draft.acHall === true);
+    setPacking(draft.packing ?? "0");
     setRestored("Your unsaved bill was restored. Check it before settling.");
   }, [draft]);
   useEffect(() => {
@@ -245,7 +252,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     if (forTable.current || orphan.current || (sessionId && loadedSessionId.current !== sessionId)) return;
     const add = mode === "direct" ? lines : sessionId || picked ? unsaved(lines, baseline.current) : [];
     const tableId = mode === "table" ? picked?.id ?? session.data?.table_id ?? null : null;
-    writeDraft(draftAt, add.length && { tableId, tableNo: picked?.table_no ?? session.data?.table_no, sessionId: mode === "table" ? sessionId : null, lines: add, discount, discountMode });
+    writeDraft(draftAt, add.length && { tableId, tableNo: picked?.table_no ?? session.data?.table_no, sessionId: mode === "table" ? sessionId : null, lines: add, discount, discountMode, acHall, packing });
   });
 
   /* The key identifies a CART, not an attempt, so it rotates when the contents
@@ -254,7 +261,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
      server, seeing a key it has already banked, hands back the FIRST bill and
      never charges the edited one. Retrying an unchanged cart still reuses the
      key, which is what makes the retry safe. */
-  const cartSignature = JSON.stringify(lines.map((l) => [l.item_id, l.item_name, l.price, l.qty])) + `|${discount}|${discountMode}|${isBar ? "" : gst}`;
+  const cartSignature = JSON.stringify(lines.map((l) => [l.item_id, l.item_name, l.price, l.qty])) + `|${discount}|${discountMode}|${isBar ? "" : `${gst}|${acHall ? "ac" : ""}|${packing}`}`;
 
   /** Put an unconfirmed sale from before a reload back on the till. */
   function restoreSale(p: PendingSale) {
@@ -264,6 +271,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
     setLines(p.lines as Line[]);
     setDiscount(p.discount);
     setDiscountMode(p.discountMode === "percent" ? "percent" : "amount");
+    setAcHall(p.acHall === true);
+    setPacking(p.packing ?? "0");
   }
 
   const visibleItems = useMemo(() => {
@@ -296,12 +305,20 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   const discountInput = Math.max(0, Number(discount) || 0);
   // A percentage comes off the bill before tax (#35); see percentOff.
   const discountNum = owner ? 0 : discountMode === "percent" ? percentOff(discountInput, subtotal) : discountInput;
+  /* AC Hall and Packing go on the food bill: never on the bar till or the
+     owner's account, and not on a cart of drinks only (the server refuses it). */
+  const hasFood = lines.some((l) => l.item_kind !== "alcohol");
+  const showCharges = !isBar && !owner;
+  const chargesBlocked = lines.length > 0 && !hasFood;
+  const packingProblem = showCharges && hasFood ? packingError(packing) : undefined;
+  const acCharge = showCharges && hasFood && acHall ? AC_HALL_CHARGE : 0;
+  const packingNum = showCharges && hasFood && !packingProblem ? toPaise(packing) / 100 : 0;
   // The split preview: what the bills will actually look like, exactly as the
   // server computes them (pro-rata discount, tax on the discounted value).
   const split = useMemo(() => {
-    const bills = previewBills(previewLines, discountNum, gstNum);
+    const bills = previewBills(previewLines, discountNum, gstNum, { ac: acCharge, packing: packingNum });
     return owner ? bills.map((g) => ({ ...g, tax: 0, roundOff: 0, total: 0 })) : bills;
-  }, [previewLines, discountNum, gstNum, owner]);
+  }, [previewLines, discountNum, gstNum, owner, acCharge, packingNum]);
   const foodGstTax = split.find((g) => g.type === "FOOD")?.tax ?? 0;
   const barTax = split.find((g) => g.type === "ALCOHOL")?.tax ?? 0;
   const gstHalves = splitGst(foodGstTax);
@@ -310,7 +327,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
   /* #36/#37: negative, over the bill before tax (the server refuses it), or a
      cashier's full discount - said here, before Settle, not on Save. */
   const discountProblem = lines.length > 0 ? discountError(discount, discountNum, subtotal, role) : undefined;
-  const canSettle = lines.length > 0 && !discountProblem && gstValid && !needsTable;
+  const canSettle = lines.length > 0 && !discountProblem && !packingProblem && gstValid && !needsTable;
   const itemCount = lines.reduce((a, l) => a + l.qty, 0);
   const tenderedNum = Math.max(0, Number(tendered) || 0);
   /* T-05: cash handed over that does not cover the bill must be resolved
@@ -564,6 +581,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
       discount: g.discount,
       round_off: g.roundOff,
       grand_total: g.total,
+      ac_charge: g.acCharge,
+      packing_charge: g.packingCharge,
       gst_rate: g.type === "FOOD" && gstNum > 0 ? gstNum : undefined,
     }));
   }
@@ -620,6 +639,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
           payment_method: method,
           discount: discountNum,
           gst_percent: gstNum,
+          ...(isBar ? {} : { ac_hall: acCharge > 0, packing_charge: packingNum }),
           ...(owner ? { note: ownerNote.trim() } : {}),
         }),
       );
@@ -633,13 +653,15 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         if (owner) setMethod("Cash");
         setDiscount("0");
         setDiscountMode("amount");
+        setAcHall(false);
+        setPacking("0");
         setTendered("");
         clearCustomer();
         tables.reload();
         settled = true;
       }
     } else {
-      const ref = await pending.begin({ signature: cartSignature, total: grandTotal, lines, discount, discountMode });
+      const ref = await pending.begin({ signature: cartSignature, total: grandTotal, lines, discount, discountMode, acHall, packing });
       if (!ref) return;
       const out = await action.run(() =>
         callable<{ id: string; bill_no: string; deduplicated?: boolean }>("billing", "createBill", {
@@ -659,7 +681,7 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             qty: l.qty,
           })),
           discount: discountNum,
-          ...(isBar ? {} : { gst_percent: gstNum }),
+          ...(isBar ? {} : { gst_percent: gstNum, ac_hall: acCharge > 0, packing_charge: packingNum }),
           payment_method: method,
           ...(owner ? { note: ownerNote.trim() } : {}),
           customer_name: customerName || "-",
@@ -681,6 +703,8 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
         if (owner) setMethod("Cash");
         setDiscount("0");
         setDiscountMode("amount");
+        setAcHall(false);
+        setPacking("0");
         setTendered("");
         clearCustomer();
         settled = true;
@@ -798,6 +822,35 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             </div>}
           </Field>
           )}
+          {showCharges && (
+            <div className="till-charges">
+              <Field
+                label="Packing charges"
+                error={packingProblem}
+                hint={chargesBlocked ? "Charges go on the food bill" : undefined}
+              >
+                <Input
+                  value={packing}
+                  onChange={(e) => setPacking(e.target.value)}
+                  inputMode="decimal"
+                  aria-label="Packing charges in rupees"
+                  disabled={chargesBlocked}
+                />
+              </Field>
+              {/* A real switch (role="switch"), the whole row is the tap target. */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={acHall && !chargesBlocked}
+                className={`till-switch${acHall && !chargesBlocked ? " is-on" : ""}`}
+                onClick={() => setAcHall((on) => !on)}
+                disabled={chargesBlocked}
+              >
+                <span className="till-switch-label">AC Hall <span className="till-switch-amt">(+₹{AC_HALL_CHARGE})</span></span>
+                <span className="till-switch-track" aria-hidden="true"><span className="till-switch-knob" /></span>
+              </button>
+            </div>
+          )}
           {showGst && (
             <Field
               label="GST %"
@@ -830,6 +883,18 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
               <>
                 <dt>Discount</dt>
                 <dd className="num">−{money(discountNum)}</dd>
+              </>
+            )}
+            {acCharge > 0 && (
+              <>
+                <dt>AC Hall Charges</dt>
+                <dd className="num">{money(acCharge)}</dd>
+              </>
+            )}
+            {packingNum > 0 && (
+              <>
+                <dt>Packing Charges</dt>
+                <dd className="num">{money(packingNum)}</dd>
               </>
             )}
             {foodGstTax > 0 && (
@@ -1198,6 +1263,18 @@ export function BillingScreen({ kind }: { kind: "food" | "alcohol" }) {
             <dl className="till-totals">
               <dt>Subtotal</dt>
               <dd className="num">{money(g.subtotal)}</dd>
+              {g.acCharge > 0 && (
+                <>
+                  <dt>AC Hall Charges</dt>
+                  <dd className="num">{money(g.acCharge)}</dd>
+                </>
+              )}
+              {g.packingCharge > 0 && (
+                <>
+                  <dt>Packing Charges</dt>
+                  <dd className="num">{money(g.packingCharge)}</dd>
+                </>
+              )}
               <dt>Tax</dt>
               <dd className="num">{g.tax > 0 ? money(g.tax) : "None"}</dd>
               {discountNum > 0 && (

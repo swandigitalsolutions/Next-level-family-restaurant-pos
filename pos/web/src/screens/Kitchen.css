@@ -114,3 +114,20 @@
   .kds-clock { font-size: 1.1rem; }
   .kds-sound, .kds-out { flex: 1 1 auto; min-height: var(--tap); padding: 0 8px; font-size: .85rem; white-space: nowrap; }
 }
+
+/* 25 Dec 2026: billing approved a waiter's edit. Red until a cook taps Seen. */
+.kds-ticket-wrap.is-edited { border-color: var(--accent); }
+.kds-edit {
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--accent); color: var(--on-accent);
+  border-radius: var(--r-sm); padding: 10px 12px;
+}
+.kds-edit-title { font-size: 1.1rem; letter-spacing: .02em; }
+.kds-edit-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 1.05rem; font-weight: 700; }
+.kds-edit-lines s { opacity: .9; }
+.kds-edit-seen {
+  min-height: var(--tap); border-radius: var(--r-sm); border: 2px solid var(--on-accent);
+  background: transparent; color: var(--on-accent); font-weight: 800; font-size: 1rem; cursor: pointer;
+}
+.kds-edit-seen:focus-visible { outline: 3px solid var(--on-accent); outline-offset: 2px; }
+.kds-edit-seen:disabled { opacity: .6; cursor: default; }

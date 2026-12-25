@@ -158,6 +158,12 @@ export const MAX_BILL_LINES = 200;
 /** #50: the most a till (not a manager or admin) may discount, in % of the bill before tax. */
 export const MAX_TILL_DISCOUNT_PCT = envNumber("MAX_TILL_DISCOUNT_PCT", process.env.MAX_TILL_DISCOUNT_PCT, 20, (n) => n >= 0 && n <= 100);
 
+/** 25 Dec 2026: the flat "AC Hall Charges" a food bill carries when the cashier
+ *  turns AC Hall on. The till only says on/off; the amount is the server's. */
+export const AC_HALL_CHARGE = 15;
+/** The most "Packing Charges" one food bill may carry, in rupees. */
+export const MAX_PACKING_CHARGE = 2000;
+
 /** #13: the printed KOT shows rates and amounts (the owner's choice); the kitchen SCREEN never does. */
 export const KOT = { showPrices: envFlag("KOT_SHOW_PRICES", process.env.KOT_SHOW_PRICES, true) };
 

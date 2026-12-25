@@ -47,6 +47,11 @@ const ALARM_FOR: Record<string, AlarmChannel> = {
   "qr_order.escalated": "qr", // #75: waited too long at billing; the manager is called
   ...(FEATURES.websiteOrders ? { "order.confirmed": "website" as const } : {}), // #74
   "ticket.created": "kitchen",
+  // 25 Dec 2026: a waiter edited a pending order, or asks to change an accepted one.
+  // Each carries its own ref (the edit's time / the request id), so each rings once.
+  "qr_order.edited": "qr",
+  "qr_order.change_requested": "qr",
+  "ticket.edited": "kitchen", // billing approved the edit; ref is the request id
 };
 
 /** A stable identity for an event, so a reconnect replay does not re-ring. */

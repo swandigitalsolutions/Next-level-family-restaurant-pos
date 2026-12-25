@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { allocatePaise, discountError, GST_ERROR, lineTaxPaise, percentOff, previewBills, roundOffPaise, splitGst, taxBeforeDiscount } from "./billMath";
+import { AC_HALL_CHARGE, allocatePaise, discountError, GST_ERROR, lineTaxPaise, MAX_PACKING_CHARGE, packingError, percentOff, previewBills, roundOffPaise, splitGst, taxBeforeDiscount } from "./billMath";
 
 /* The same cases the server's test/qa-money.test.ts pins, so the till's
    preview and the stored bill cannot drift apart. */
@@ -9,8 +9,8 @@ describe("billMath (mirrors server lib/money)", () => {
       [{ kind: "food", lineTotal: 280, taxRate: 0 }, { kind: "alcohol", lineTotal: 500, taxRate: 18 }],
       100,
     );
-    expect(food).toEqual({ type: "FOOD", subtotal: 280, tax: 0, discount: 35.9, roundOff: -0.1, total: 244 });
-    expect(bar).toEqual({ type: "ALCOHOL", subtotal: 500, tax: 78.46, discount: 64.1, roundOff: -0.36, total: 514 });
+    expect(food).toEqual({ type: "FOOD", subtotal: 280, tax: 0, discount: 35.9, roundOff: -0.1, total: 244, acCharge: 0, packingCharge: 0 });
+    expect(bar).toEqual({ type: "ALCOHOL", subtotal: 500, tax: 78.46, discount: 64.1, roundOff: -0.36, total: 514, acCharge: 0, packingCharge: 0 });
   });
 
   test("100% discount: nothing taxable, nothing to pay", () => {
@@ -60,13 +60,13 @@ describe("food and cafe GST", () => {
       100,
       5,
     );
-    expect(food).toEqual({ type: "FOOD", subtotal: 280, tax: 12.2, discount: 35.9, roundOff: -0.3, total: 256 }); // #44: 6.10 + 6.10
+    expect(food).toEqual({ type: "FOOD", subtotal: 280, tax: 12.2, discount: 35.9, roundOff: -0.3, total: 256, acCharge: 0, packingCharge: 0 }); // #44: 6.10 + 6.10
     expect(bar.tax).toBe(78.46);
   });
 
   test("a counter food bill: 5% of (200 − 20) = 9", () => {
     const [food] = previewBills([{ kind: "food", lineTotal: 200, taxRate: 0 }], 20, 5);
-    expect(food).toEqual({ type: "FOOD", subtotal: 200, tax: 9, discount: 20, roundOff: 0, total: 189 });
+    expect(food).toEqual({ type: "FOOD", subtotal: 200, tax: 9, discount: 20, roundOff: 0, total: 189, acCharge: 0, packingCharge: 0 });
   });
 
   test("no GST chosen: no tax on food", () => {
@@ -127,5 +127,43 @@ describe("equal CGST and SGST", () => {
   });
   test("the bar's single tax is unchanged", () => {
     expect(previewBills([{ kind: "alcohol", lineTotal: 101, taxRate: 5 }], 0, 0)[0].tax).toBe(5.05);
+  });
+});
+
+/* AC Hall and Packing charges (25 Dec 2026): the same cases as the server's
+   test/bill-charges.test.ts. Both sit on the FOOD bill, taxed at the food GST
+   rate; the discount comes off the items only. */
+describe("AC Hall and Packing charges", () => {
+  test("the amounts match the server: AC Hall ₹15, packing at most ₹2,000", () => {
+    expect([AC_HALL_CHARGE, MAX_PACKING_CHARGE]).toEqual([15, 2000]);
+  });
+
+  test("AC Hall on, no GST: a ₹200 thali bills ₹215", () => {
+    const [b] = previewBills([{ kind: "food", lineTotal: 200, taxRate: 0 }], 0, 0, { ac: 15, packing: 0 });
+    expect(b).toEqual({ type: "FOOD", subtotal: 200, tax: 0, discount: 0, roundOff: 0, total: 215, acCharge: 15, packingCharge: 0 });
+  });
+
+  test("AC + packing 30 at 5% with ₹20 off: tax 26.26, round off −0.26, total 551", () => {
+    const [b] = previewBills([{ kind: "food", lineTotal: 500, taxRate: 0 }], 20, 5, { ac: 15, packing: 30 });
+    expect(b).toEqual({ type: "FOOD", subtotal: 500, tax: 26.26, discount: 20, roundOff: -0.26, total: 551, acCharge: 15, packingCharge: 30 });
+  });
+
+  test("a food + bar table: the charges ride the food bill only", () => {
+    const [food, bar] = previewBills(
+      [{ kind: "food", lineTotal: 300, taxRate: 0 }, { kind: "alcohol", lineTotal: 200, taxRate: 18 }], 0, 5, { ac: 15, packing: 20 });
+    expect(food).toEqual({ type: "FOOD", subtotal: 300, tax: 16.76, discount: 0, roundOff: 0.24, total: 352, acCharge: 15, packingCharge: 20 });
+    expect(bar).toEqual({ type: "ALCOHOL", subtotal: 200, tax: 36, discount: 0, roundOff: 0, total: 236, acCharge: 0, packingCharge: 0 });
+  });
+
+  test("no charges: identical to the three-argument call", () => {
+    const lines = [{ kind: "food" as const, lineTotal: 280, taxRate: 0 }, { kind: "alcohol" as const, lineTotal: 500, taxRate: 18 }];
+    expect(previewBills(lines, 100, 5, { ac: 0, packing: 0 })).toEqual(previewBills(lines, 100, 5));
+  });
+
+  test("packingError says what is wrong, inline", () => {
+    expect(packingError("-1")).toBe("Packing charges can't be negative.");
+    expect(packingError("2000.01")).toBe("Packing charges can't exceed ₹2,000.");
+    expect(packingError("abc")).toBe("Packing charges must be a number.");
+    for (const ok of ["", "0", "25.50", "2000"]) expect(packingError(ok)).toBeUndefined();
   });
 });

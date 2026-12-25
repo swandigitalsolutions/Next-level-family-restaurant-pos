@@ -5,7 +5,9 @@
  *   Tables     every table, free / pending / occupied, and my orders on it
  *   Order      the table menu and a cart; Send puts it on billing's board
  *   My orders  today's orders, live: pending, accepted, cooking, ready,
- *              completed; a rejected one shows why and can be resubmitted
+ *              completed; a rejected one shows why and can be resubmitted.
+ *              25 Dec 2026: a pending order can be edited; an accepted one,
+ *              until served, can be edited or deleted through billing.
  *
  * The server prices, validates and owns everything (handlers/callable/
  * waiter.ts); this screen only shows its answers. A draft and its retry key
@@ -25,6 +27,7 @@ import {
   addItem, setQty, removeLine, setLineNote, quote, cartLinesForServer, reasonError, cleanNote,
   loadDraft, saveDraft, clearDraft, MAX_QTY, MAX_LINE_NOTE, MAX_ORDER_NOTE, type Draft,
 } from "../lib/waiterCart";
+import { newOrderKey } from "../lib/guestOrderKey";
 import { DishPhoto } from "../components/DishPhoto";
 import { Button, Card, EmptyState, ErrorNote, Field, Input, NumberStepper, Pill, Segmented, Sheet, Spinner, Toast, type PillTone } from "../components/ui";
 import type { WaiterMenuItem, WaiterOrder, WaiterStatus, WaiterTable } from "../lib/types";
@@ -45,7 +48,14 @@ const TABLE_STATE: Record<WaiterTable["state"], { label: string; tone: PillTone 
   pending: { label: "Order pending", tone: "new" },
   occupied: { label: "Occupied", tone: "working" },
 };
-const WAITER_EVENTS = ["waiter_order.created", "waiter_order.accepted", "waiter_order.status", "waiter_order.rejected", "waiter_order.cancelled", RESYNC_EVENT];
+const WAITER_EVENTS = [
+  "waiter_order.created", "waiter_order.accepted", "waiter_order.status", "waiter_order.rejected", "waiter_order.cancelled",
+  // 25 Dec 2026: the same waiter's other tablets follow their edits and requests.
+  "waiter_order.edited", "waiter_order.change_requested", "waiter_order.change_withdrawn",
+  RESYNC_EVENT,
+];
+/** Accepted and not yet served: changed only through a request to billing. */
+const THROUGH_BILLING: WaiterStatus[] = ["ACCEPTED", "PREPARING", "READY"];
 
 type Tab = "tables" | "orders";
 
@@ -71,11 +81,23 @@ export function WaiterScreen() {
     setTimeout(() => setToast(null), 3200);
   }
 
-  /** Open the order screen for a table, optionally to edit a rejected order.
-   * Tapping the table is always a new order: an Edit & resubmit left unsent
-   * does not hold it. */
-  function openTable(t: WaiterTable, resubmit?: WaiterOrder) {
-    if (!resubmit && loadDraft(uid, t.id).resubmitOf) clearDraft(uid, t.id);
+  /** Open the order screen for a table, optionally to edit a rejected order
+   * (resubmit) or to edit one of mine (edit). Tapping the table is always a
+   * new order: an Edit & resubmit or an edit left unsent does not hold it. */
+  function openTable(t: WaiterTable, resubmit?: WaiterOrder, edit?: WaiterOrder) {
+    const was = loadDraft(uid, t.id);
+    if (!resubmit && !edit && (was.resubmitOf || was.editOf)) clearDraft(uid, t.id);
+    if (edit) {
+      // Its own key: this is a change to an order, not the table's next order.
+      saveDraft(uid, t.id, {
+        clientRef: newOrderKey(),
+        resubmitOf: null,
+        editOf: edit.ref,
+        editPending: edit.display_status === "PENDING",
+        note: edit.note ?? "",
+        lines: edit.items.map((l) => ({ itemId: l.id, name: l.name, kind: l.kind === "alcohol" ? "alcohol" : "food", price: l.price, taxRate: l.tax_rate, qty: l.qty, note: l.note ?? "" })),
+      });
+    }
     if (resubmit) {
       const d = loadDraft(uid, t.id);
       saveDraft(uid, t.id, {
@@ -95,8 +117,8 @@ export function WaiterScreen() {
         table={table}
         offline={connection === "offline"}
         onBack={() => { setTable(null); reloadAll(); }}
-        onSent={(o) => {
-          flash(o.deduplicated ? `${o.order_no} was already sent` : `${o.order_no} sent to billing`);
+        onSent={(message) => {
+          flash(message);
           setTable(null);
           setTab("orders");
           reloadAll();
@@ -129,6 +151,10 @@ export function WaiterScreen() {
           onResubmit={(o) => {
             const t = byId.get(o.table_id) ?? { id: o.table_id, table_no: o.table_no, seats: 0, state: "free" as const, my_orders: [] };
             openTable(t, o);
+          }}
+          onEdit={(o) => {
+            const t = byId.get(o.table_id) ?? { id: o.table_id, table_no: o.table_no, seats: 0, state: "free" as const, my_orders: [] };
+            openTable(t, undefined, o);
           }}
           onChanged={(msg, tone) => { flash(msg, tone); reloadAll(); }}
         />
@@ -212,7 +238,7 @@ function OnTable({ tableId }: { tableId: string }) {
 }
 
 function OrderView({ uid, table, offline, onBack, onSent }: {
-  uid: string; table: WaiterTable; offline: boolean; onBack: () => void; onSent: (o: WaiterOrder) => void;
+  uid: string; table: WaiterTable; offline: boolean; onBack: () => void; onSent: (message: string) => void;
 }) {
   const menu = useQuery<{ categories: Array<{ category: string; items: WaiterMenuItem[] }> }>("waiter", "getMenu");
   useMenuSync(menu.reload); // #41
@@ -243,11 +269,22 @@ function OrderView({ uid, table, offline, onBack, onSent }: {
     setNotConfirmed(false);
     const body = { items: cartLinesForServer(draft.lines), note: cleanNote(draft.note, MAX_ORDER_NOTE) || undefined, clientRef: draft.clientRef };
     try {
-      const out = await (draft.resubmitOf
-        ? callable<WaiterOrder>("waiter", "resubmitOrder", { ...body, ref: draft.resubmitOf })
-        : callable<WaiterOrder>("waiter", "createOrder", { ...body, tableId: table.id }));
+      let message: string;
+      if (draft.editOf) {
+        // A pending order is saved as edited (its note too, even emptied); an
+        // accepted one sends its dishes to billing as a request.
+        const out = await callable<{ mode: "edited" | "requested"; order: WaiterOrder }>("waiter", "editOrder", {
+          ref: draft.editOf, items: body.items, ...(draft.editPending ? { note: cleanNote(draft.note, MAX_ORDER_NOTE) } : {}), clientRef: draft.clientRef,
+        });
+        message = out.mode === "edited" ? `${out.order.order_no} updated` : "Edit sent to billing";
+      } else {
+        const out = await (draft.resubmitOf
+          ? callable<WaiterOrder>("waiter", "resubmitOrder", { ...body, ref: draft.resubmitOf })
+          : callable<WaiterOrder>("waiter", "createOrder", { ...body, tableId: table.id }));
+        message = out.deduplicated ? `${out.order_no} was already sent` : `${out.order_no} sent to billing`;
+      }
       clearDraft(uid, table.id);
-      onSent(out);
+      onSent(message);
     } catch (err) {
       // No answer: the order may or may not have arrived. Keep the cart and the
       // key; Send again returns the same order if it did.
@@ -277,7 +314,7 @@ function OrderView({ uid, table, offline, onBack, onSent }: {
     <div className={`wtr wtr-order${wide ? " is-wide" : ""}`}>
       <header className="wtr-head">
         <Button variant="ghost" onClick={onBack} aria-label="Back to tables">← Tables</Button>
-        <h1>Table {table.table_no}{draft.resubmitOf ? " · edit & resubmit" : ""}</h1>
+        <h1>Table {table.table_no}{draft.editOf ? " · edit order" : draft.resubmitOf ? " · edit & resubmit" : ""}</h1>
       </header>
       {offline && <OfflineBanner />}
 
@@ -348,8 +385,12 @@ function CartPanel({ draft, total, busy, offline, notConfirmed, error, onQty, on
   onQty: (i: number, q: number) => void; onRemove: (i: number) => void; onLineNote: (i: number, n: string) => void; onNote: (n: string) => void; onSend: () => void;
 }) {
   if (draft.lines.length === 0) {
-    return <EmptyState title="No items yet" hint="Tap a dish to add it." />;
+    return draft.editOf
+      ? <EmptyState title="No items left" hint="To remove everything, delete the order instead." />
+      : <EmptyState title="No items yet" hint="Tap a dish to add it." />;
   }
+  // An accepted order's edit changes its dishes only (billing approves those).
+  const editRequest = !!draft.editOf && !draft.editPending;
   return (
     <div className="wtr-cart">
       <ul className="wtr-cart-lines">
@@ -369,9 +410,12 @@ function CartPanel({ draft, total, busy, offline, notConfirmed, error, onQty, on
           </li>
         ))}
       </ul>
-      <Field label="Note for the order" hint={`Optional, up to ${MAX_ORDER_NOTE} characters`}>
-        <Input value={draft.note} maxLength={MAX_ORDER_NOTE} onChange={(e) => onNote(e.target.value)} placeholder="e.g. window seat" />
-      </Field>
+      {!editRequest && (
+        <Field label="Note for the order" hint={`Optional, up to ${MAX_ORDER_NOTE} characters`}>
+          <Input value={draft.note} maxLength={MAX_ORDER_NOTE} onChange={(e) => onNote(e.target.value)} placeholder="e.g. window seat" />
+        </Field>
+      )}
+      {editRequest && <p className="wtr-cart-hint">Billing checks this change before it reaches the kitchen.</p>}
       <dl className="wtr-cart-total">
         <div><dt>Items</dt><dd className="num">{money(total.subtotal)}</dd></div>
         {total.tax > 0 && <div><dt>Tax (bar)</dt><dd className="num">{money(total.tax)}</dd></div>}
@@ -386,7 +430,7 @@ function CartPanel({ draft, total, busy, offline, notConfirmed, error, onQty, on
       )}
       {error && <ErrorNote message={error} />}
       <Button variant="primary" large block onClick={onSend} disabled={busy || draft.lines.length === 0} aria-busy={busy}>
-        {busy ? "Sending…" : draft.resubmitOf ? "Resubmit to billing" : offline ? "Send to billing (offline?)" : "Send to billing"}
+        {busy ? "Sending…" : draft.editOf ? (draft.editPending ? "Save changes" : "Send edit to billing") : draft.resubmitOf ? "Resubmit to billing" : offline ? "Send to billing (offline?)" : "Send to billing"}
       </Button>
     </div>
   );
@@ -394,12 +438,26 @@ function CartPanel({ draft, total, busy, offline, notConfirmed, error, onQty, on
 
 /* ── my orders ───────────────────────────────────────────────────────── */
 
-function MyOrders({ state, onResubmit, onChanged }: {
+function MyOrders({ state, onResubmit, onEdit, onChanged }: {
   state: QueryState<{ orders: WaiterOrder[] }>;
   onResubmit: (o: WaiterOrder) => void;
+  onEdit: (o: WaiterOrder) => void;
   onChanged: (message: string, tone: "ok" | "error") => void;
 }) {
   const [cancelling, setCancelling] = useState<WaiterOrder | null>(null);
+  const [deleting, setDeleting] = useState<WaiterOrder | null>(null);
+  const [withdrawing, setWithdrawing] = useState<string | null>(null);
+  async function withdraw(o: WaiterOrder) {
+    setWithdrawing(o.ref);
+    try {
+      await callable("waiter", "withdrawRequest", { ref: o.ref });
+      onChanged("Request withdrawn", "ok");
+    } catch (err) {
+      onChanged(err instanceof Error ? err.message : "Could not withdraw the request.", "error");
+    } finally {
+      setWithdrawing(null);
+    }
+  }
   const now = useTicker(1000);
   if (state.initial) return <Spinner label="Loading your orders" />;
   if (state.error) return <ErrorNote message={state.error} onRetry={state.reload} />;
@@ -415,6 +473,7 @@ function MyOrders({ state, onResubmit, onChanged }: {
               <div className="wtr-ord-top">
                 <div>
                   <strong className="num">{o.order_no}</strong>
+                  {o.edited && <span className="wtr-ord-edited">Edited</span>}
                   <span className="wtr-ord-where">Table {o.table_no} · {LIVE.includes(o.display_status) ? <span className="num">{elapsed(o.created_at, now)}</span> : time(o.created_at)}</span>
                 </div>
                 <Pill tone={STATUS_TONE[o.display_status]}>{STATUS_LABEL[o.display_status]}</Pill>
@@ -438,9 +497,25 @@ function MyOrders({ state, onResubmit, onChanged }: {
                   )}
                 </div>
               )}
-              {o.display_status === "PENDING" && (
-                <Button variant="danger" block onClick={() => setCancelling(o)}>Cancel order</Button>
+              {!o.pending_request && o.last_decision?.status === "REJECTED" && LIVE.includes(o.display_status) && (
+                <p className="wtr-ord-reject" role="note">{`Billing rejected your ${o.last_decision.kind}: ${o.last_decision.note ?? "no reason given"}`}</p>
               )}
+              {o.pending_request ? (
+                <div className="wtr-ord-request" role="status">
+                  <p>{o.pending_request.kind === "delete" ? "Delete requested – waiting for billing" : "Edit requested – waiting for billing"}</p>
+                  <Button block onClick={() => void withdraw(o)} disabled={withdrawing === o.ref}>{withdrawing === o.ref ? "Withdrawing…" : "Withdraw request"}</Button>
+                </div>
+              ) : o.display_status === "PENDING" ? (
+                <div className="wtr-ord-actions">
+                  <Button onClick={() => onEdit(o)}>Edit order</Button>
+                  <Button variant="danger" onClick={() => setCancelling(o)}>Cancel order</Button>
+                </div>
+              ) : THROUGH_BILLING.includes(o.display_status) ? (
+                <div className="wtr-ord-actions">
+                  <Button onClick={() => onEdit(o)}>Edit order</Button>
+                  <Button variant="danger" onClick={() => setDeleting(o)}>Delete order</Button>
+                </div>
+              ) : null}
             </Card>
           </li>
         ))}
@@ -451,7 +526,46 @@ function MyOrders({ state, onResubmit, onChanged }: {
         onClose={() => setCancelling(null)}
         onDone={(msg, tone) => { setCancelling(null); onChanged(msg, tone); }}
       />
+      <DeleteSheet
+        key={deleting ? `del-${deleting.ref}` : "del-none"}
+        order={deleting}
+        onClose={() => setDeleting(null)}
+        onDone={(msg, tone) => { setDeleting(null); onChanged(msg, tone); }}
+      />
     </>
+  );
+}
+
+/** Ask billing to delete an accepted order. The reason is required: food may be cooking. */
+function DeleteSheet({ order, onClose, onDone }: { order: WaiterOrder | null; onClose: () => void; onDone: (m: string, t: "ok" | "error") => void }) {
+  const [reason, setReason] = useState("");
+  // One key per sheet, so a double tap or a resend never makes two requests.
+  const [clientRef] = useState(() => newOrderKey());
+  const act = useAction();
+  if (!order) return null;
+  const problem = reasonError(reason);
+  async function confirm() {
+    const out = await act.run(() => callable("waiter", "requestDelete", { ref: order!.ref, reason: cleanNote(reason, 300), clientRef }));
+    if (out) onDone("Delete request sent to billing", "ok");
+  }
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={`Delete ${order.order_no}?`}
+      subtitle="Billing checks it first. Nothing changes until billing approves."
+      footer={
+        <>
+          <Button onClick={onClose}>Keep the order</Button>
+          <Button variant="danger" onClick={confirm} disabled={act.busy || problem !== null}>{act.busy ? "Sending…" : "Send delete request"}</Button>
+        </>
+      }
+    >
+      <Field label="Reason (required)" error={reason && problem ? problem : undefined} hint="Up to 300 characters">
+        <Input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. guest left before the food came" />
+      </Field>
+      {act.error && <ErrorNote message={act.error} />}
+    </Sheet>
   );
 }
 

@@ -28,6 +28,8 @@ export function billToReceipt(bill: Bill, opts: { reprint?: boolean } = {}): Rec
     discount: bill.discount,
     round_off: bill.round_off,
     grand_total: bill.grand_total,
+    ac_charge: bill.ac_charge ?? 0,
+    packing_charge: bill.packing_charge ?? 0,
     table_no: bill.table_no,
     cashier: bill.cashier,
     // Food and cafe GST is one rate on every line (server lib/money); a bar

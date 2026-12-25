@@ -232,6 +232,18 @@ export function OrdersScreen() {
                   <dd className="num">−{money(detail.data.discount)}</dd>
                 </>
               )}
+              {!!detail.data.ac_charge && (
+                <>
+                  <dt>AC Hall Charges</dt>
+                  <dd className="num">{money(detail.data.ac_charge)}</dd>
+                </>
+              )}
+              {!!detail.data.packing_charge && (
+                <>
+                  <dt>Packing Charges</dt>
+                  <dd className="num">{money(detail.data.packing_charge)}</dd>
+                </>
+              )}
               {detail.data.tax > 0 && (
                 <>
                   <dt>Tax</dt>

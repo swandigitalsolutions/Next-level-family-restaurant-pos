@@ -109,6 +109,9 @@ export interface Bill {
   /** Rounds the payable to whole rupees (migration 014); 0 on older bills. */
   round_off: number;
   grand_total: number;
+  /** AC Hall and Packing charges on a food bill (migration 023); 0 or absent otherwise. */
+  ac_charge?: number;
+  packing_charge?: number;
   payment_method: string;
   status: string;
   created_at: string | null;
@@ -178,6 +181,24 @@ export interface QrOrder {
   waiter_username?: string | null;
   reject_reason?: string | null;
   resubmitted_from?: string | null;
+  /** 25 Dec 2026: the waiter edited it while it was still pending. */
+  edited_at?: string | null;
+}
+
+/** A waiter's request to edit or delete an accepted order, waiting for billing (queries.qrAdminOrders). */
+export interface ChangeRequest {
+  id: string;
+  kind: "edit" | "delete";
+  order_ref: string;
+  order_no: string;
+  table_no: string;
+  waiter: string | null;
+  reason: string | null;
+  requested_at: string | null;
+  added: Array<{ name: string; qty: number; note: string }>;
+  removed: Array<{ name: string; qty: number }>;
+  /** The order's total after the edit; null for a delete. */
+  new_total: number | null;
 }
 
 export type WebsiteStatus =
@@ -232,6 +253,14 @@ export interface KitchenTicket {
   created_at: string | null;
   ready_at: string | null;
   done_at: string | null;
+  /** 25 Dec 2026: when billing last approved a waiter's edit, what it changed, and whether a cook has tapped Seen since. */
+  edited_at?: string | null;
+  edit_changes?: TicketEditChanges | null;
+  edit_seen?: boolean;
+}
+export interface TicketEditChanges {
+  added?: Array<{ itemId?: string; name: string; qty: number; note?: string }>;
+  removed?: Array<{ itemId?: string; name: string; qty: number }>;
 }
 
 export interface Staff {
@@ -331,6 +360,10 @@ export interface WaiterOrder {
   resubmitted_from_no: string | null;
   created_at: string | null;
   deduplicated?: boolean;
+  /** 25 Dec 2026: edited while pending; a request waiting for billing; billing's last decision on one. */
+  edited?: boolean;
+  pending_request?: { id: string; kind: "edit" | "delete"; requested_at: string | null } | null;
+  last_decision?: { kind: "edit" | "delete"; status: "APPROVED" | "REJECTED"; note: string | null; at: string | null } | null;
 }
 
 export interface WaiterActivity {
@@ -353,7 +386,8 @@ export interface GstReport {
 /** reports.dayEnd: the Z report for one restaurant day. */
 export interface DayEndReport {
   date: string;
-  totals: { bills: number; gross: number; discount: number; tax: number; round_off: number; net: number };
+  /** ac_charge / packing_charge: AC Hall and Packing charges on food bills (25 Dec 2026). */
+  totals: { bills: number; gross: number; discount: number; tax: number; round_off: number; net: number; ac_charge?: number; packing_charge?: number };
   by_payment: Array<{ key: string; bills: number; net: number }>;
   by_type: Array<{ key: string; bills: number; net: number }>;
   voided: { count: number; amount: number; bills: Array<{ bill_no: string; type: string; grand_total: number; reason: string; voided_by: string | null; voided_at: string }> };
