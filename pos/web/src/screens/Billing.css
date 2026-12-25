@@ -369,6 +369,56 @@
   color: var(--accent);
 }
 
+/* 25 Dec 2026: the AC Hall switch. The whole row is the button, at least
+   --tap-lg tall, so it is thumbable at the counter; the track is the cue. */
+.till-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--tap-lg);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-dim);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out);
+}
+.till-switch:disabled { cursor: not-allowed; opacity: 0.55; }
+.till-charges { display: grid; gap: 8px; margin-bottom: 8px; }
+.till-switch.is-on { border-color: var(--accent); background: var(--accent-soft); }
+.till-switch-amt { color: var(--text-soft); font-weight: 500; white-space: nowrap; }
+.till-switch-track {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  background: var(--border);
+  transition: background var(--t-base) var(--ease-out);
+}
+.till-switch.is-on .till-switch-track { background: var(--accent); }
+.till-switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform var(--t-base) var(--ease-out);
+}
+.till-switch.is-on .till-switch-knob { transform: translateX(20px); }
+@media (prefers-reduced-motion: reduce) {
+  .till-switch, .till-switch-track, .till-switch-knob { transition: none; }
+}
+
 /* F2: one row per bill line in the Move sheet. */
 .till-move-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 
@@ -390,6 +440,9 @@ fieldset.till-adjust:disabled * { cursor: not-allowed; }
   .till-adjust .ui-input, .till-adjust .ui-select { padding-inline: 8px; min-height: var(--tap); }
   .till-adjust .till-discount { gap: 4px; }
   .till-adjust .till-discount-mode button { width: 28px; min-height: var(--tap); }
+  /* Discount | GST | Payment stay on the first row; the charges get the second. */
+  .till-adjust .till-charges { grid-column: 1 / -1; grid-row: 2; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; margin: 0; }
+  .till-adjust .till-switch { min-height: var(--tap); }
   .till-cart-foot .till-totals { font-size: .85rem; gap: 1px 12px; }
 }
 

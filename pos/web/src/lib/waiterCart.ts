@@ -91,7 +91,8 @@ export function reasonError(raw: string, opts: { optional?: boolean } = {}): str
 
 /* ── the draft for one waiter and table ─────────────────────────────── */
 
-export interface Draft { lines: Cart; note: string; clientRef: string; resubmitOf?: string | null }
+/** `editOf`: the order this draft edits (25 Dec 2026); `editPending`: it was still pending, so the edit saves directly. */
+export interface Draft { lines: Cart; note: string; clientRef: string; resubmitOf?: string | null; editOf?: string | null; editPending?: boolean }
 
 const keyFor = (uid: string, tableId: string) => `nlfr:waiter-draft:${uid}:${tableId}`;
 
@@ -101,13 +102,13 @@ export function loadDraft(uid: string, tableId: string): Draft {
     if (raw) {
       const d = JSON.parse(raw) as Partial<Draft>;
       if (Array.isArray(d.lines) && typeof d.clientRef === "string" && /^[A-Za-z0-9_-]{22,128}$/.test(d.clientRef)) {
-        return { lines: d.lines, note: typeof d.note === "string" ? d.note : "", clientRef: d.clientRef, resubmitOf: d.resubmitOf ?? null };
+        return { lines: d.lines, note: typeof d.note === "string" ? d.note : "", clientRef: d.clientRef, resubmitOf: d.resubmitOf ?? null, editOf: d.editOf ?? null, editPending: d.editPending === true };
       }
     }
   } catch {
     /* a corrupt draft is dropped below */
   }
-  return { lines: [], note: "", clientRef: newOrderKey(), resubmitOf: null };
+  return { lines: [], note: "", clientRef: newOrderKey(), resubmitOf: null, editOf: null, editPending: false };
 }
 
 export function saveDraft(uid: string, tableId: string, draft: Draft): void {

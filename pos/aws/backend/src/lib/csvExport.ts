@@ -19,7 +19,9 @@ import { Readable } from "stream";
 import type { Pool } from "pg";
 import { RESTAURANT_TZ } from "./config";
 
-export const CSV_HEADER = ["Type", "Bill No", "Date", "Customer", "Phone", "Subtotal", "Discount", "CGST", "SGST", "Tax", "Round Off", "Grand Total", "Payment Method", "Status", "Cancelled By", "Cancel Reason"];
+export const CSV_HEADER = ["Type", "Bill No", "Date", "Customer", "Phone", "Subtotal", "Discount", "CGST", "SGST", "Tax", "Round Off", "Grand Total", "Payment Method", "Status", "Cancelled By", "Cancel Reason",
+  // 25 Dec 2026 (migration 023): appended last, so a sheet reading columns by position is unaffected.
+  "AC Hall Charges", "Packing Charges"];
 export const BATCH_ROWS = 1000;
 
 export function csvCell(v: unknown): string {
@@ -58,7 +60,8 @@ export function csvLine(r: any): string {
   const given = (v: unknown) => (v == null || /^[\s-]*$/.test(String(v)) ? "" : v);
   return [r.type, r.bill_no, localStamp(new Date(r.created_at)), given(r.customer_name) || "Walk-in", given(r.customer_phone), r.subtotal, r.discount,
     rs(cgstP), rs(cgstP == null ? null : taxP - cgstP), rs(taxP), r.round_off, r.grand_total, r.payment_method,
-    r.voided_at ? "cancelled" : r.status, r.voided_by_username ?? "", r.void_reason ?? ""].map(csvCell).join(",");
+    r.voided_at ? "cancelled" : r.status, r.voided_by_username ?? "", r.void_reason ?? "",
+    rs(Math.round(Number(r.ac_charge ?? 0) * 100)), rs(Math.round(Number(r.packing_charge ?? 0) * 100))].map(csvCell).join(",");
 }
 
 export interface ExportFilter { type: string; from: string; to: string }
@@ -102,7 +105,7 @@ export function billsCsvStream(pool: Pick<Pool, "query">, f: ExportFilter, onEnd
            series must see why a number is missing from the takings. */
         const res = await pool.query(
           `SELECT b.type, b.bill_no, b.created_at, b.created_at::text AS cursor_ts, b.id, b.customer_name, b.customer_phone,
-                  b.subtotal, b.discount, b.tax, b.round_off, b.grand_total, b.payment_method, b.status,
+                  b.subtotal, b.discount, b.tax, b.round_off, b.grand_total, b.payment_method, b.status, b.ac_charge, b.packing_charge,
                   v.reason AS void_reason, v.voided_at, v.voided_by_username
            FROM bills b LEFT JOIN bill_voids v ON v.bill_id = b.id
            WHERE ${where.join(" AND ")}

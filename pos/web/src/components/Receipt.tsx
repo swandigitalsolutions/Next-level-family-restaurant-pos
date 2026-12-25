@@ -37,6 +37,9 @@ export type ReceiptData = {
   /** Rounds the payable to whole rupees; printed as "Round off" when not 0. */
   round_off?: number;
   grand_total: number;
+  /** AC Hall and Packing charges on a food bill; each printed only when not 0. */
+  ac_charge?: number;
+  packing_charge?: number;
   /** The table a settled bill came from, and who billed it. */
   table_no?: string | null;
   cashier?: string | null;
@@ -120,6 +123,18 @@ export function Receipt({ data, gstin = GSTIN }: { data: ReceiptData; gstin?: st
           <div className="receipt-row">
             <span>Discount</span>
             <span className="num">-{money(data.discount)}</span>
+          </div>
+        )}
+        {(data.ac_charge ?? 0) > 0 && (
+          <div className="receipt-row">
+            <span>AC Hall Charges</span>
+            <span className="num">{money(data.ac_charge!)}</span>
+          </div>
+        )}
+        {(data.packing_charge ?? 0) > 0 && (
+          <div className="receipt-row">
+            <span>Packing Charges</span>
+            <span className="num">{money(data.packing_charge!)}</span>
           </div>
         )}
         {/* A food or cafe bill with GST prints the CGST and SGST halves; a bar

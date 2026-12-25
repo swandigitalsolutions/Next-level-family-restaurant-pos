@@ -116,3 +116,17 @@ describe("receipt", () => {
     expect(css).not.toContain("auto");
   });
 });
+
+describe("AC Hall and Packing charges (25 Dec 2026)", () => {
+  test("prints AC Hall Charges and Packing Charges only when non-zero, after the discount and before the tax", () => {
+    const { unmount } = render(<Receipt data={{ ...bill, subtotal: 500, discount: 20, tax: 26.26, round_off: -0.26, grand_total: 551, gst_rate: 5, ac_charge: 15, packing_charge: 30 }} />);
+    const rows = [...document.querySelectorAll(".receipt-totals .receipt-row")].map((r) => r.firstElementChild?.textContent);
+    expect(rows.slice(0, 5)).toEqual(["Subtotal", "Discount", "AC Hall Charges", "Packing Charges", "CGST @2.5%"]);
+    expect(screen.getByText("15.00")).toBeInTheDocument();
+    expect(screen.getByText("30.00")).toBeInTheDocument();
+    unmount();
+    render(<Receipt data={{ ...bill, ac_charge: 0, packing_charge: 0 }} />);
+    expect(screen.queryByText("AC Hall Charges")).toBeNull();
+    expect(screen.queryByText("Packing Charges")).toBeNull();
+  });
+});

@@ -56,6 +56,9 @@ export interface PendingSale {
   lines: PendingLine[];
   discount: string;
   discountMode?: string;
+  /** Food till only (25 Dec 2026): the AC Hall switch and the typed packing charge. */
+  acHall?: boolean;
+  packing?: string;
 }
 
 /** A record whose tab has not been seen for this long belongs to a closed tab. */

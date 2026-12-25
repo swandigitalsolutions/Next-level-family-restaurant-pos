@@ -8,6 +8,7 @@
  * agree on every realistic input. We match the frontend convention here — no
  * Number.EPSILON nudge — because that is what the cashier saw in the cart.
  */
+import { AC_HALL_CHARGE, MAX_PACKING_CHARGE } from "./config";
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -176,6 +177,30 @@ export function roundOffPaise(payablePaise: number): number {
   return Math.floor((payablePaise + 50) / 100) * 100 - payablePaise;
 }
 
+/** 25 Dec 2026: the two charges a FOOD bill may carry, in rupees (migration 023). */
+export interface BillCharges { ac: number; packing: number }
+export const NO_CHARGES: BillCharges = Object.freeze({ ac: 0, packing: 0 }) as BillCharges;
+
+const PACKING_ERROR = `Packing charges must be between ₹0 and ₹${MAX_PACKING_CHARGE.toLocaleString("en-IN")}.`;
+
+/** What the till asked for: AC Hall on (only a real `true` counts; the amount
+ * is the server's AC_HALL_CHARGE) and a packing charge 0..MAX_PACKING_CHARGE,
+ * to the paisa. Missing or empty packing is none. */
+export function billChargesOf(acHall: unknown, packing: unknown): BillCharges {
+  const ac = acHall === true ? AC_HALL_CHARGE : 0;
+  if (packing == null || packing === "") return { ac, packing: 0 };
+  const raw = typeof packing === "string" ? Number(packing.trim()) : typeof packing === "number" ? packing : NaN;
+  if (!Number.isFinite(raw) || raw < 0 || raw > MAX_PACKING_CHARGE) throw new ValidationError(PACKING_ERROR);
+  return { ac, packing: round2(raw) };
+}
+
+/** GST on the charges at the bill's food rate: each charge is taxed like a
+ * food line (CGST and SGST halves each rounded half-up), in paise. */
+function chargesTaxPaise(charges: BillCharges, gst: number): number {
+  if (!(gst > 0)) return 0;
+  return lineTaxPaise(toPaise(charges.ac), gst, true) + lineTaxPaise(toPaise(charges.packing), gst, true);
+}
+
 // ---------------------------------------------------------------------------
 
 export interface RawLine {
@@ -220,10 +245,15 @@ export interface CleanAlcoholLine extends CleanFoodLine {
 export interface FoodBillResult {
   subtotal: number;
   discount: number;
+  /** All the bill's tax: the items' tax plus chargesTax. */
   tax: number;
   roundOff: number;
   grandTotal: number;
   items: CleanFoodLine[];
+  /** AC Hall and Packing charges on this bill (0 when none), and their GST. */
+  acCharge: number;
+  packingCharge: number;
+  chargesTax: number;
 }
 
 export interface AlcoholBillResult {
@@ -251,6 +281,7 @@ export function computeFoodBill(
   items: RawLine[],
   discountInput: unknown = 0,
   gstPercentInput: unknown = 0,
+  charges: BillCharges = NO_CHARGES,
 ): FoodBillResult {
   if (!Array.isArray(items) || items.length === 0) {
     throw new ValidationError("Bill must contain at least one item");
@@ -283,14 +314,22 @@ export function computeFoodBill(
     clean.forEach((l, i) => Object.assign(l, { taxRate: gst }, taxed.perLine[i]));
     tax = taxed.tax;
   }
-  const payableP = toPaise(subtotal) - toPaise(discount) + toPaise(tax);
+  // The charges are added after the discount (which is on items only) and
+  // taxed at the same food rate; their tax is part of the bill's tax.
+  const chargesP = toPaise(charges.ac) + toPaise(charges.packing);
+  const chargesTaxP = chargesTaxPaise(charges, gst);
+  tax = (toPaise(tax) + chargesTaxP) / 100;
+  const payableP = toPaise(subtotal) - toPaise(discount) + chargesP + toPaise(tax);
   if (payableP < 0) {
     throw new ValidationError("Grand total cannot be negative");
   }
   const roundOffP = roundOffPaise(payableP);
   const grandTotal = (payableP + roundOffP) / 100;
   assertFits(Math.max(subtotal, grandTotal), "This bill");
-  return { subtotal, discount, tax, roundOff: roundOffP / 100, grandTotal, items: clean };
+  return {
+    subtotal, discount, tax, roundOff: roundOffP / 100, grandTotal, items: clean,
+    acCharge: toPaise(charges.ac) / 100, packingCharge: toPaise(charges.packing) / 100, chargesTax: chargesTaxP / 100,
+  };
 }
 
 /** backend/app.py create_alcohol_bill body math (per-line tax_rate). */
@@ -370,11 +409,16 @@ export interface SessionLine {
 export interface SettlementGroup {
   kind: "food" | "alcohol";
   subtotal: number;
+  /** All this bill's tax, including chargesTax on a food bill. */
   tax: number;
   discount: number;
   roundOff: number;
   total: number;
   items: SessionLine[];
+  /** AC Hall and Packing charges and their GST: on the food bill only, else 0. */
+  acCharge: number;
+  packingCharge: number;
+  chargesTax: number;
 }
 
 export interface SettlementResult {
@@ -383,6 +427,9 @@ export interface SettlementResult {
   tax: number;
   discount: number;
   grandTotal: number;
+  /** The charges this settle put on its food bill (0 when none). */
+  acCharge: number;
+  packingCharge: number;
 }
 
 const sumLineTotal = (rows: SessionLine[]) =>
@@ -411,6 +458,7 @@ export function splitSettlement(
   items: SessionLine[],
   discountInput: unknown = 0,
   foodGstPercentInput: unknown = 0,
+  charges: BillCharges = NO_CHARGES,
 ): SettlementResult {
   const foodGst = gstPercentOf(foodGstPercentInput);
   if (!Array.isArray(items) || items.length === 0) {
@@ -443,6 +491,12 @@ export function splitSettlement(
   const groupsIn: Array<["food" | "alcohol", SessionLine[]]> = [];
   if (food.length) groupsIn.push(["food", food]);
   if (alcohol.length) groupsIn.push(["alcohol", alcohol]);
+  // AC Hall and Packing charges belong on the food bill, so a table with no
+  // food cannot carry them (the till disables them; this is the backstop).
+  const chargesP = toPaise(charges.ac) + toPaise(charges.packing);
+  if (chargesP > 0 && !food.length) {
+    throw new ValidationError("AC Hall and Packing charges go on the food bill. Add a food item first.");
+  }
 
   /* The discount is split between the bills pro-rata by subtotal, the last
      bill taking the rounding remainder, so the parts sum to exactly what was
@@ -454,19 +508,24 @@ export function splitSettlement(
   let settledSubtotalP = 0;
   let settledTaxP = 0;
   let settledRoundOffP = 0;
+  let settledChargesP = 0;
   const groups: SettlementGroup[] = groupsIn.map(([kind, group], index) => {
     const groupSubtotalP = group.reduce((s, r) => s + toPaise(r.lineTotal), 0);
     const isLast = index === groupsIn.length - 1;
     const groupDiscountP = isLast ? discountLeftP : subtotalP ? Math.round((discountP * groupSubtotalP) / subtotalP) : 0;
     discountLeftP -= groupDiscountP;
     const taxed = taxAfterDiscount(group, groupDiscountP / 100, kind === "food");
-    const groupTaxP = toPaise(taxed.tax);
     const lines = kind === "alcohol" || foodGst > 0 ? group.map((r, i) => ({ ...r, ...taxed.perLine[i] })) : group;
-    const payableP = groupSubtotalP + groupTaxP - groupDiscountP;
+    const onThis = kind === "food" ? charges : NO_CHARGES;
+    const groupChargesP = toPaise(onThis.ac) + toPaise(onThis.packing);
+    const groupChargesTaxP = kind === "food" ? chargesTaxPaise(onThis, foodGst) : 0;
+    const groupTaxP = toPaise(taxed.tax) + groupChargesTaxP;
+    const payableP = groupSubtotalP + groupChargesP + groupTaxP - groupDiscountP;
     const roundOffP = roundOffPaise(payableP);
     settledSubtotalP += groupSubtotalP;
     settledTaxP += groupTaxP;
     settledRoundOffP += roundOffP;
+    settledChargesP += groupChargesP;
     return {
       kind,
       subtotal: groupSubtotalP / 100,
@@ -475,6 +534,9 @@ export function splitSettlement(
       roundOff: roundOffP / 100,
       total: (payableP + roundOffP) / 100,
       items: lines,
+      acCharge: toPaise(onThis.ac) / 100,
+      packingCharge: toPaise(onThis.packing) / 100,
+      chargesTax: groupChargesTaxP / 100,
     };
   });
 
@@ -483,7 +545,9 @@ export function splitSettlement(
     subtotal: settledSubtotalP / 100,
     tax: settledTaxP / 100,
     discount,
-    grandTotal: (settledSubtotalP + settledTaxP - discountP + settledRoundOffP) / 100,
+    grandTotal: (settledSubtotalP + settledChargesP + settledTaxP - discountP + settledRoundOffP) / 100,
+    acCharge: toPaise(charges.ac) / 100,
+    packingCharge: toPaise(charges.packing) / 100,
   };
 }
 

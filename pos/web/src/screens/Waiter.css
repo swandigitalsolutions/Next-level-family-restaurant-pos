@@ -237,6 +237,28 @@
   overflow-wrap: anywhere;
 }
 
+/* 25 Dec 2026: edit / delete. Two buttons side by side, each a full tap target. */
+.wtr-ord-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.wtr-ord-request {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+}
+.wtr-ord-request p { margin: 0; font-weight: 600; }
+.wtr-ord-edited {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--r-pill);
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.wtr-cart-hint { margin: 0; color: var(--text-soft); font-size: 0.9rem; }
+
 @media (prefers-reduced-motion: reduce) {
   .wtr-table { transition: none; }
   .wtr-table:active { transform: none; }

@@ -20,8 +20,8 @@ setIdentityProvider(localIdentityProvider);
  * without editing this file. The expected waiter surface is written out here
  * from the plan, not imported, so widening it in the source fails the test.
  */
-const WAITER_ACTIONS = ["listTables", "getMenu", "createOrder", "listMyOrders", "resubmitOrder", "cancelOrder", "tableOrders"]; // V16: tableOrders reads a table, places nothing
-const WAITER_WRITES = ["createOrder", "resubmitOrder", "cancelOrder", "listMyOrders"];
+const WAITER_ACTIONS = ["listTables", "getMenu", "createOrder", "listMyOrders", "resubmitOrder", "cancelOrder", "tableOrders", "editOrder", "requestDelete", "withdrawRequest"]; // V16: tableOrders reads a table, places nothing
+const WAITER_WRITES = ["createOrder", "resubmitOrder", "cancelOrder", "listMyOrders", "editOrder", "requestDelete", "withdrawRequest"]; // 25 Dec 2026: edit / delete requests
 const OTHER_ROLES = ["admin", "manager", "owner", "billing", "kitchen", "cafe_billing"];
 
 async function call(module: string, action: string, role: string, body: unknown = {}, uid?: string) {

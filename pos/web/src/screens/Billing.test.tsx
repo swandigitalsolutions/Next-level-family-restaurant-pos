@@ -1168,3 +1168,137 @@ describe("a live refresh of the open table", () => {
     expect(qty("Masala Dosa")).toContain("1");
   });
 });
+
+/* 25 Dec 2026: AC Hall (a flat ₹15) and Packing charges on the food bill.
+   Both are taxed at the food GST rate; the discount comes off the items only.
+   Masala Dosa 120 at the default 5%: tax 6.00. AC 15 → +0.76 tax. Packing 20 → +1.00 tax. */
+describe("AC Hall and Packing charges", () => {
+  const toBill = async () => {
+    renderScreen(<BillingScreen kind="food" />);
+    await directSale();
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+  };
+  const acSwitch = () => screen.getByRole("switch", { name: /ac hall/i });
+  const packingInput = () => screen.getByLabelText("Packing charges in rupees");
+
+  test("AC Hall is off by default; turning it on shows AC Hall Charges ₹15.00 and raises the total", async () => {
+    await toBill();
+    expect(acSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByText("AC Hall Charges")).toBeNull();
+    expect(screen.getByRole("button", { name: "Settle ₹126.00" })).toBeInTheDocument();
+    await userEvent.click(acSwitch());
+    expect(acSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("AC Hall Charges")).toBeInTheDocument();
+    expect(screen.getByText("₹15.00")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settle ₹142.00" })).toBeInTheDocument(); // 141.76 rounds to 142
+  });
+
+  test("Packing charges field sits under Discount and adds its line when > 0", async () => {
+    await toBill();
+    const discount = screen.getByLabelText("Discount in rupees");
+    expect(packingInput()).toHaveValue("0");
+    expect(discount.compareDocumentPosition(packingInput()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("Packing Charges")).toBeNull();
+    await userEvent.clear(packingInput());
+    await userEvent.type(packingInput(), "20");
+    expect(screen.getByText("Packing Charges")).toBeInTheDocument();
+    expect(screen.getByText("₹20.00")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settle ₹147.00" })).toBeInTheDocument();
+  });
+
+  test("a negative packing shows the inline error and Settle is disabled", async () => {
+    await toBill();
+    await userEvent.clear(packingInput());
+    await userEvent.type(packingInput(), "-5");
+    expect(screen.getByText("Packing charges can't be negative.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^settle/i })).toBeDisabled();
+  });
+
+  test("createBill is called with ac_hall true and packing_charge 20; afterwards AC is off and packing is 0 again", async () => {
+    const spy = makeCallable({ ...baseMap, "billing.createBill": { id: "b1", bill_no: "FOOD-000001", type: "FOOD" } });
+    callable.fn = spy;
+    await toBill();
+    await userEvent.click(acSwitch());
+    await userEvent.clear(packingInput());
+    await userEvent.type(packingInput(), "20");
+    await userEvent.click(screen.getByRole("button", { name: "Settle ₹163.00" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("billing", "createBill", expect.objectContaining({ ac_hall: true, packing_charge: 20 })));
+    expect(await screen.findByText("Bill FOOD-000001 created")).toBeInTheDocument();
+    await userEvent.click(await screen.findByText("Masala Dosa"));
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    expect(acSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(packingInput()).toHaveValue("0");
+  });
+
+  test("a table settle sends ac_hall and packing_charge", async () => {
+    const line = { item_kind: "food", item_id: "i1", item_name: "Masala Dosa", brand: "", bottle_size: "", price: 120, qty: 1, tax_rate: 0, line_total: 120, order_ref: null };
+    const spy = makeCallable({
+      ...baseMap,
+      "queries.listTables": [table({ status: "open", session_id: "s1", subtotal: 120, grand_total: 120, item_count: 1 })],
+      "queries.getTableSession": { id: "s1", table_id: "t1", table_no: "6", customer_name: "Walk-in", customer_phone: "-", status: "open", opened_at: null, settled_at: null, items: [line], subtotal: 120, tax: 0, grand_total: 120 },
+      "queries.saveTableSession": (b: any) => ({ id: "s1", items: b.items }),
+      "billing.settleTable": { bills: [{ id: "b1", bill_no: "FOOD-000009" }] },
+    });
+    callable.fn = spy;
+    renderScreen(<BillingScreen kind="food" />);
+    await userEvent.click(await screen.findByRole("button", { name: /^6/ }));
+    await screen.findByText(/Table 6 is open/);
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    await userEvent.click(acSwitch());
+    await userEvent.click(screen.getByRole("button", { name: "Settle ₹142.00" }));
+    const dialog = await screen.findByRole("dialog", { name: /^settle/i });
+    expect(within(dialog).getByText("AC Hall Charges")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("billing", "settleTable", expect.objectContaining({ ac_hall: true, packing_charge: 0 })));
+  });
+
+  test("a cart of drinks only on the food till: the charges are off, with a hint", async () => {
+    callable.fn = makeCallable({ ...baseMap, "queries.listCatalogItems": [item({ id: "a1", name: "Kingfisher", kind: "alcohol", price: 180, tax_rate: 18 })] });
+    renderScreen(<BillingScreen kind="food" />);
+    await directSale();
+    await userEvent.click(await screen.findByText("Kingfisher"));
+    await userEvent.click(await screen.findByRole("button", { name: /view bill/i }));
+    expect(acSwitch()).toBeDisabled();
+    expect(packingInput()).toBeDisabled();
+    expect(screen.getByText("Charges go on the food bill")).toBeInTheDocument();
+  });
+
+  test("Bar billing shows neither control; the food till's docked bill shows both", async () => {
+    wide.on = true;
+    const { unmount } = renderScreen(<BillingScreen kind="alcohol" />);
+    await screen.findByRole("complementary", { name: "Current bill" });
+    expect(screen.queryByRole("switch", { name: /ac hall/i })).toBeNull();
+    expect(screen.queryByLabelText("Packing charges in rupees")).toBeNull();
+    unmount();
+    renderScreen(<BillingScreen kind="food" />);
+    await screen.findByRole("complementary", { name: "Current bill" });
+    expect(acSwitch()).toBeInTheDocument();
+    expect(packingInput()).toBeInTheDocument();
+  });
+
+  test("turning AC Hall on after a failed save is a different sale: a new idempotency key", async () => {
+    let attempt = 0;
+    const spy = makeCallable({
+      ...baseMap,
+      "billing.createBill": () => {
+        attempt += 1;
+        if (attempt === 1) throw new Error("the network dropped");
+        return { id: "b1", bill_no: "FOOD-000001", type: "FOOD" };
+      },
+    });
+    callable.fn = spy;
+    await toBill();
+    const refs = () => spy.mock.calls.filter((c) => c[1] === "createBill").map((c) => (c[2] as any).client_ref);
+    await userEvent.click(screen.getByRole("button", { name: /^settle/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(refs()).toHaveLength(1));
+    await userEvent.click(await screen.findByRole("button", { name: /^edit/i }));
+    await userEvent.click(acSwitch());
+    await userEvent.click(screen.getByRole("button", { name: /^settle/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(refs()).toHaveLength(2));
+    expect(refs()[1]).not.toBe(refs()[0]);
+  });
+});

@@ -132,6 +132,20 @@ export const handler = dispatch({
     const r = (await pool.query("SELECT * FROM kitchen_tickets WHERE id=$1", [String(body?.id ?? "")])).rows[0];
     if (!r) throw new HttpError(404, "not-found", "Ticket not found");
     const ticket = { ...kitchenTicketRow(r), items: undefined }; // the slip has its own lines
+    if (body?.edit === true) {
+      // 25 Dec 2026: the revised KOT of an approved waiter edit lists only the
+      // changes. Claimed once per edit: a later edit prints new again.
+      if (!r.edited_at || !r.edit_changes) throw new HttpError(409, "failed-precondition", "This ticket has not been edited.");
+      const claimed = (await pool.query(
+        "UPDATE kitchen_tickets SET edit_printed_at=now() WHERE id=$1 AND (edit_printed_at IS NULL OR edit_printed_at < edited_at) RETURNING id", [r.id])).rowCount;
+      if (!claimed) await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "kot.reprint", entityType: "kitchen_ticket", entityId: r.id, details: { kot_no: ticket.kot_no, ref: r.ref, edit: true } });
+      const ch = r.edit_changes as { added?: any[]; removed?: any[] };
+      const lines = [
+        ...(ch.added ?? []).map((x) => ({ name: String(x.name), qty: Number(x.qty) || 0, note: x.note ?? "", sign: "+" })),
+        ...(ch.removed ?? []).map((x) => ({ name: String(x.name), qty: Number(x.qty) || 0, note: "", sign: "−" })),
+      ];
+      return { ...ticket, reprint: !claimed, edited: true, lines };
+    }
     // #63: the server decides. The first print claims the ticket; any later one is a reprint.
     const reprint = !(await pool.query("UPDATE kitchen_tickets SET kot_printed_at=now() WHERE id=$1 AND kot_printed_at IS NULL RETURNING id", [r.id])).rowCount;
     if (reprint) await writeAudit({ actorUid: caller.uid, actorUsername: caller.username || null, actorRole: caller.role, action: "kot.reprint", entityType: "kitchen_ticket", entityId: r.id, details: { kot_no: ticket.kot_no, ref: r.ref } });
@@ -140,6 +154,21 @@ export const handler = dispatch({
     if (!KOT.showPrices || stored.some((it) => it.rate == null)) return { ...ticket, reprint, lines };
     const priced = lines.map((l, i) => ({ ...l, rate: Number(stored[i].rate), amount: round2(Number(stored[i].rate) * l.qty) }));
     return { ...ticket, reprint, lines: priced, total: round2(priced.reduce((a, l) => a + l.amount, 0)) };
+  },
+
+  /** A cook has seen what a waiter's approved edit changed: the banner goes. Idempotent. */
+  async markEditSeen(body, event) {
+    assertRole(event as any, KITCHEN_ROLES);
+    const id = String(body?.id ?? "");
+    if (!id) throw new HttpError(422, "invalid-argument", "id is required");
+    const pool = await getPool();
+    const upd = (await pool.query(
+      "UPDATE kitchen_tickets SET edit_seen_at=now() WHERE id=$1 AND edited_at IS NOT NULL AND (edit_seen_at IS NULL OR edit_seen_at < edited_at) RETURNING *", [id])).rows[0];
+    const row = upd ?? (await pool.query("SELECT * FROM kitchen_tickets WHERE id=$1", [id])).rows[0];
+    if (!row) throw new HttpError(404, "not-found", "Ticket not found");
+    const ticket = kitchenTicketRow(row);
+    if (upd) await broadcast("kitchen", { type: "ticket.updated", ticket }).catch((e) => console.error("broadcast failed (non-fatal)", e));
+    return ticket;
   },
 
   async setKitchenTicketStatus(body, event) {

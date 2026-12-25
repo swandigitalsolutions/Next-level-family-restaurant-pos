@@ -81,6 +81,20 @@ describe("which events ring", () => {
     expect(ring).toHaveBeenCalledWith("kitchen");
   });
 
+  // 25 Dec 2026: a waiter's edit of a pending order, and a request to change an accepted one.
+  test("a waiter's edit or change request rings reception, once per edit", () => {
+    FakeSocket.last!.push({ channel: "live_orders", type: "qr_order.edited", ref: "r1:1735100000000" });
+    FakeSocket.last!.push({ channel: "live_orders", type: "qr_order.change_requested", ref: "ocr_1" });
+    expect(ring).toHaveBeenCalledTimes(2);
+    expect(ring).toHaveBeenNthCalledWith(1, "qr");
+    expect(ring).toHaveBeenNthCalledWith(2, "qr");
+  });
+
+  test("an approved waiter edit rings the kitchen", () => {
+    FakeSocket.last!.push({ channel: "kitchen", type: "ticket.edited", ref: "ocr_1", ticket: { id: "kt_1" } });
+    expect(ring).toHaveBeenCalledWith("kitchen");
+  });
+
   test("status changes refresh the board silently — they must NOT ring", () => {
     for (const type of ["qr_order.status", "order.status", "order.items", "order.settled", "ticket.updated"]) {
       FakeSocket.last!.push({ channel: "kitchen", type, id: "x" });
